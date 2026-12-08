@@ -60,8 +60,15 @@ MCP uyumlu herhangi bir ajanı bağlamak için:
 }
 ```
 
+## Yenilikler (v0.5.0 & v0.6.0)
+
+- **3D Mekânsal Editör & Katalog:** Sims benzeri tepe kamerası (`[U]`), kesit duvarlar, köşe sürükleme ile bina boyutlandırma ve eşya taşıma/döndürme (`[X]`/`[R]`).
+- **Kâğıt-Doğal Evraklar:** Tablo defterleri (AI kenar önerileri, CSV/XLSX), mektup/mühürlü zarf/kartpostal, dilekçe, tutanak ve kontrol föyü.
+- **Bilgisayarlar Arası Seyahat & Sosyal Mekânlar:** Otobüs/gemi hatları, HMAC ziyaretçi doğrulama, odalara izole canlı sohbet balonları, varsayılan kapalı WebRTC ses, tek katlı sosyal kafe ve salt-okunur halk kütüphanesi.
+
 ## Testler
 
 ```bash
+node --check distra/web/js/*.js
 python3 -m unittest discover -s tests -v
 ```

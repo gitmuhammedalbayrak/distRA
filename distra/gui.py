@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import base64
 import json
+import queue
 import re
 import subprocess
 import threading
@@ -22,8 +23,32 @@ from typing import Any
 
 from .kernel import DistraKernel, KernelError, PermissionDeniedError
 from .medicavet_team import MEDICAVET_ROLES, ensure_medicavet_building
+from .network import DistraNetClient, NetworkError
 from .ollama_agent import OllamaError, generate_with_provider, run_ollama_agent
 from .ontology import NodeType, OntologyError, Role
+from .public_spaces import (
+    configure_public_venue,
+    create_cafe_venue,
+    create_library_venue,
+    grant_cafe_staff,
+    list_public_places,
+    moderate_visitor,
+    publish_book,
+    read_published_book,
+    search_library_books,
+    unpublish_book,
+)
+from .realtime import RoomRealtimeHub
+from .travel import (
+    VEHICLE_TYPES,
+    add_route,
+    delete_route,
+    embark_travel,
+    get_travel_state,
+    list_routes_with_status,
+    remote_ls,
+    return_from_travel,
+)
 from .paper import (
     PaperError,
     add_page,
@@ -268,7 +293,17 @@ def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[
     return sov, buildings
 
 
-def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
+class _DaemonThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+def _make_gui_handler(
+    kernel: DistraKernel,
+    *,
+    realtime_hub: RoomRealtimeHub | None = None,
+) -> type[BaseHTTPRequestHandler]:
+    hub = realtime_hub or RoomRealtimeHub()
+
     class DistraGUIHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
@@ -480,6 +515,271 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                     if not building_id:
                         raise ValueError("building_id gerekli")
                     self._send_json(200, {"building_id": building_id, "floorplan": get_building_floorplan(kernel, building_id)})
+                except (KernelError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/travel/routes":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                probe = qs.get("probe", ["1"])[0] != "0"
+                self._send_json(200, {
+                    "routes": list_routes_with_status(kernel, check_status=probe),
+                    "vehicles": VEHICLE_TYPES,
+                    "state": get_travel_state(kernel),
+                })
+                return
+
+            if req_path == "/api/gui/travel/remote-ls":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    target_path = qs.get("path", ["/"])[0]
+                    self._send_json(200, remote_ls(kernel, path=target_path))
+                except NetworkError as exc:
+                    code = exc.status_code if exc.status_code in (401, 403) else 502
+                    self._send_json(code, {"error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/realtime/events":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    actor = qs.get("actor", ["egemen"])[0]
+                    room_id = qs.get("room_id", [""])[0].strip()
+                    remote = qs.get("remote", ["0"])[0] == "1"
+                    once = qs.get("once", ["0"])[0] == "1"
+                    if not room_id:
+                        raise ValueError("room_id parametresi gerekli")
+                    if remote:
+                        st = get_travel_state(kernel)
+                        if not st.get("active") or not st.get("endpoint"):
+                            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+                        if once:
+                            rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+                            ch = rc.chat_history(room_id, actor=st.get("actor") or actor)
+                            snap = {
+                                "type": "snapshot",
+                                "room_id": room_id,
+                                "chat_history": ch.get("history", []),
+                                "voice_states": ch.get("voice_states", {}),
+                                "recording_disabled": True,
+                            }
+                            self.send_response(200)
+                            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                            self.send_header("Cache-Control", "no-cache")
+                            self.send_header("Connection", "close")
+                            self.end_headers()
+                            self.wfile.write(
+                                f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n".encode("utf-8")
+                            )
+                            self.wfile.flush()
+                            return
+                        # Stream from remote SSE server
+                        token_q = f"&token={urllib.parse.quote(st['token'])}" if st.get("token") else ""
+                        remote_sse_url = f"{st['endpoint']}/api/v1/realtime/events?room_id={urllib.parse.quote(room_id)}{token_q}"
+                        with urllib.request.urlopen(remote_sse_url, timeout=30.0) as resp:
+                            self.send_response(200)
+                            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                            self.send_header("Cache-Control", "no-cache")
+                            self.send_header("Connection", "keep-alive")
+                            self.end_headers()
+                            while True:
+                                line = resp.readline()
+                                if not line:
+                                    break
+                                self.wfile.write(line)
+                                if line == b"\n":
+                                    self.wfile.flush()
+                        return
+
+                    if kernel.strict_acl:
+                        kernel.require_room_access(actor, room_id)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "close" if once else "keep-alive")
+                    self.end_headers()
+                    snap_bytes = (
+                        f"event: snapshot\ndata: {json.dumps(hub.snapshot(room_id), ensure_ascii=False)}\n\n"
+                    ).encode("utf-8")
+                    self.wfile.write(snap_bytes)
+                    self.wfile.flush()
+                    if once:
+                        return
+                    sub_q = hub.subscribe(room_id)
+                    try:
+                        while True:
+                            try:
+                                ev = sub_q.get(timeout=15.0)
+                                frame = (
+                                    f"event: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                                ).encode("utf-8")
+                                self.wfile.write(frame)
+                                self.wfile.flush()
+                            except queue.Empty:
+                                self.wfile.write(b": keepalive\n\n")
+                                self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
+                    finally:
+                        hub.unsubscribe(room_id, sub_q)
+                except PermissionDeniedError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except NetworkError as exc:
+                    code = exc.status_code if exc.status_code in (401, 403) else 502
+                    self._send_json(code, {"error": str(exc)})
+                except (KernelError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/chat/history":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    actor = qs.get("actor", ["egemen"])[0]
+                    room_id = qs.get("room_id", [""])[0].strip()
+                    remote = qs.get("remote", ["0"])[0] == "1"
+                    if not room_id:
+                        raise ValueError("room_id parametresi gerekli")
+                    if remote:
+                        st = get_travel_state(kernel)
+                        if not st.get("active") or not st.get("endpoint"):
+                            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+                        rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+                        self._send_json(200, rc.chat_history(room_id, actor=st.get("actor") or actor))
+                        return
+                    if kernel.strict_acl:
+                        kernel.require_room_access(actor, room_id)
+                    self._send_json(200, {
+                        "room_id": room_id,
+                        "history": hub.get_chat_history(room_id),
+                        "voice_states": hub.get_voice_states(room_id),
+                        "recording_disabled": True,
+                    })
+                except PermissionDeniedError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except NetworkError as exc:
+                    code = exc.status_code if exc.status_code in (401, 403) else 502
+                    self._send_json(code, {"error": str(exc)})
+                except (KernelError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/voice/signals":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    actor = qs.get("actor", ["egemen"])[0]
+                    room_id = qs.get("room_id", [""])[0].strip()
+                    remote = qs.get("remote", ["0"])[0] == "1"
+                    if not room_id:
+                        raise ValueError("room_id parametresi gerekli")
+                    if remote:
+                        st = get_travel_state(kernel)
+                        if not st.get("active") or not st.get("endpoint"):
+                            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+                        rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+                        sigs = rc.voice_signals(room_id, actor=st.get("actor") or actor)
+                        self._send_json(200, {"room_id": room_id, "actor": st.get("actor") or actor, "signals": sigs})
+                        return
+                    if kernel.strict_acl:
+                        kernel.require_room_access(actor, room_id)
+                    self._send_json(200, {
+                        "room_id": room_id,
+                        "actor": actor,
+                        "signals": hub.poll_signals(room_id, actor),
+                    })
+                except PermissionDeniedError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except NetworkError as exc:
+                    code = exc.status_code if exc.status_code in (401, 403) else 502
+                    self._send_json(code, {"error": str(exc)})
+                except (KernelError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/public/places":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                actor = qs.get("actor", [""])[0]
+                include_closed = qs.get("include_closed", ["0"])[0] == "1"
+                self._send_json(200, {
+                    "places": list_public_places(kernel, actor=actor, include_closed=include_closed),
+                })
+                return
+
+            if req_path == "/api/gui/library/books":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    actor = qs.get("actor", ["egemen"])[0]
+                    remote = qs.get("remote", ["0"])[0] == "1"
+                    endpoint = qs.get("endpoint", [""])[0].strip()
+                    b_id = qs.get("building_id", [None])[0]
+                    q_val = qs.get("q", [""])[0]
+                    t_val = qs.get("title", [""])[0]
+                    a_val = qs.get("author", [""])[0]
+                    s_val = qs.get("subject", [""])[0]
+                    if endpoint:
+                        rc = DistraNetClient(endpoint, timeout=4.0)
+                        books = rc.library_books(
+                            building_id=b_id, query=q_val, title=t_val, author=a_val, subject=s_val, actor=actor
+                        )
+                        self._send_json(200, {"books": books})
+                        return
+                    if remote:
+                        st = get_travel_state(kernel)
+                        if not st.get("active") or not st.get("endpoint"):
+                            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+                        rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+                        books = rc.library_books(
+                            building_id=b_id, query=q_val, title=t_val, author=a_val, subject=s_val,
+                            actor=st.get("actor") or actor,
+                        )
+                        self._send_json(200, {"books": books})
+                        return
+                    books = search_library_books(
+                        kernel,
+                        building_id=b_id,
+                        query=q_val,
+                        title=t_val,
+                        author=a_val,
+                        subject=s_val,
+                        actor=actor,
+                    )
+                    self._send_json(200, {"books": books})
+                except PermissionDeniedError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except NetworkError as exc:
+                    code = exc.status_code if exc.status_code in (401, 403) else 502
+                    self._send_json(code, {"error": str(exc)})
+                except (KernelError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/library/book":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    actor = qs.get("actor", ["egemen"])[0]
+                    evrak_id = qs.get("evrak_id", [""])[0].strip()
+                    if not evrak_id:
+                        raise ValueError("evrak_id parametresi gerekli")
+                    remote = qs.get("remote", ["0"])[0] == "1"
+                    endpoint = qs.get("endpoint", [""])[0].strip()
+                    if endpoint:
+                        rc = DistraNetClient(endpoint, timeout=4.0)
+                        rc.request_visitor_token(actor)
+                        self._send_json(200, rc.library_book(evrak_id))
+                        return
+                    if remote:
+                        st = get_travel_state(kernel)
+                        if not st.get("active") or not st.get("endpoint"):
+                            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+                        rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+                        self._send_json(200, rc.library_book(evrak_id))
+                        return
+                    self._send_json(200, read_published_book(kernel, evrak_id, actor=actor))
+                except PermissionDeniedError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except NetworkError as exc:
+                    code = exc.status_code if exc.status_code in (401, 403) else 502
+                    self._send_json(code, {"error": str(exc)})
                 except (KernelError, ValueError) as exc:
                     self._send_json(400, {"error": str(exc)})
                 return
@@ -1131,9 +1431,187 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                     _, world_map = _build_world_map(kernel)
                     self._send_json(200, {"item": moved, "world_map": world_map})
                     return
+                if self.path == "/api/gui/travel/routes":
+                    if data.get("action") == "delete":
+                        deleted = delete_route(kernel, data["route_id"])
+                        self._send_json(200, {
+                            "deleted": deleted,
+                            "routes": list_routes_with_status(kernel, check_status=False),
+                        })
+                        return
+                    route = add_route(
+                        kernel,
+                        name=data["name"],
+                        endpoint=data["endpoint"],
+                        vehicle=data.get("vehicle", "otobus"),
+                        to_ulke=data.get("to_ulke", ""),
+                        to_arazi=data.get("to_arazi", ""),
+                        target_bina=data.get("target_bina", ""),
+                        target_oda=data.get("target_oda", ""),
+                        route_id=data.get("route_id"),
+                    )
+                    self._send_json(200, {"route": route, "routes": list_routes_with_status(kernel, check_status=False)})
+                    return
+                if self.path == "/api/gui/travel/embark":
+                    res = embark_travel(
+                        kernel,
+                        data["route_id"],
+                        actor=data.get("actor", "egemen"),
+                        vehicle=data.get("vehicle"),
+                        target_bina=data.get("target_bina", ""),
+                        target_oda=data.get("target_oda", ""),
+                    )
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/travel/return":
+                    res = return_from_travel(kernel)
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/chat/send":
+                    actor = str(data.get("actor") or "egemen")
+                    room_id = str(data["room_id"])
+                    text = str(data["text"])
+                    ttl_ms = int(data.get("ttl_ms", 7000))
+                    if data.get("remote"):
+                        st = get_travel_state(kernel)
+                        if not st.get("active") or not st.get("endpoint"):
+                            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+                        rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+                        self._send_json(200, rc.chat_send(room_id, text, actor=st.get("actor") or actor, ttl_ms=ttl_ms))
+                        return
+                    event = hub.publish_chat(kernel, room_id, actor, text, ttl_ms=ttl_ms)
+                    self._send_json(200, {"event": event})
+                    return
+                if self.path == "/api/gui/voice/state":
+                    actor = str(data.get("actor") or "egemen")
+                    room_id = str(data["room_id"])
+                    mic_on = bool(data.get("mic_on", False))
+                    if data.get("remote"):
+                        st = get_travel_state(kernel)
+                        if not st.get("active") or not st.get("endpoint"):
+                            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+                        rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+                        self._send_json(200, rc.voice_state(room_id, actor=st.get("actor") or actor, mic_on=mic_on))
+                        return
+                    vs = hub.set_voice_state(kernel, room_id, actor, mic_on=mic_on)
+                    self._send_json(200, {"state": vs})
+                    return
+                if self.path == "/api/gui/voice/signal":
+                    from_actor = str(data.get("from_actor") or data.get("actor") or "egemen")
+                    room_id = str(data["room_id"])
+                    to_actor = str(data["to_actor"])
+                    signal_type = str(data["signal_type"])
+                    payload = data.get("payload")
+                    if data.get("remote"):
+                        st = get_travel_state(kernel)
+                        if not st.get("active") or not st.get("endpoint"):
+                            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+                        rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+                        self._send_json(
+                            200,
+                            rc.voice_signal(
+                                room_id,
+                                to_actor=to_actor,
+                                signal_type=signal_type,
+                                payload=payload,
+                                from_actor=st.get("actor") or from_actor,
+                            ),
+                        )
+                        return
+                    sig = hub.send_signal(kernel, room_id, from_actor, to_actor, signal_type, payload)
+                    self._send_json(200, {"signal": sig})
+                    return
+                if self.path == "/api/gui/venues/cafe/create":
+                    cafe = create_cafe_venue(
+                        kernel,
+                        parent_id=data.get("parent_id"),
+                        name=data.get("name", "kafe"),
+                        title=data.get("title", "Sosyal Kafe"),
+                        access=data.get("access", "open"),
+                        owner=data.get("owner") or data.get("actor") or "egemen",
+                        invited_actors=data.get("invited_actors"),
+                        description=data.get("description", ""),
+                    )
+                    _, world_map = _build_world_map(kernel)
+                    cafe["world_map"] = world_map
+                    self._send_json(200, cafe)
+                    return
+                if self.path == "/api/gui/venues/access":
+                    updated = configure_public_venue(
+                        kernel,
+                        data["building_id"],
+                        actor=data.get("actor", "egemen"),
+                        access=data["access"],
+                        kind=data.get("kind"),
+                        title=data.get("title"),
+                        invited_actors=data.get("invited_actors"),
+                        description=data.get("description"),
+                    )
+                    self._send_json(200, {"building": updated.to_dict()})
+                    return
+                if self.path == "/api/gui/venues/staff":
+                    res = grant_cafe_staff(
+                        kernel,
+                        data["building_id"],
+                        data["target_actor"],
+                        by_actor=data.get("actor") or data.get("by_actor") or "egemen",
+                    )
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/venues/moderate":
+                    res = moderate_visitor(
+                        kernel,
+                        data["building_id"],
+                        data["target_actor"],
+                        action=data["action"],
+                        by_actor=data.get("actor") or data.get("by_actor") or "egemen",
+                        realtime_hub=hub,
+                    )
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/venues/library/create":
+                    lib = create_library_venue(
+                        kernel,
+                        parent_id=data.get("parent_id"),
+                        name=data.get("name", "kutuphane"),
+                        title=data.get("title", "Halk Kütüphanesi"),
+                        access=data.get("access", "open"),
+                        owner=data.get("owner") or data.get("actor") or "egemen",
+                        invited_actors=data.get("invited_actors"),
+                        description=data.get("description", ""),
+                    )
+                    _, world_map = _build_world_map(kernel)
+                    lib["world_map"] = world_map
+                    self._send_json(200, lib)
+                    return
+                if self.path == "/api/gui/venues/library/publish":
+                    res = publish_book(
+                        kernel,
+                        data["building_id"],
+                        data["source_evrak_id"],
+                        actor=data.get("actor") or data.get("by_actor") or "egemen",
+                        title=data.get("title"),
+                        author=data.get("author"),
+                        subject=data.get("subject", ""),
+                        copy_name=data.get("copy_name"),
+                    )
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/venues/library/unpublish":
+                    res = unpublish_book(
+                        kernel,
+                        data["building_id"],
+                        data["published_evrak_id"],
+                        actor=data.get("actor") or data.get("by_actor") or "egemen",
+                    )
+                    self._send_json(200, res)
+                    return
                 self._send_json(404, {"error": "Not found"})
             except PermissionDeniedError as exc:
                 self._send_json(403, {"error": str(exc)})
+            except NetworkError as exc:
+                code = exc.status_code if exc.status_code in (401, 403) else 502
+                self._send_json(code, {"error": str(exc)})
             except (KernelError, OntologyError, OllamaError, KeyError, ValueError) as exc:
                 self._send_json(400, {"error": str(exc)})
             except Exception as exc:
@@ -1145,9 +1623,20 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
 class DistraGUIServer:
     """Local web-based spatial desktop server for distRA."""
 
-    def __init__(self, kernel: DistraKernel, host: str = "127.0.0.1", port: int = 8484) -> None:
+    def __init__(
+        self,
+        kernel: DistraKernel,
+        host: str = "127.0.0.1",
+        port: int = 8484,
+        *,
+        realtime_hub: RoomRealtimeHub | None = None,
+    ) -> None:
         self.kernel = kernel
-        self.httpd = ThreadingHTTPServer((host, port), _make_gui_handler(kernel))
+        self.realtime_hub = realtime_hub or RoomRealtimeHub()
+        self.httpd = _DaemonThreadingHTTPServer(
+            (host, port),
+            _make_gui_handler(kernel, realtime_hub=self.realtime_hub),
+        )
         self.host, self.port = self.httpd.server_address[:2]
         self._thread: threading.Thread | None = None
 

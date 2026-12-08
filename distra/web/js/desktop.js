@@ -387,11 +387,13 @@ function switchTab(tab) {
   const sp = document.getElementById("spaces-view");
   const d3 = document.getElementById("twin3d-view");
   const st = document.getElementById("staff-view");
+  const so = document.getElementById("social-view");
   const b1 = document.getElementById("tab-spaces-btn");
   const b3 = document.getElementById("tab-3d-btn");
   const b2 = document.getElementById("tab-staff-btn");
-  [sp, d3, st].forEach(el => { if (el) el.style.display = "none"; });
-  [b1, b3, b2].forEach(b => {
+  const b4 = document.getElementById("tab-social-btn");
+  [sp, d3, st, so].forEach(el => { if (el) el.style.display = "none"; });
+  [b1, b3, b2, b4].forEach(b => {
     if (!b) return;
     b.style.borderColor = "var(--border)";
     b.style.color = "var(--text)";
@@ -400,6 +402,10 @@ function switchTab(tab) {
     st.style.display = "block";
     b2.style.borderColor = "var(--accent)"; b2.style.color = "var(--accent)";
     loadStaffView();
+  } else if (tab === "social") {
+    if (so) so.style.display = "block";
+    if (b4) { b4.style.borderColor = "var(--accent)"; b4.style.color = "var(--accent)"; }
+    if (typeof loadSocialView === "function") loadSocialView();
   } else if (tab === "3d") {
     d3.style.display = "flex";
     b3.style.borderColor = "var(--accent)"; b3.style.color = "var(--accent)";
@@ -412,6 +418,8 @@ function switchTab(tab) {
 document.getElementById("tab-spaces-btn").onclick = () => switchTab("spaces");
 document.getElementById("tab-3d-btn").onclick = () => switchTab("3d");
 document.getElementById("tab-staff-btn").onclick = () => switchTab("staff");
+const tabSocialBtn = document.getElementById("tab-social-btn");
+if (tabSocialBtn) tabSocialBtn.onclick = () => switchTab("social");
 document.getElementById("exit-3d-btn").onclick = () => {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   switchTab("spaces");

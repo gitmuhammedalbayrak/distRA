@@ -179,7 +179,7 @@
 <body>
   <div class="topbar">
     <div class="topbar-inner">
-      <span class="topbar-title">distRA Technical Monograph &middot; v0.3.0-alpha</span>
+      <span class="topbar-title">distRA Technical Monograph &middot; v0.6.0</span>
       <nav class="topbar-nav">
         <a href="#motivation">1. Felsefe</a>
         <a href="#ontology">2. Ontoloji</a>
@@ -193,7 +193,7 @@
   </div>
 
   <main class="page">
-    <div class="paper-meta">Sistem Mimarisi ve Linux Dağıtımı Teknik Raporu &bull; Aralık 2026 &bull; Sürüm 0.3.0-alpha</div>
+    <div class="paper-meta">Sistem Mimarisi ve Linux Dağıtımı Teknik Raporu &bull; Aralık 2026 &bull; Sürüm 0.6.0</div>
     <h1>distRA: Kendi Kendini Kapsamayan Mekânsal Ontolojiye Sahip Kiosk-Modlu Linux Dağıtımı ve Çoklu-Ajan Sistemi</h1>
     <div class="authors">
       <strong>Muhammed Albayrak</strong> &middot; distRA Systems Project<br/>
@@ -201,7 +201,7 @@
     </div>
 
     <div class="artifact-links">
-      <a href="https://github.com/gitmuhammedalbayrak/distRA/releases/tag/v0.3.0-alpha" target="_blank" rel="noopener">[Artifact] Canlı Linux ISO (v0.3.0-alpha)</a>
+      <a href="https://github.com/gitmuhammedalbayrak/distRA/releases/tag/v0.6.0" target="_blank" rel="noopener">[Artifact] Canlı Linux ISO (v0.6.0)</a>
       <a href="ARCHITECTURE.tr.md">[Doküman] Mimari Spesifikasyon (TR)</a>
       <a href="ARCHITECTURE.md">[Paper] Architecture (EN)</a>
       <a href="PROMPT_ENGINEERING.md">[Not] Küçük Yerel Modeller İçin Bağlam Mühendisliği</a>
@@ -297,7 +297,8 @@
       distRA yalnızca masaüstü üstünde çalışan bir uygulama değil; Linux çekirdeği üzerinde doğrudan tam ekran <strong>kiosk-modlu</strong> mekânsal kabuğa önyüklenen (<code>distro/</code>) bağımsız bir <strong>Linux dağıtımıdır</strong>. Çekirdek katmanı sıfır dış Python bağımlılığıyla çalışır; ağ federasyonu (<code>distra-net</code>) ülkeler arası evrak aktarımını sağlar ve yerleşik JSON-RPC <strong>MCP</strong> sunucusu harici araçların aynı ontoloji kurallarıyla odaya/masaya erişmesine olanak tanır.
     </p>
 
-<pre># 1. Kaynak koddan deterministik test paketini çalıştırma (16 birim testi)
+<pre># 1. Kaynak koddan deterministik test paketini çalıştırma
+node --check distra/web/js/*.js
 python3 -m unittest discover -s tests -v
 
 # 2. Mekânsal masaüstü ve 3D/WebXR arayüzünü başlatma
@@ -307,7 +308,7 @@ python3 -m unittest discover -s tests -v
 ./bin/distra --root ./distra_world medicavet-run --model qwen2.5:3b --cooldown 6</pre>
 
     <p>
-      Sürekli bütünleşme katmanı (<code>.github/workflows/build-distro.yml</code>), her ana dal güncellemesinde birim testlerini çalıştırır ve önyüklenebilir Linux canlı ISO imajını (<code>distra-os.iso</code>) üretir. Güncel dağıtım yapısı <a href="https://github.com/gitmuhammedalbayrak/distRA/releases/tag/v0.3.0-alpha" target="_blank" rel="noopener">v0.3.0-alpha</a> sürümünde yayınlanmıştır.
+      Sürekli bütünleşme katmanı (<code>.github/workflows/build-distro.yml</code>), her ana dal güncellemesinde birim testlerini çalıştırır ve önyüklenebilir Linux canlı ISO imajını (<code>distra-os.iso</code>) üretir. Güncel dağıtım yapısı <a href="https://github.com/gitmuhammedalbayrak/distRA/releases/tag/v0.6.0" target="_blank" rel="noopener">v0.6.0</a> sürümünde yayınlanmıştır.
     </p>
 
     <h2 id="related">6. İlişkili Çalışmalar ve Konumlandırma</h2>
