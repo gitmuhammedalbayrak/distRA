@@ -20,10 +20,14 @@ async function loadSocialView() {
   const root = document.getElementById("social-view");
   if (!root) return;
   try {
-    const data = await api("/api/gui/travel/routes?probe=1");
+    const [data, placesRes] = await Promise.all([
+      api("/api/gui/travel/routes?probe=1"),
+      api(`/api/gui/public/places?actor=${encodeURIComponent(state.actor)}&include_closed=1`),
+    ]);
     socialState.routes = data.routes || [];
     socialState.vehicles = data.vehicles || {};
     socialState.travel = data.state || null;
+    socialState.places = placesRes.places || [];
     if (socialState.travel && socialState.travel.active) {
       try {
         const rem = await api(`/api/gui/travel/remote-ls?path=${encodeURIComponent(socialState.remotePath || "/")}`);
@@ -200,7 +204,7 @@ function renderSocialView() {
           }
           return;
         }
-        socialState.remotePath = "/";
+        socialState.remotePath = (res.state && res.state.remote_bina && res.state.remote_bina.path) || "/";
         await loadSocialView();
       } catch (err) {
         if (banner) {
@@ -550,10 +554,151 @@ function _mountChatVoicePanel() {
   }
 }
 
+function _mountVenuesPanel() {
+  const host = document.getElementById("social-extra-panels");
+  if (!host) return;
+  const venueCards = (socialState.places || [])
+    .map(p => {
+      const firstRoom = (p.rooms || []).find(r => r.name === "salon" || r.name === "okuma-salonu") || (p.rooms || [])[0];
+      return `
+        <div class="social-card" style="margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong>${p.kind === "cafe" ? "☕" : p.kind === "library" ? "📚" : "🏛️"} ${_escapeHtml(p.title || p.name)}</strong>
+              <span class="status-pill ${p.access === "open" ? "online" : "home"}">${_escapeHtml(p.access)}</span>
+              <div class="hint">${_escapeHtml(p.path)} &bull; Sahip: ${_escapeHtml(p.owner)} ${p.single_floor ? "&bull; Tek Kat" : ""}</div>
+              <div class="hint">Personel: ${_escapeHtml((p.staff_actors || []).join(", ") || "-")} &bull; Susturulan: ${_escapeHtml((p.muted_actors || []).join(", ") || "-")} &bull; Yasaklı: ${_escapeHtml((p.banned_actors || []).join(", ") || "-")}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${firstRoom ? `<button class="crumb venue-chat-btn" data-room="${_escapeHtml(firstRoom.id)}">Oda Sohbetine Gir (${_escapeHtml(firstRoom.name)})</button>` : ""}
+              <select class="social-input venue-access-sel" data-id="${_escapeHtml(p.id)}" style="width:130px;">
+                <option value="open" ${p.access === "open" ? "selected" : ""}>Herkese Açık (open)</option>
+                <option value="invited" ${p.access === "invited" ? "selected" : ""}>Davetli (invited)</option>
+                <option value="closed" ${p.access === "closed" ? "selected" : ""}>Kapalı (closed)</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+            <input class="social-input venue-target-actor" data-id="${_escapeHtml(p.id)}" placeholder="Hedef aktör (ör. mehmet)" style="width:170px;" />
+            <button class="crumb venue-mod-btn" data-id="${_escapeHtml(p.id)}" data-action="invite">Davet Et</button>
+            <button class="crumb venue-staff-btn" data-id="${_escapeHtml(p.id)}">Kafe Personeli Yap</button>
+            <button class="crumb venue-mod-btn" data-id="${_escapeHtml(p.id)}" data-action="mute">Sustur (Mute)</button>
+            <button class="crumb venue-mod-btn" data-id="${_escapeHtml(p.id)}" data-action="unmute">Susturmayı Kaldır</button>
+            <button class="crumb venue-mod-btn" data-id="${_escapeHtml(p.id)}" data-action="kick" style="color:var(--danger);border-color:var(--danger);">Çıkar (Kick)</button>
+            <button class="crumb venue-mod-btn" data-id="${_escapeHtml(p.id)}" data-action="unban">Yasağı Kaldır</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `
+    <div class="social-card" style="margin-bottom:14px;">
+      <h3 style="margin-bottom:8px;">Sosyal Kafe &amp; Kamusal Mekânlar</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:8px;">
+        <input id="cafe-name" class="social-input" value="kafe" placeholder="Kafe düğüm adı" />
+        <input id="cafe-title" class="social-input" value="distRA Kafesi" placeholder="Kafe başlığı" />
+        <select id="cafe-access" class="social-input">
+          <option value="open">Herkese Açık (open)</option>
+          <option value="invited">Sadece Davetli (invited)</option>
+          <option value="closed">Kapalı (closed)</option>
+        </select>
+        <input id="cafe-invited" class="social-input" placeholder="Davetliler (virgülle: ayse, ali)" />
+      </div>
+      <button class="new-btn" id="create-cafe-btn">Tek Katlı Sosyal Kafe Kur (Giriş / Salon / Personel Ofisi)</button>
+      <div style="margin-top:12px;">${venueCards || '<div class="hint">Henüz kamusal mekân yok.</div>'}</div>
+    </div>
+    <div id="social-library-slot"></div>
+  `;
+  host.appendChild(wrap);
+
+  const createCafeBtn = document.getElementById("create-cafe-btn");
+  if (createCafeBtn) {
+    createCafeBtn.onclick = async () => {
+      try {
+        const invited = document.getElementById("cafe-invited").value.split(",").map(s => s.trim()).filter(Boolean);
+        await api("/api/gui/venues/cafe/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: document.getElementById("cafe-name").value.trim() || "kafe",
+            title: document.getElementById("cafe-title").value.trim() || "Sosyal Kafe",
+            access: document.getElementById("cafe-access").value,
+            invited_actors: invited,
+            owner: state.actor,
+          }),
+        });
+        await loadSocialView();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  }
+
+  wrap.querySelectorAll(".venue-chat-btn").forEach(btn => {
+    btn.onclick = () => _connectRoomRealtime(btn.dataset.room, false);
+  });
+  wrap.querySelectorAll(".venue-access-sel").forEach(sel => {
+    sel.onchange = async () => {
+      try {
+        await api("/api/gui/venues/access", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ building_id: sel.dataset.id, access: sel.value, actor: state.actor }),
+        });
+        await loadSocialView();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+  wrap.querySelectorAll(".venue-staff-btn").forEach(btn => {
+    btn.onclick = async () => {
+      const inp = wrap.querySelector(`.venue-target-actor[data-id="${btn.dataset.id}"]`);
+      const target = inp ? inp.value.trim() : "";
+      if (!target) { alert("Hedef aktör adı girin."); return; }
+      try {
+        await api("/api/gui/venues/staff", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ building_id: btn.dataset.id, target_actor: target, actor: state.actor }),
+        });
+        await loadSocialView();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+  wrap.querySelectorAll(".venue-mod-btn").forEach(btn => {
+    btn.onclick = async () => {
+      const inp = wrap.querySelector(`.venue-target-actor[data-id="${btn.dataset.id}"]`);
+      const target = inp ? inp.value.trim() : "";
+      if (!target) { alert("Hedef aktör adı girin."); return; }
+      try {
+        await api("/api/gui/venues/moderate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            building_id: btn.dataset.id,
+            target_actor: target,
+            action: btn.dataset.action,
+            actor: state.actor,
+          }),
+        });
+        await loadSocialView();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+}
+
 const _origRenderSocialView = renderSocialView;
 renderSocialView = function () {
   _origRenderSocialView();
   _mountChatVoicePanel();
+  _mountVenuesPanel();
 };
 
 window.loadSocialView = loadSocialView;

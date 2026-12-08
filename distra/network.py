@@ -24,6 +24,7 @@ from typing import Any
 
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
 from .ontology import NodeType, OntologyError
+from .public_spaces import list_public_places as _list_public_places
 from .realtime import RoomRealtimeHub
 
 
@@ -108,33 +109,7 @@ def _pick_arrival_room(kernel: DistraKernel, building: Node) -> Node | None:
 
 
 def _discover_public_places(kernel: DistraKernel, *, actor: str = "") -> list[dict[str, Any]]:
-    places: list[dict[str, Any]] = []
-    for b in kernel.list_nodes_by_type(NodeType.BINA):
-        prof = (b.metadata or {}).get("public_profile")
-        if not isinstance(prof, dict):
-            continue
-        access = str(prof.get("access", "closed"))
-        if access == "closed":
-            continue
-        if access == "invited":
-            invited = prof.get("invited_actors") or []
-            if actor != b.owner and actor not in invited:
-                continue
-        if actor and actor in (prof.get("banned_actors") or []) and actor != b.owner:
-            continue
-        arr = _pick_arrival_room(kernel, b)
-        places.append({
-            "id": b.id,
-            "name": b.name,
-            "path": kernel.format_path(b.id),
-            "owner": b.owner,
-            "kind": prof.get("kind", "public"),
-            "title": prof.get("title", b.name),
-            "access": access,
-            "arrival_room_id": arr.id if arr else None,
-            "arrival_path": kernel.format_path(arr.id) if arr else kernel.format_path(b.id),
-        })
-    return places
+    return _list_public_places(kernel, actor=actor, include_closed=False)
 
 
 def _build_identity_payload(kernel: DistraKernel) -> dict[str, Any]:
@@ -454,7 +429,7 @@ def _make_handler(
                         "vehicle": vehicle,
                         "actor": actor,
                         "identity": _build_identity_payload(kernel),
-                        "bina": target_bldg.to_dict(),
+                        "bina": {**target_bldg.to_dict(), "path": kernel.format_path(target_bldg.id)},
                         "oda": {**target_room.to_dict(), "path": kernel.format_path(target_room.id)},
                         "session": session.to_dict(),
                         "places": _discover_public_places(kernel, actor=actor),

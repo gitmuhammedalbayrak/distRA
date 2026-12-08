@@ -26,6 +26,13 @@ from .medicavet_team import MEDICAVET_ROLES, ensure_medicavet_building
 from .network import DistraNetClient, NetworkError
 from .ollama_agent import OllamaError, generate_with_provider, run_ollama_agent
 from .ontology import NodeType, OntologyError, Role
+from .public_spaces import (
+    configure_public_venue,
+    create_cafe_venue,
+    grant_cafe_staff,
+    list_public_places,
+    moderate_visitor,
+)
 from .realtime import RoomRealtimeHub
 from .travel import (
     VEHICLE_TYPES,
@@ -682,6 +689,15 @@ def _make_gui_handler(
                     self._send_json(code, {"error": str(exc)})
                 except (KernelError, ValueError) as exc:
                     self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/public/places":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                actor = qs.get("actor", [""])[0]
+                include_closed = qs.get("include_closed", ["0"])[0] == "1"
+                self._send_json(200, {
+                    "places": list_public_places(kernel, actor=actor, include_closed=include_closed),
+                })
                 return
 
             self._send_json(404, {"error": "Not found"})
@@ -1420,6 +1436,54 @@ def _make_gui_handler(
                         return
                     sig = hub.send_signal(kernel, room_id, from_actor, to_actor, signal_type, payload)
                     self._send_json(200, {"signal": sig})
+                    return
+                if self.path == "/api/gui/venues/cafe/create":
+                    cafe = create_cafe_venue(
+                        kernel,
+                        parent_id=data.get("parent_id"),
+                        name=data.get("name", "kafe"),
+                        title=data.get("title", "Sosyal Kafe"),
+                        access=data.get("access", "open"),
+                        owner=data.get("owner") or data.get("actor") or "egemen",
+                        invited_actors=data.get("invited_actors"),
+                        description=data.get("description", ""),
+                    )
+                    _, world_map = _build_world_map(kernel)
+                    cafe["world_map"] = world_map
+                    self._send_json(200, cafe)
+                    return
+                if self.path == "/api/gui/venues/access":
+                    updated = configure_public_venue(
+                        kernel,
+                        data["building_id"],
+                        actor=data.get("actor", "egemen"),
+                        access=data["access"],
+                        kind=data.get("kind"),
+                        title=data.get("title"),
+                        invited_actors=data.get("invited_actors"),
+                        description=data.get("description"),
+                    )
+                    self._send_json(200, {"building": updated.to_dict()})
+                    return
+                if self.path == "/api/gui/venues/staff":
+                    res = grant_cafe_staff(
+                        kernel,
+                        data["building_id"],
+                        data["target_actor"],
+                        by_actor=data.get("actor") or data.get("by_actor") or "egemen",
+                    )
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/venues/moderate":
+                    res = moderate_visitor(
+                        kernel,
+                        data["building_id"],
+                        data["target_actor"],
+                        action=data["action"],
+                        by_actor=data.get("actor") or data.get("by_actor") or "egemen",
+                        realtime_hub=hub,
+                    )
+                    self._send_json(200, res)
                     return
                 self._send_json(404, {"error": "Not found"})
             except PermissionDeniedError as exc:
