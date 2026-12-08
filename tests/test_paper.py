@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 from distra.gui import DistraGUIServer
@@ -18,15 +21,22 @@ from distra.paper import (
     add_page,
     add_suggestion,
     create_book,
+    create_checklist,
     create_envelope,
     create_letter,
+    create_minutes,
     create_notebook,
+    create_petition,
     create_postcard,
     create_sheet,
     create_table_notebook,
     delete_table_row,
     deliver_correspondence,
     enclose_in_envelope,
+    export_table_csv,
+    export_table_xlsx,
+    import_table_csv,
+    import_table_xlsx,
     open_envelope,
     read_envelope_for_actor,
     read_paper_doc,
@@ -609,5 +619,290 @@ class TestDistraPaper(unittest.TestCase):
             gui.stop()
 
 
+class TestOfficialDocsAndTableExport(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.kernel = DistraKernel(self.root, strict_acl=True)
+        self.world = self.kernel.bootstrap_world(
+            ulke="turkiye",
+            arazi="disk0",
+            beylik="ana-beylik",
+            egemen="hakan",
+        )
+        bina = self.kernel.create_node(NodeType.BINA, "merkez", owner="hakan", parent_id=self.world["beylik"].id)
+        kat = self.kernel.create_node(NodeType.KAT, "kat-1", owner="hakan", parent_id=bina.id)
+        oda = self.kernel.create_node(NodeType.ODA, "ofis", owner="hakan", parent_id=kat.id)
+        self.masa = self.kernel.create_node(NodeType.MASA, "masa", owner="hakan", parent_id=oda.id)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    @staticmethod
+    def _post(base: str, path: str, payload: dict) -> dict:
+        req = urllib.request.Request(
+            f"{base}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def test_petition_minutes_and_checklist(self) -> None:
+        with self.assertRaises(PaperValidationError):
+            create_petition(self.kernel, self.masa.id, "bad-pet.paper", owner="hakan", recipient="  ")
+
+        p_node, p_doc = create_petition(
+            self.kernel,
+            self.masa.id,
+            "izin-dilekcesi.paper",
+            owner="hakan",
+            recipient="Genel Müdürlük",
+            subject="Laboratuvar Ekipmanı",
+            request_body="Talep arzıdır.",
+        )
+        self.assertEqual(p_doc["doc_kind"], "petition")
+        self.assertIsNone(p_doc["signed_at"])
+        p_signed = update_paper_fields(
+            self.kernel,
+            p_node.id,
+            actor="hakan",
+            fields={"request_body": "Güncel talep.", "sign": True},
+        )
+        self.assertIsNotNone(p_signed["signed_at"])
+        self.assertEqual(p_signed["signed_by"], "hakan")
+
+        m_node, m_doc = create_minutes(
+            self.kernel,
+            self.masa.id,
+            "haftalik-tutanak.paper",
+            owner="hakan",
+            title="Haftalık Toplantı",
+            location="Oda 101",
+            participants=["hakan", "ayse"],
+            decisions=[{"topic": "Bütçe", "decision": "Onaylandı", "owner": "hakan"}],
+        )
+        self.assertEqual(m_doc["doc_kind"], "minutes")
+        m_upd = update_paper_fields(
+            self.kernel,
+            m_node.id,
+            actor="hakan",
+            fields={
+                "participants": ["hakan", "ayse", "mehmet"],
+                "decisions": m_doc["decisions"] + [{"topic": "Takvim", "decision": "Cuma", "owner": "ayse"}],
+                "sign_actor": "ayse",
+            },
+        )
+        self.assertEqual(len(m_upd["decisions"]), 2)
+        self.assertEqual([s["actor"] for s in m_upd["signatures"]], ["ayse"])
+
+        c_node, c_doc = create_checklist(
+            self.kernel,
+            self.masa.id,
+            "kalite-foyu.paper",
+            owner="hakan",
+            title="Üretim Kontrolü",
+            items=[
+                {"item": "Güvenlik vanası", "result": "pass", "note": "Normal"},
+                {"item": "Etiketleme", "result": "fail", "note": "Eksik"},
+                {"item": "Soğuk depo", "result": "na"},
+            ],
+        )
+        self.assertEqual([it["result"] for it in c_doc["items"]], ["pass", "fail", "na"])
+        self.assertTrue(all(it["checked_at"] for it in c_doc["items"]))
+        with self.assertRaises(PaperValidationError):
+            create_checklist(
+                self.kernel,
+                self.masa.id,
+                "hatali-foy.paper",
+                owner="hakan",
+                title="Hatalı",
+                items=[{"item": "Test", "result": "invalid"}],
+            )
+
+    def test_csv_and_xlsx_roundtrip(self) -> None:
+        src_node, _ = create_table_notebook(
+            self.kernel,
+            self.masa.id,
+            "uretim-kaynak.paper",
+            owner="hakan",
+            title="Kaynak Üretim",
+        )
+        upsert_table_row(
+            self.kernel,
+            src_node.id,
+            1,
+            actor="hakan",
+            cells={"tarih": "2026-12-01", "urun": "Aşı Kutusu", "planlanan": 100, "gerceklesen": 95},
+        )
+        upsert_table_row(
+            self.kernel,
+            src_node.id,
+            1,
+            actor="hakan",
+            cells={"tarih": "2026-12-02", "urun": "Serolojik Kit", "planlanan": 50, "gerceklesen": 50},
+        )
+        src_doc = read_paper_doc(self.kernel, src_node.id)
+        assert src_doc is not None
+
+        csv_text = export_table_csv(src_doc, page_no=1)
+        self.assertIn("tarih,urun,planlanan,gerceklesen", csv_text)
+        self.assertIn("Aşı Kutusu", csv_text)
+
+        csv_dst, _ = create_table_notebook(
+            self.kernel,
+            self.masa.id,
+            "csv-hedef.paper",
+            owner="hakan",
+            title="CSV Hedef",
+        )
+        csv_imported = import_table_csv(self.kernel, csv_dst.id, 1, csv_text, actor="hakan", replace=True)
+        self.assertEqual(len(csv_imported["pages"][0]["rows"]), 2)
+        self.assertEqual(csv_imported["pages"][0]["totals"]["planlanan"], 150)
+        self.assertEqual(csv_imported["pages"][0]["totals"]["gerceklesen"], 145)
+
+        xlsx_bytes = export_table_xlsx(src_doc, page_no=1)
+        with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
+            self.assertIn("xl/worksheets/sheet1.xml", zf.namelist())
+            ws_root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+            self.assertTrue(ws_root.tag.endswith("worksheet"))
+
+        xlsx_dst, _ = create_table_notebook(
+            self.kernel,
+            self.masa.id,
+            "xlsx-hedef.paper",
+            owner="hakan",
+            title="XLSX Hedef",
+        )
+        xlsx_imported = import_table_xlsx(self.kernel, xlsx_dst.id, 1, xlsx_bytes, actor="hakan", replace=True)
+        self.assertEqual(len(xlsx_imported["pages"][0]["rows"]), 2)
+        self.assertEqual(xlsx_imported["pages"][0]["totals"]["planlanan"], 150)
+        self.assertEqual(xlsx_imported["pages"][0]["totals"]["gerceklesen"], 145)
+
+    def test_gui_official_docs_and_export_import_http(self) -> None:
+        gui = DistraGUIServer(self.kernel, port=0)
+        gui.start_background()
+        base = f"http://127.0.0.1:{gui.port}"
+        try:
+            for kind, name in (
+                ("petition", "gui-dilekce.paper"),
+                ("minutes", "gui-tutanak.paper"),
+                ("checklist", "gui-foy.paper"),
+            ):
+                created = self._post(
+                    base,
+                    "/api/gui/paper/create",
+                    {
+                        "parent_id": self.masa.id,
+                        "doc_kind": kind,
+                        "name": name,
+                        "title": f"Test {kind}",
+                        "recipient": "Başkanlık",
+                        "actor": "hakan",
+                    },
+                )
+                self.assertEqual(created["paper"]["doc_kind"], kind)
+
+            tbl = self._post(
+                base,
+                "/api/gui/paper/create",
+                {
+                    "parent_id": self.masa.id,
+                    "doc_kind": "table_notebook",
+                    "name": "http-tablo.paper",
+                    "title": "HTTP Tablo",
+                    "actor": "hakan",
+                },
+            )
+            ev_id = tbl["evrak"]["id"]
+            self._post(
+                base,
+                "/api/gui/paper/row",
+                {
+                    "evrak_id": ev_id,
+                    "page_no": 1,
+                    "actor": "hakan",
+                    "cells": {"tarih": "2026-12-03", "urun": "Cam Şişe", "planlanan": 40, "gerceklesen": 38},
+                },
+            )
+
+            with urllib.request.urlopen(f"{base}/api/gui/paper/export?evrak_id={ev_id}&page_no=1&format=csv&actor=hakan") as resp:
+                self.assertIn("text/csv", resp.headers.get("Content-Type", ""))
+                self.assertIn("attachment;", resp.headers.get("Content-Disposition", ""))
+                body = resp.read().decode("utf-8")
+                self.assertIn("Cam Şişe", body)
+
+            with urllib.request.urlopen(f"{base}/api/gui/paper/export?evrak_id={ev_id}&page_no=1&format=xlsx&actor=hakan") as resp:
+                self.assertIn("spreadsheetml.sheet", resp.headers.get("Content-Type", ""))
+                with zipfile.ZipFile(io.BytesIO(resp.read()), "r") as zf:
+                    self.assertIn("xl/worksheets/sheet1.xml", zf.namelist())
+
+            # Missing node -> 404, invalid format -> 400
+            with self.assertRaises(urllib.error.HTTPError) as ctx_404:
+                urllib.request.urlopen(f"{base}/api/gui/paper/export?evrak_id=nonexistent-id&format=csv")
+            self.assertEqual(ctx_404.exception.code, 404)
+
+            with self.assertRaises(urllib.error.HTTPError) as ctx_400:
+                urllib.request.urlopen(f"{base}/api/gui/paper/export?evrak_id={ev_id}&format=pdf")
+            self.assertEqual(ctx_400.exception.code, 400)
+
+            # Sealed envelope export blocked -> 403
+            lt = self._post(
+                base,
+                "/api/gui/paper/create",
+                {"parent_id": self.masa.id, "doc_kind": "letter", "name": "l.paper", "body": "x", "actor": "hakan"},
+            )
+            env = self._post(
+                base,
+                "/api/gui/paper/create",
+                {
+                    "parent_id": self.masa.id,
+                    "doc_kind": "envelope",
+                    "name": "z.paper",
+                    "sender": "hakan",
+                    "recipient": "ayse",
+                    "actor": "hakan",
+                },
+            )
+            self._post(base, "/api/gui/paper/envelope/enclose", {"envelope_id": env["evrak"]["id"], "letter_id": lt["evrak"]["id"], "actor": "hakan"})
+            self._post(base, "/api/gui/paper/envelope/seal", {"envelope_id": env["evrak"]["id"], "actor": "hakan"})
+            with self.assertRaises(urllib.error.HTTPError) as ctx_403:
+                urllib.request.urlopen(f"{base}/api/gui/paper/export?evrak_id={env['evrak']['id']}&actor=yabanci")
+            self.assertEqual(ctx_403.exception.code, 403)
+
+            # Import CSV over HTTP + ACL 403 check
+            imported = self._post(
+                base,
+                "/api/gui/paper/import-csv",
+                {
+                    "evrak_id": ev_id,
+                    "page_no": 1,
+                    "csv_text": "tarih,urun,planlanan,gerceklesen\n2026-12-04,Kapak,60,60\n",
+                    "actor": "hakan",
+                    "replace": False,
+                },
+            )
+            self.assertEqual(len(imported["paper"]["pages"][0]["rows"]), 2)
+            self.assertEqual(imported["paper"]["pages"][0]["totals"]["planlanan"], 100)
+
+            self.kernel.grant_access(ev_id, "ziyaretci", Role.ZIYARETCI, by_actor="hakan")
+            with self.assertRaises(urllib.error.HTTPError) as ctx_acl:
+                self._post(
+                    base,
+                    "/api/gui/paper/import-csv",
+                    {
+                        "evrak_id": ev_id,
+                        "page_no": 1,
+                        "csv_text": "tarih,urun,planlanan,gerceklesen\n2026-12-05,Yetkisiz,1,1\n",
+                        "actor": "ziyaretci",
+                    },
+                )
+            self.assertEqual(ctx_acl.exception.code, 403)
+        finally:
+            gui.stop()
+
+
 if __name__ == "__main__":
     unittest.main()
+

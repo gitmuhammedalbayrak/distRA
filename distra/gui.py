@@ -9,7 +9,9 @@ floors, drop desks, organize binders, and write documents.
 from __future__ import annotations
 
 import ast
+import base64
 import json
+import re
 import subprocess
 import threading
 import urllib.parse
@@ -27,15 +29,22 @@ from .paper import (
     add_page,
     add_suggestion,
     create_book,
+    create_checklist,
     create_envelope,
     create_letter,
+    create_minutes,
     create_notebook,
+    create_petition,
     create_postcard,
     create_sheet,
     create_table_notebook,
     delete_table_row,
     deliver_correspondence,
     enclose_in_envelope,
+    export_table_csv,
+    export_table_xlsx,
+    import_table_csv,
+    import_table_xlsx,
     open_envelope,
     parse_paper_doc,
     read_paper_doc,
@@ -381,6 +390,53 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                 except PermissionDeniedError as exc:
                     self._send_json(403, {"error": str(exc)})
                 except (KernelError, OntologyError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/paper/export":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    evrak_id = qs.get("evrak_id", [None])[0]
+                    if not evrak_id:
+                        raise ValueError("evrak_id gerekli")
+                    page_no = int(qs.get("page_no", ["1"])[0])
+                    fmt = (qs.get("format", ["csv"])[0] or "csv").strip().lower()
+                    req_actor = qs.get("actor", ["egemen"])[0]
+
+                    try:
+                        node = kernel.get_node(evrak_id)
+                    except KernelError as exc:
+                        self._send_json(404, {"error": str(exc)})
+                        return
+
+                    parsed = read_paper_for_actor(kernel, evrak_id, actor=req_actor)
+                    if parsed is None:
+                        self._send_json(404, {"error": "Evrak kağıt biçiminde değil."})
+                        return
+                    if parsed.get("locked"):
+                        raise PermissionDeniedError("Kapatılmış zarf dışa aktarılamaz.")
+
+                    if fmt == "csv":
+                        body = export_table_csv(parsed, page_no=page_no).encode("utf-8")
+                        ctype = "text/csv; charset=utf-8"
+                    elif fmt == "xlsx":
+                        body = export_table_xlsx(parsed, page_no=page_no)
+                        ctype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    else:
+                        raise ValueError(f"Desteklenmeyen format: {fmt}")
+
+                    stem = node.name.rsplit(".", 1)[0] if "." in node.name else node.name
+                    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-") or "tablo"
+                    filename = f"{safe_stem}-sayfa{page_no}.{fmt}"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except PermissionDeniedError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except (PaperError, OntologyError, ValueError) as exc:
                     self._send_json(400, {"error": str(exc)})
                 return
 
@@ -765,6 +821,51 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         )
                         self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
                         return
+                    if doc_kind == "petition":
+                        node, doc = create_petition(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            recipient=data.get("recipient") or "Yönetim Kurulu",
+                            subject=data.get("subject") or data.get("title", ""),
+                            request_body=data.get("request_body", ""),
+                            date=data.get("date"),
+                            signer=data.get("signer", actor),
+                            title=data.get("title", ""),
+                            signed=bool(data.get("signed", False)),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
+                    if doc_kind == "minutes":
+                        node, doc = create_minutes(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            title=data.get("title") or name,
+                            date=data.get("date"),
+                            location=data.get("location", ""),
+                            participants=data.get("participants"),
+                            agenda=data.get("agenda", ""),
+                            decisions=data.get("decisions"),
+                            signatures=data.get("signatures"),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
+                    if doc_kind == "checklist":
+                        node, doc = create_checklist(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            title=data.get("title") or name,
+                            date=data.get("date"),
+                            inspector=data.get("inspector", actor),
+                            items=data.get("items"),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
                     raise PaperError(f"Desteklenmeyen evrak türü: {doc_kind}")
                 if self.path == "/api/gui/paper/update":
                     doc = update_paper_fields(
@@ -884,6 +985,29 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         data["suggestion_id"],
                         actor=data.get("actor", "egemen"),
                         accept=bool(data.get("accept", False)),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/import-csv":
+                    doc = import_table_csv(
+                        kernel,
+                        data["evrak_id"],
+                        int(data.get("page_no", 1)),
+                        data["csv_text"],
+                        actor=data.get("actor", "egemen"),
+                        replace=bool(data.get("replace", False)),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/import-xlsx":
+                    xlsx_raw = base64.b64decode(data["xlsx_base64"])
+                    doc = import_table_xlsx(
+                        kernel,
+                        data["evrak_id"],
+                        int(data.get("page_no", 1)),
+                        xlsx_raw,
+                        actor=data.get("actor", "egemen"),
+                        replace=bool(data.get("replace", False)),
                     )
                     self._send_json(200, {"paper": doc})
                     return

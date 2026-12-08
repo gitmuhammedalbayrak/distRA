@@ -6,8 +6,13 @@ with schema `distra.paper.v1`, keeping full compatibility with plain-text Evrak.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import re
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 from datetime import date as dt_date, datetime, timezone
 from typing import Any
 
@@ -1084,6 +1089,46 @@ def update_paper_fields(
         for k in ("message", "recipient", "address", "sender", "date"):
             if k in fields and fields[k] is not None:
                 back[k] = str(fields[k])
+    elif kind == "petition":
+        for k in ("recipient", "date", "subject", "request_body", "signer"):
+            if k in fields and fields[k] is not None:
+                doc[k] = str(fields[k])
+        if fields.get("subject"):
+            doc.setdefault("cover", {})["title"] = str(fields["subject"]).strip()
+        if fields.get("sign"):
+            doc["signed_at"] = _now_iso()
+            doc["signed_by"] = fields.get("signer") or actor
+    elif kind == "minutes":
+        for k in ("title", "date", "location", "agenda"):
+            if k in fields and fields[k] is not None:
+                doc[k] = str(fields[k])
+        if "title" in fields and fields["title"]:
+            doc.setdefault("cover", {})["title"] = str(fields["title"]).strip()
+        if "participants" in fields and isinstance(fields["participants"], list):
+            doc["participants"] = [str(p).strip() for p in fields["participants"] if str(p).strip()]
+        if "decisions" in fields and isinstance(fields["decisions"], list):
+            doc["decisions"] = [
+                {
+                    "id": str(d.get("id") or f"dec-{uuid.uuid4().hex[:6]}"),
+                    "topic": str(d.get("topic") or ""),
+                    "decision": str(d.get("decision") or ""),
+                    "owner": str(d.get("owner") or ""),
+                }
+                for d in fields["decisions"]
+            ]
+        if fields.get("sign_actor"):
+            signer_name = str(fields["sign_actor"]).strip()
+            sigs = doc.setdefault("signatures", [])
+            if signer_name and not any(s.get("actor") == signer_name for s in sigs):
+                sigs.append({"actor": signer_name, "signed_at": _now_iso()})
+    elif kind == "checklist":
+        for k in ("title", "date", "inspector"):
+            if k in fields and fields[k] is not None:
+                doc[k] = str(fields[k])
+        if "title" in fields and fields["title"]:
+            doc.setdefault("cover", {})["title"] = str(fields["title"]).strip()
+        if "items" in fields and isinstance(fields["items"], list):
+            doc["items"] = _normalize_checklist_items(fields["items"])
     else:
         raise PaperValidationError(f"'{kind}' için alan güncelleme desteklenmiyor.")
 
@@ -1162,5 +1207,437 @@ def deliver_correspondence(
             f"kind={kind} to={recipient_name}",
         )
     return delivered_node, saved_doc
+
+
+CHECKLIST_RESULTS = ("pass", "fail", "na", "pending")
+
+
+def _normalize_checklist_items(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for raw in items or []:
+        res = str(raw.get("result") or "pending").strip().lower()
+        if res not in CHECKLIST_RESULTS:
+            raise PaperValidationError(
+                f"Geçersiz kontrol sonucu '{res}'. İzin verilenler: {', '.join(CHECKLIST_RESULTS)}"
+            )
+        checked_at = raw.get("checked_at")
+        if res != "pending" and not checked_at:
+            checked_at = _now_iso()
+        normalized.append(
+            {
+                "id": str(raw.get("id") or f"chk-{uuid.uuid4().hex[:6]}"),
+                "item": str(raw.get("item") or "").strip(),
+                "result": res,
+                "note": str(raw.get("note") or ""),
+                "checked_at": checked_at,
+            }
+        )
+    return normalized
+
+
+def create_petition(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    recipient: str,
+    subject: str = "",
+    request_body: str = "",
+    date: str | None = None,
+    signer: str = "",
+    title: str = "",
+    signed: bool = False,
+) -> tuple[Node, dict[str, Any]]:
+    """Create a structured Petition (`dilekce`) with recipient, request, and signature."""
+    clean_recipient = recipient.strip()
+    if not clean_recipient:
+        raise PaperValidationError("Dilekçe muhatabı boş olamaz.")
+    now = _now_iso()
+    clean_signer = signer.strip() or owner
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "petition",
+        "cover": {
+            "title": title.strip() or subject.strip() or name,
+            "author": owner,
+            "paper_size": "A4",
+            "created_at": now,
+        },
+        "recipient": clean_recipient,
+        "date": date or _today_iso(),
+        "subject": subject.strip(),
+        "request_body": request_body,
+        "signer": clean_signer,
+        "signed_at": now if signed else None,
+        "signed_by": clean_signer if signed else None,
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def create_minutes(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    title: str,
+    date: str | None = None,
+    location: str = "",
+    participants: list[str] | None = None,
+    agenda: str = "",
+    decisions: list[dict[str, Any]] | None = None,
+    signatures: list[dict[str, Any]] | None = None,
+) -> tuple[Node, dict[str, Any]]:
+    """Create structured Meeting Minutes (`tutanak`) with participants, decisions, and signatures."""
+    clean_title = title.strip()
+    if not clean_title:
+        raise PaperValidationError("Tutanak başlığı boş olamaz.")
+    now = _now_iso()
+    norm_decisions = [
+        {
+            "id": str(d.get("id") or f"dec-{uuid.uuid4().hex[:6]}"),
+            "topic": str(d.get("topic") or ""),
+            "decision": str(d.get("decision") or ""),
+            "owner": str(d.get("owner") or ""),
+        }
+        for d in (decisions or [])
+    ]
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "minutes",
+        "cover": {
+            "title": clean_title,
+            "author": owner,
+            "paper_size": "A4",
+            "created_at": now,
+        },
+        "title": clean_title,
+        "date": date or _today_iso(),
+        "location": location.strip(),
+        "participants": [str(p).strip() for p in (participants or [owner]) if str(p).strip()],
+        "agenda": agenda,
+        "decisions": norm_decisions,
+        "signatures": list(signatures or []),
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def create_checklist(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    title: str,
+    date: str | None = None,
+    inspector: str = "",
+    items: list[dict[str, Any]] | None = None,
+) -> tuple[Node, dict[str, Any]]:
+    """Create a structured Inspection Checklist (`kontrol_foyu`) with check items and results."""
+    clean_title = title.strip()
+    if not clean_title:
+        raise PaperValidationError("Kontrol föyü başlığı boş olamaz.")
+    now = _now_iso()
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "checklist",
+        "cover": {
+            "title": clean_title,
+            "author": owner,
+            "paper_size": "A4",
+            "created_at": now,
+        },
+        "title": clean_title,
+        "date": date or _today_iso(),
+        "inspector": inspector.strip() or owner,
+        "items": _normalize_checklist_items(items),
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def export_table_csv(doc: dict[str, Any], page_no: int = 1) -> str:
+    """Export a table page as UTF-8 CSV using column keys as header."""
+    page = _find_page(doc, page_no)
+    if page.get("page_kind") != "table":
+        raise PaperValidationError(f"Sayfa {page_no} tablo düzeninde değil.")
+    columns = page.get("columns") or []
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow([c["key"] for c in columns])
+    for row in page.get("rows") or []:
+        cells = row.get("cells") or {}
+        writer.writerow([cells.get(c["key"], "") for c in columns])
+    return buf.getvalue()
+
+
+def _map_header_to_col(columns: list[dict[str, Any]], header: str) -> str | None:
+    clean = header.strip().lower()
+    for col in columns:
+        if col["key"].lower() == clean or col["label"].lower() == clean:
+            return col["key"]
+    return None
+
+
+def import_table_csv(
+    kernel: DistraKernel,
+    evrak_id: str,
+    page_no: int,
+    csv_text: str,
+    *,
+    actor: str,
+    replace: bool = False,
+) -> dict[str, Any]:
+    """Import rows from CSV text into an existing table page with numeric validation."""
+    if kernel.strict_acl:
+        kernel.require_write_access(actor, evrak_id)
+    node, doc = _load_paper_doc(kernel, evrak_id)
+    page = _find_page(doc, page_no)
+    if page.get("page_kind") != "table":
+        raise PaperValidationError(f"Sayfa {page_no} tablo düzeninde değil.")
+    columns = page.get("columns") or []
+
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    if not reader.fieldnames:
+        raise PaperValidationError("CSV başlık satırı bulunamadı.")
+    header_map = {fn: _map_header_to_col(columns, fn) for fn in reader.fieldnames if fn}
+
+    new_rows: list[dict[str, Any]] = [] if replace else list(page.get("rows") or [])
+    for raw_row in reader:
+        cells: dict[str, Any] = {}
+        for fn, val in raw_row.items():
+            if not fn:
+                continue
+            col_key = header_map.get(fn)
+            if col_key is not None:
+                cells[col_key] = val
+        if not any(str(v).strip() for v in cells.values()):
+            continue
+        validated = _validate_row_cells(columns, cells, partial=False)
+        new_rows.append(
+            {
+                "id": f"row-{uuid.uuid4().hex[:8]}",
+                "cells": validated,
+                "updated_at": _now_iso(),
+                "updated_by": actor,
+            }
+        )
+
+    page["rows"] = new_rows
+    assert node.parent_id is not None
+    _, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=actor)
+    return saved
+
+
+def _col_index_to_letters(idx: int) -> str:
+    """Convert 1-based column index (1 -> A, 27 -> AA) to Excel letters."""
+    res = ""
+    while idx > 0:
+        idx, rem = divmod(idx - 1, 26)
+        res = chr(65 + rem) + res
+    return res
+
+
+def _letters_to_col_index(letters: str) -> int:
+    idx = 0
+    for ch in letters.upper():
+        idx = idx * 26 + (ord(ch) - 64)
+    return idx
+
+
+def _xml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def export_table_xlsx(doc: dict[str, Any], page_no: int = 1) -> bytes:
+    """Export a table page as a pure-stdlib OOXML `.xlsx` workbook."""
+    page = _find_page(doc, page_no)
+    if page.get("page_kind") != "table":
+        raise PaperValidationError(f"Sayfa {page_no} tablo düzeninde değil.")
+    columns = page.get("columns") or []
+    rows = page.get("rows") or []
+
+    sheet_rows: list[str] = []
+    # Row 1: Header keys
+    hdr_cells = []
+    for ci, col in enumerate(columns, start=1):
+        ref = f"{_col_index_to_letters(ci)}1"
+        hdr_cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{_xml_escape(col["key"])}</t></is></c>')
+    sheet_rows.append(f'<row r="1">{"".join(hdr_cells)}</row>')
+
+    # Data rows
+    for ri, row in enumerate(rows, start=2):
+        cells_dict = row.get("cells") or {}
+        row_xml = []
+        for ci, col in enumerate(columns, start=1):
+            ref = f"{_col_index_to_letters(ci)}{ri}"
+            val = cells_dict.get(col["key"], "")
+            if col.get("type") == "number" and val not in ("", None) and isinstance(val, (int, float)):
+                row_xml.append(f'<c r="{ref}"><v>{val}</v></c>')
+            else:
+                row_xml.append(
+                    f'<c r="{ref}" t="inlineStr"><is><t>{_xml_escape(str(val if val is not None else ""))}</t></is></c>'
+                )
+        sheet_rows.append(f'<row r="{ri}">{"".join(row_xml)}</row>')
+
+    worksheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(sheet_rows)}</sheetData>'
+        '</worksheet>'
+    )
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '</Types>'
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>'
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Sayfa1" sheetId="1" r:id="rId1"/></sheets>'
+        '</workbook>'
+    )
+    wb_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '</Relationships>'
+    )
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types_xml)
+        zf.writestr("_rels/.rels", rels_xml)
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", worksheet_xml)
+    return out.getvalue()
+
+
+def import_table_xlsx(
+    kernel: DistraKernel,
+    evrak_id: str,
+    page_no: int,
+    xlsx_bytes: bytes,
+    *,
+    actor: str,
+    replace: bool = False,
+) -> dict[str, Any]:
+    """Import rows from an `.xlsx` workbook into a table page (pure-stdlib XML+ZIP)."""
+    if kernel.strict_acl:
+        kernel.require_write_access(actor, evrak_id)
+    node, doc = _load_paper_doc(kernel, evrak_id)
+    page = _find_page(doc, page_no)
+    if page.get("page_kind") != "table":
+        raise PaperValidationError(f"Sayfa {page_no} tablo düzeninde değil.")
+    columns = page.get("columns") or []
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r")
+    except zipfile.BadZipFile as exc:
+        raise PaperValidationError("Geçersiz .xlsx dosyası.") from exc
+
+    with zf:
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            sst = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in sst:
+                texts = [t.text or "" for t in si.iter() if t.tag.endswith("}t") or t.tag == "t"]
+                shared_strings.append("".join(texts))
+
+        if "xl/worksheets/sheet1.xml" not in zf.namelist():
+            raise PaperValidationError("Çalışma sayfası (sheet1.xml) bulunamadı.")
+        ws = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+
+    parsed_rows: list[dict[int, str]] = []
+    for row_el in ws.iter():
+        if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
+            continue
+        row_map: dict[int, str] = {}
+        next_col = 1
+        for cell_el in row_el:
+            if not (cell_el.tag.endswith("}c") or cell_el.tag == "c"):
+                continue
+            ref = cell_el.attrib.get("r", "")
+            m = re.match(r"^([A-Za-z]+)\d+$", ref)
+            col_idx = _letters_to_col_index(m.group(1)) if m else next_col
+            next_col = col_idx + 1
+
+            ctype = cell_el.attrib.get("t", "")
+            val = ""
+            if ctype == "inlineStr":
+                texts = [t.text or "" for t in cell_el.iter() if t.tag.endswith("}t") or t.tag == "t"]
+                val = "".join(texts)
+            else:
+                v_el = next((ch for ch in cell_el if ch.tag.endswith("}v") or ch.tag == "v"), None)
+                if v_el is not None and v_el.text is not None:
+                    if ctype == "s":
+                        idx = int(v_el.text)
+                        val = shared_strings[idx] if 0 <= idx < len(shared_strings) else ""
+                    else:
+                        val = v_el.text
+            row_map[col_idx] = val
+        if row_map:
+            parsed_rows.append(row_map)
+
+    if not parsed_rows:
+        raise PaperValidationError("Excel çalışma sayfası boş.")
+
+    header_row = parsed_rows[0]
+    col_mapping: dict[int, str] = {}
+    for cidx, h_val in header_row.items():
+        mapped = _map_header_to_col(columns, h_val)
+        if mapped is not None:
+            col_mapping[cidx] = mapped
+
+    new_rows: list[dict[str, Any]] = [] if replace else list(page.get("rows") or [])
+    for r_map in parsed_rows[1:]:
+        cells: dict[str, Any] = {}
+        for cidx, col_key in col_mapping.items():
+            if cidx in r_map:
+                cells[col_key] = r_map[cidx]
+        if not any(str(v).strip() for v in cells.values()):
+            continue
+        validated = _validate_row_cells(columns, cells, partial=False)
+        new_rows.append(
+            {
+                "id": f"row-{uuid.uuid4().hex[:8]}",
+                "cells": validated,
+                "updated_at": _now_iso(),
+                "updated_by": actor,
+            }
+        )
+
+    page["rows"] = new_rows
+    assert node.parent_id is not None
+    _, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=actor)
+    return saved
+
 
 

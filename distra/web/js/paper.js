@@ -58,6 +58,9 @@ function openPaperCreateModal(parentId) {
             <option value="letter">Mektup</option>
             <option value="envelope">Zarf</option>
             <option value="postcard">Kartpostal (İki Yüzlü)</option>
+            <option value="petition">Dilekçe (Resmî Başvuru)</option>
+            <option value="minutes">Toplantı Tutanağı</option>
+            <option value="checklist">Kontrol Föyü</option>
           </select>
         </div>
         <div>
@@ -69,7 +72,7 @@ function openPaperCreateModal(parentId) {
           <input id="pc-title" value="Haftalık Üretim Planı" />
         </div>
         <div>
-          <label class="hint">Dönem / Alıcı (Zarf/Kartpostal)</label>
+          <label class="hint">Dönem / Alıcı / Muhatap</label>
           <input id="pc-period" value="2026-W50" />
         </div>
         <div>
@@ -159,6 +162,18 @@ function renderPaperDocument(container, data) {
   }
   if (doc.doc_kind === "postcard") {
     renderPostcardView(container, evrak, doc);
+    return;
+  }
+  if (doc.doc_kind === "petition") {
+    renderPetitionView(container, evrak, doc);
+    return;
+  }
+  if (doc.doc_kind === "minutes") {
+    renderMinutesView(container, evrak, doc);
+    return;
+  }
+  if (doc.doc_kind === "checklist") {
+    renderChecklistView(container, evrak, doc);
     return;
   }
 
@@ -421,6 +436,94 @@ function renderTablePageBody(sheet, evrak, doc, page) {
   headerRow.className = "paper-page-subhead";
   headerRow.innerHTML = `<span><strong>Sayfa ${page.page_no}:</strong> ${escapeHtml(page.title || "")}</span><span>Tarih: ${escapeHtml(page.date || "-")}</span>`;
   sheet.appendChild(headerRow);
+
+  const toolsBar = document.createElement("div");
+  toolsBar.className = "paper-table-tools";
+  const csvExpBtn = document.createElement("button");
+  csvExpBtn.className = "paper-mini-btn";
+  csvExpBtn.textContent = "CSV Dışa Aktar";
+  csvExpBtn.onclick = () => {
+    window.location.href = `/api/gui/paper/export?evrak_id=${encodeURIComponent(evrak.id)}&page_no=${page.page_no}&format=csv&actor=${encodeURIComponent(state.actor)}`;
+  };
+  const xlsxExpBtn = document.createElement("button");
+  xlsxExpBtn.className = "paper-mini-btn add";
+  xlsxExpBtn.textContent = "Excel (.xlsx) Dışa Aktar";
+  xlsxExpBtn.onclick = () => {
+    window.location.href = `/api/gui/paper/export?evrak_id=${encodeURIComponent(evrak.id)}&page_no=${page.page_no}&format=xlsx&actor=${encodeURIComponent(state.actor)}`;
+  };
+  const csvImpInput = document.createElement("input");
+  csvImpInput.type = "file";
+  csvImpInput.accept = ".csv,text/csv";
+  csvImpInput.style.display = "none";
+  csvImpInput.onchange = async () => {
+    const f = csvImpInput.files && csvImpInput.files[0];
+    if (!f) return;
+    try {
+      const csvText = await f.text();
+      await api("/api/gui/paper/import-csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          evrak_id: evrak.id,
+          page_no: page.page_no,
+          csv_text: csvText,
+          actor: state.actor,
+          replace: false
+        })
+      });
+      load(evrak.id);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      csvImpInput.value = "";
+    }
+  };
+  const csvImpBtn = document.createElement("button");
+  csvImpBtn.className = "paper-mini-btn";
+  csvImpBtn.textContent = "CSV İçe Aktar";
+  csvImpBtn.onclick = () => csvImpInput.click();
+
+  const xlsxImpInput = document.createElement("input");
+  xlsxImpInput.type = "file";
+  xlsxImpInput.accept = ".xlsx";
+  xlsxImpInput.style.display = "none";
+  xlsxImpInput.onchange = async () => {
+    const f = xlsxImpInput.files && xlsxImpInput.files[0];
+    if (!f) return;
+    try {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+      await api("/api/gui/paper/import-xlsx", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          evrak_id: evrak.id,
+          page_no: page.page_no,
+          xlsx_base64: btoa(bin),
+          actor: state.actor,
+          replace: false
+        })
+      });
+      load(evrak.id);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      xlsxImpInput.value = "";
+    }
+  };
+  const xlsxImpBtn = document.createElement("button");
+  xlsxImpBtn.className = "paper-mini-btn add";
+  xlsxImpBtn.textContent = "Excel (.xlsx) İçe Aktar";
+  xlsxImpBtn.onclick = () => xlsxImpInput.click();
+
+  toolsBar.appendChild(csvExpBtn);
+  toolsBar.appendChild(xlsxExpBtn);
+  toolsBar.appendChild(csvImpBtn);
+  toolsBar.appendChild(xlsxImpBtn);
+  toolsBar.appendChild(csvImpInput);
+  toolsBar.appendChild(xlsxImpInput);
+  sheet.appendChild(toolsBar);
 
   const tableWrap = document.createElement("div");
   tableWrap.style.overflowX = "auto";
@@ -1016,3 +1119,294 @@ function renderPostcardView(container, evrak, doc) {
   }
 }
 
+function renderPetitionView(container, evrak, doc) {
+  const wrap = document.createElement("div");
+  wrap.className = "paper-workspace";
+  const sheet = document.createElement("div");
+  sheet.className = "paper-sheet paper-bind-sheet";
+  const signedBadge = doc.signed_at
+    ? `<span class="paper-official-badge signed">İmzalandı (${escapeHtml(doc.signed_by || doc.signer)} • ${escapeHtml(doc.signed_at)})</span>`
+    : `<span class="paper-official-badge draft">İmzasız Taslak</span>`;
+  sheet.innerHTML = `
+    <div class="paper-cover-header">
+      <div>
+        <div class="paper-kind-tag">Resmî Başvuru &bull; Dilekçe (A4)</div>
+        <h2 class="paper-title">${escapeHtml(doc.subject || (doc.cover && doc.cover.title) || evrak.name)}</h2>
+        <div class="paper-meta">${signedBadge}</div>
+      </div>
+      <div class="paper-meta">Tarih: <input id="pet-date" class="paper-inline-input" value="${escapeHtml(doc.date || "")}" /></div>
+    </div>
+    <label class="paper-field-label">Muhatap Kurum / Makam</label>
+    <input id="pet-recipient" class="paper-field-input" value="${escapeHtml(doc.recipient || "")}" />
+    <label class="paper-field-label" style="margin-top:8px;">Konu</label>
+    <input id="pet-subject" class="paper-field-input" value="${escapeHtml(doc.subject || "")}" />
+    <label class="paper-field-label" style="margin-top:8px;">Arz / Talep Metni</label>
+    <textarea id="pet-body" class="paper-text-surface paper-blank">${escapeHtml(doc.request_body || "")}</textarea>
+    <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div>
+        <span class="paper-field-label">İmza Sahibi</span>
+        <input id="pet-signer" class="paper-inline-input" value="${escapeHtml(doc.signer || state.actor)}" />
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="paper-mini-btn" id="pet-save-btn" style="padding:7px 12px;">Taslağı Kaydet</button>
+        <button class="paper-mini-btn add" id="pet-sign-btn" style="padding:7px 14px;">İmzala &amp; Kaydet</button>
+      </div>
+    </div>
+  `;
+  wrap.appendChild(sheet);
+  container.innerHTML = "";
+  container.appendChild(wrap);
+
+  const savePetition = async (sign) => {
+    try {
+      await api("/api/gui/paper/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          evrak_id: evrak.id,
+          actor: state.actor,
+          fields: {
+            recipient: document.getElementById("pet-recipient").value,
+            date: document.getElementById("pet-date").value,
+            subject: document.getElementById("pet-subject").value,
+            request_body: document.getElementById("pet-body").value,
+            signer: document.getElementById("pet-signer").value,
+            sign: !!sign
+          }
+        })
+      });
+      load(evrak.id);
+    } catch (err) { alert(err.message); }
+  };
+  document.getElementById("pet-save-btn").onclick = () => savePetition(false);
+  document.getElementById("pet-sign-btn").onclick = () => savePetition(true);
+}
+
+function renderMinutesView(container, evrak, doc) {
+  const wrap = document.createElement("div");
+  wrap.className = "paper-workspace";
+  const sheet = document.createElement("div");
+  sheet.className = "paper-sheet paper-bind-sheet";
+  const decisions = JSON.parse(JSON.stringify(doc.decisions || []));
+  const sigsHtml = (doc.signatures || []).length
+    ? (doc.signatures || []).map(s => `<span class="paper-official-badge signed">${escapeHtml(s.actor)} (${escapeHtml(s.signed_at || "")})</span>`).join(" ")
+    : `<span class="paper-official-badge draft">Henüz katılımcı imzası yok</span>`;
+
+  sheet.innerHTML = `
+    <div class="paper-cover-header">
+      <div>
+        <div class="paper-kind-tag">Toplantı Tutanağı (A4)</div>
+        <h2 class="paper-title">${escapeHtml(doc.title || evrak.name)}</h2>
+      </div>
+      <div class="paper-meta">Tarih: <input id="min-date" class="paper-inline-input" value="${escapeHtml(doc.date || "")}" /></div>
+    </div>
+    <div class="paper-form-grid" style="margin-bottom:8px;">
+      <div>
+        <label class="paper-field-label">Toplantı Başlığı</label>
+        <input id="min-title" class="paper-field-input" value="${escapeHtml(doc.title || "")}" />
+      </div>
+      <div>
+        <label class="paper-field-label">Yer / Oda</label>
+        <input id="min-location" class="paper-field-input" value="${escapeHtml(doc.location || "")}" />
+      </div>
+    </div>
+    <label class="paper-field-label">Katılımcılar (virgülle ayırın)</label>
+    <input id="min-participants" class="paper-field-input" value="${escapeHtml((doc.participants || []).join(", "))}" />
+    <label class="paper-field-label" style="margin-top:8px;">Gündem</label>
+    <textarea id="min-agenda" class="paper-text-surface paper-lined" style="min-height:110px;">${escapeHtml(doc.agenda || "")}</textarea>
+    <div style="margin-top:10px;font-weight:700;font-size:13px;color:#1e3a5f;">Alınan Kararlar</div>
+    <table class="paper-table" style="margin-top:4px;">
+      <thead><tr><th>Konu</th><th>Karar</th><th>Sorumlu</th><th>İşlem</th></tr></thead>
+      <tbody id="min-decisions-body"></tbody>
+    </table>
+    <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
+      <input id="min-new-topic" class="paper-inline-input" placeholder="Konu" />
+      <input id="min-new-decision" class="paper-inline-input" style="width:200px;" placeholder="Karar özeti" />
+      <input id="min-new-owner" class="paper-inline-input" placeholder="Sorumlu" />
+      <button class="paper-mini-btn add" id="min-add-dec-btn">+ Karar Ekle</button>
+    </div>
+    <div style="margin-top:12px;">
+      <span class="paper-field-label">Katılımcı İmzaları</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">${sigsHtml}</div>
+    </div>
+    <div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px;">
+      <button class="paper-mini-btn" id="min-sign-btn" style="padding:7px 12px;">Katılımcı Olarak İmzala (${escapeHtml(state.actor)})</button>
+      <button class="paper-mini-btn add" id="min-save-btn" style="padding:7px 14px;">Tutanağı Kaydet</button>
+    </div>
+  `;
+  wrap.appendChild(sheet);
+  container.innerHTML = "";
+  container.appendChild(wrap);
+
+  const tbody = document.getElementById("min-decisions-body");
+  const drawDecisions = () => {
+    tbody.innerHTML = "";
+    decisions.forEach((d, idx) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><input class="paper-cell-input dec-topic" value="${escapeHtml(d.topic || "")}" /></td>
+        <td><input class="paper-cell-input dec-text" value="${escapeHtml(d.decision || "")}" /></td>
+        <td><input class="paper-cell-input dec-owner" value="${escapeHtml(d.owner || "")}" /></td>
+        <td><button class="paper-mini-btn danger">Sil</button></td>
+      `;
+      tr.querySelector("button").onclick = () => { decisions.splice(idx, 1); drawDecisions(); };
+      tr.querySelector(".dec-topic").oninput = e => { d.topic = e.target.value; };
+      tr.querySelector(".dec-text").oninput = e => { d.decision = e.target.value; };
+      tr.querySelector(".dec-owner").oninput = e => { d.owner = e.target.value; };
+      tbody.appendChild(tr);
+    });
+  };
+  drawDecisions();
+
+  document.getElementById("min-add-dec-btn").onclick = () => {
+    const topic = document.getElementById("min-new-topic").value.trim();
+    const decision = document.getElementById("min-new-decision").value.trim();
+    const owner = document.getElementById("min-new-owner").value.trim();
+    if (!topic && !decision) return;
+    decisions.push({ topic, decision, owner });
+    document.getElementById("min-new-topic").value = "";
+    document.getElementById("min-new-decision").value = "";
+    document.getElementById("min-new-owner").value = "";
+    drawDecisions();
+  };
+
+  const saveMinutes = async (signActor) => {
+    const parts = document.getElementById("min-participants").value.split(",").map(s => s.trim()).filter(Boolean);
+    const fields = {
+      title: document.getElementById("min-title").value,
+      date: document.getElementById("min-date").value,
+      location: document.getElementById("min-location").value,
+      participants: parts,
+      agenda: document.getElementById("min-agenda").value,
+      decisions
+    };
+    if (signActor) fields.sign_actor = signActor;
+    try {
+      await api("/api/gui/paper/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ evrak_id: evrak.id, actor: state.actor, fields })
+      });
+      load(evrak.id);
+    } catch (err) { alert(err.message); }
+  };
+  document.getElementById("min-save-btn").onclick = () => saveMinutes(null);
+  document.getElementById("min-sign-btn").onclick = () => saveMinutes(state.actor);
+}
+
+function renderChecklistView(container, evrak, doc) {
+  const wrap = document.createElement("div");
+  wrap.className = "paper-workspace";
+  const sheet = document.createElement("div");
+  sheet.className = "paper-sheet paper-bind-sheet";
+  const items = JSON.parse(JSON.stringify(doc.items || []));
+  const counts = { pass: 0, fail: 0, na: 0, pending: 0 };
+  items.forEach(it => { counts[it.result || "pending"] = (counts[it.result || "pending"] || 0) + 1; });
+
+  sheet.innerHTML = `
+    <div class="paper-cover-header">
+      <div>
+        <div class="paper-kind-tag">Denetim &amp; Kalite &bull; Kontrol Föyü (A4)</div>
+        <h2 class="paper-title">${escapeHtml(doc.title || evrak.name)}</h2>
+      </div>
+      <div class="paper-meta">Tarih: <input id="chk-date" class="paper-inline-input" value="${escapeHtml(doc.date || "")}" /></div>
+    </div>
+    <div class="paper-form-grid" style="margin-bottom:8px;">
+      <div>
+        <label class="paper-field-label">Föy Başlığı</label>
+        <input id="chk-title" class="paper-field-input" value="${escapeHtml(doc.title || "")}" />
+      </div>
+      <div>
+        <label class="paper-field-label">Denetçi / Sorumlu</label>
+        <input id="chk-inspector" class="paper-field-input" value="${escapeHtml(doc.inspector || state.actor)}" />
+      </div>
+    </div>
+    <div class="paper-checklist-summary">
+      <span class="paper-official-badge paper-badge-pass">Uygun: ${counts.pass}</span>
+      <span class="paper-official-badge paper-badge-fail">Uygunsuz: ${counts.fail}</span>
+      <span class="paper-official-badge paper-badge-na">Muaf / N/A: ${counts.na}</span>
+      <span class="paper-official-badge paper-badge-pending">Bekliyor: ${counts.pending}</span>
+    </div>
+    <table class="paper-table">
+      <thead><tr><th>Kontrol Maddesi</th><th>Sonuç</th><th>Not</th><th>İşlem</th></tr></thead>
+      <tbody id="chk-items-body"></tbody>
+    </table>
+    <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
+      <input id="chk-new-item" class="paper-inline-input" style="width:220px;" placeholder="Yeni kontrol maddesi" />
+      <select id="chk-new-res" class="paper-inline-input">
+        <option value="pending">Bekliyor</option>
+        <option value="pass">Uygun (Pass)</option>
+        <option value="fail">Uygunsuz (Fail)</option>
+        <option value="na">Gerekmez (N/A)</option>
+      </select>
+      <input id="chk-new-note" class="paper-inline-input" placeholder="Açıklama / Not" />
+      <button class="paper-mini-btn add" id="chk-add-btn">+ Madde Ekle</button>
+    </div>
+    <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+      <button class="paper-mini-btn add" id="chk-save-btn" style="padding:7px 14px;">Kontrol Föyünü Kaydet</button>
+    </div>
+  `;
+  wrap.appendChild(sheet);
+  container.innerHTML = "";
+  container.appendChild(wrap);
+
+  const tbody = document.getElementById("chk-items-body");
+  const drawItems = () => {
+    tbody.innerHTML = "";
+    items.forEach((it, idx) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><input class="paper-cell-input chk-item-txt" value="${escapeHtml(it.item || "")}" /></td>
+        <td>
+          <select class="paper-cell-input chk-item-res">
+            <option value="pending" ${it.result === "pending" ? "selected" : ""}>Bekliyor</option>
+            <option value="pass" ${it.result === "pass" ? "selected" : ""}>Uygun</option>
+            <option value="fail" ${it.result === "fail" ? "selected" : ""}>Uygunsuz</option>
+            <option value="na" ${it.result === "na" ? "selected" : ""}>Gerekmez</option>
+          </select>
+        </td>
+        <td><input class="paper-cell-input chk-item-note" value="${escapeHtml(it.note || "")}" /></td>
+        <td><button class="paper-mini-btn danger">Sil</button></td>
+      `;
+      tr.querySelector("button").onclick = () => { items.splice(idx, 1); drawItems(); };
+      tr.querySelector(".chk-item-txt").oninput = e => { it.item = e.target.value; };
+      tr.querySelector(".chk-item-res").onchange = e => { it.result = e.target.value; };
+      tr.querySelector(".chk-item-note").oninput = e => { it.note = e.target.value; };
+      tbody.appendChild(tr);
+    });
+  };
+  drawItems();
+
+  document.getElementById("chk-add-btn").onclick = () => {
+    const item = document.getElementById("chk-new-item").value.trim();
+    if (!item) return;
+    items.push({
+      item,
+      result: document.getElementById("chk-new-res").value,
+      note: document.getElementById("chk-new-note").value
+    });
+    document.getElementById("chk-new-item").value = "";
+    document.getElementById("chk-new-note").value = "";
+    drawItems();
+  };
+
+  document.getElementById("chk-save-btn").onclick = async () => {
+    try {
+      await api("/api/gui/paper/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          evrak_id: evrak.id,
+          actor: state.actor,
+          fields: {
+            title: document.getElementById("chk-title").value,
+            date: document.getElementById("chk-date").value,
+            inspector: document.getElementById("chk-inspector").value,
+            items
+          }
+        })
+      });
+      load(evrak.id);
+    } catch (err) { alert(err.message); }
+  };
+}
