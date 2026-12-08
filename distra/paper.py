@@ -308,18 +308,31 @@ def add_page(
 
     pages = doc.setdefault("pages", [])
     next_no = len(pages) + 1
-    new_page: dict[str, Any] = {
-        "page_no": next_no,
-        "date": date or _today_iso(),
-        "title": title.strip() or f"Sayfa {next_no}",
-        "page_kind": page_kind,
-    }
-    if page_kind == "table":
-        cols = _normalize_columns(columns) if columns else (doc.get("default_columns") or DEFAULT_TABLE_COLUMNS)
-        new_page["columns"] = json.loads(json.dumps(cols))
-        new_page["rows"] = []
+    clean_page_title = title.strip() or (f"Bölüm {next_no}" if kind == "book" else f"Sayfa {next_no}")
+    if kind == "book":
+        if page_kind == "table":
+            raise PaperValidationError("Kitap sayfaları tablo düzeninde olamaz.")
+        new_page: dict[str, Any] = {
+            "page_no": next_no,
+            "chapter": clean_page_title,
+            "title": clean_page_title,
+            "page_kind": "blank",
+            "body": content,
+            "content": content,
+        }
     else:
-        new_page["content"] = content
+        new_page = {
+            "page_no": next_no,
+            "date": date or _today_iso(),
+            "title": clean_page_title,
+            "page_kind": page_kind,
+        }
+        if page_kind == "table":
+            cols = _normalize_columns(columns) if columns else (doc.get("default_columns") or DEFAULT_TABLE_COLUMNS)
+            new_page["columns"] = json.loads(json.dumps(cols))
+            new_page["rows"] = []
+        else:
+            new_page["content"] = content
 
     pages.append(new_page)
     assert node.parent_id is not None
@@ -523,3 +536,259 @@ def resolve_suggestion(
             f"suggestion={suggestion_id}",
         )
     return saved
+
+
+def _build_page_entry(
+    page_no: int,
+    *,
+    page_kind: str,
+    title: str = "",
+    date: str | None = None,
+    content: str = "",
+    columns: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    if page_kind not in PAGE_KINDS:
+        raise PaperValidationError(
+            f"Geçersiz sayfa düzeni '{page_kind}'. İzin verilenler: {', '.join(PAGE_KINDS)}"
+        )
+    entry: dict[str, Any] = {
+        "page_no": page_no,
+        "date": date or _today_iso(),
+        "title": title.strip() or f"Sayfa {page_no}",
+        "page_kind": page_kind,
+    }
+    if page_kind == "table":
+        cols = _normalize_columns(columns)
+        entry["columns"] = json.loads(json.dumps(cols))
+        entry["rows"] = []
+    else:
+        entry["content"] = content
+    return entry
+
+
+def create_notebook(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    title: str,
+    binding: str = "spiral",
+    paper_size: str = "A4",
+    default_page_kind: str = "lined",
+    initial_pages: list[dict[str, Any]] | None = None,
+    columns: list[dict[str, Any]] | None = None,
+) -> tuple[Node, dict[str, Any]]:
+    """Create a multi-page Notebook with independent binding, paper size, and mixed page kinds."""
+    clean_title = title.strip()
+    if not clean_title:
+        raise PaperValidationError("Defter başlığı boş olamaz.")
+    clean_binding = _validate_binding(binding)
+    clean_size = _validate_paper_size(paper_size)
+    if default_page_kind not in PAGE_KINDS:
+        raise PaperValidationError(
+            f"Geçersiz varsayılan sayfa düzeni '{default_page_kind}'. İzin verilenler: {', '.join(PAGE_KINDS)}"
+        )
+    default_cols = _normalize_columns(columns)
+    now = _now_iso()
+
+    pages: list[dict[str, Any]] = []
+    if initial_pages:
+        for idx, spec in enumerate(initial_pages, start=1):
+            pk = spec.get("page_kind", default_page_kind)
+            pages.append(
+                _build_page_entry(
+                    idx,
+                    page_kind=pk,
+                    title=str(spec.get("title") or f"Sayfa {idx}"),
+                    date=spec.get("date"),
+                    content=str(spec.get("content") or ""),
+                    columns=spec.get("columns") or default_cols,
+                )
+            )
+    else:
+        pages.append(
+            _build_page_entry(
+                1,
+                page_kind=default_page_kind,
+                title="Sayfa 1",
+                columns=default_cols,
+            )
+        )
+
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "notebook",
+        "cover": {
+            "title": clean_title,
+            "author": owner,
+            "binding": clean_binding,
+            "paper_size": clean_size,
+            "default_page_kind": default_page_kind,
+            "created_at": now,
+        },
+        "default_columns": default_cols,
+        "pages": pages,
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def create_sheet(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    title: str,
+    paper_size: str = "A4",
+    page_kind: str = "lined",
+    content: str = "",
+    columns: list[dict[str, Any]] | None = None,
+) -> tuple[Node, dict[str, Any]]:
+    """Create a single leaf sheet of paper (`A4`/`A5`/`A6`, `lined`/`blank`/`table`)."""
+    clean_title = title.strip()
+    if not clean_title:
+        raise PaperValidationError("Yaprak kâğıt başlığı boş olamaz.")
+    clean_size = _validate_paper_size(paper_size)
+    now = _now_iso()
+    page = _build_page_entry(
+        1,
+        page_kind=page_kind,
+        title=clean_title,
+        content=content,
+        columns=columns,
+    )
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "sheet",
+        "cover": {
+            "title": clean_title,
+            "author": owner,
+            "paper_size": clean_size,
+            "page_kind": page_kind,
+            "created_at": now,
+        },
+        "pages": [page],
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def create_book(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    title: str,
+    author: str = "",
+    subject: str = "",
+    paper_size: str = "A5",
+    cover_color: str = "#1e3a5f",
+    pages: list[dict[str, Any]] | None = None,
+    published: bool = False,
+) -> tuple[Node, dict[str, Any]]:
+    """Create a distinct Book (`kitap`) object with cover metadata and ordered pages/chapters."""
+    clean_title = title.strip()
+    if not clean_title:
+        raise PaperValidationError("Kitap başlığı boş olamaz.")
+    clean_size = _validate_paper_size(paper_size)
+    now = _now_iso()
+
+    book_pages: list[dict[str, Any]] = []
+    if pages:
+        for idx, spec in enumerate(pages, start=1):
+            chapter = str(spec.get("chapter") or spec.get("title") or f"Bölüm {idx}")
+            body = str(spec.get("body") if spec.get("body") is not None else spec.get("content") or "")
+            book_pages.append(
+                {
+                    "page_no": idx,
+                    "chapter": chapter,
+                    "title": chapter,
+                    "page_kind": "blank",
+                    "body": body,
+                    "content": body,
+                }
+            )
+    else:
+        book_pages.append(
+            {
+                "page_no": 1,
+                "chapter": "Giriş",
+                "title": "Giriş",
+                "page_kind": "blank",
+                "body": "",
+                "content": "",
+            }
+        )
+
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "book",
+        "cover": {
+            "title": clean_title,
+            "author": author.strip() or owner,
+            "subject": subject.strip(),
+            "paper_size": clean_size,
+            "cover_color": cover_color,
+            "published": bool(published),
+            "created_at": now,
+        },
+        "pages": book_pages,
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def update_page_content(
+    kernel: DistraKernel,
+    evrak_id: str,
+    page_no: int,
+    *,
+    actor: str,
+    title: str | None = None,
+    content: str | None = None,
+    page_kind: str | None = None,
+    columns: list[dict[str, Any]] | None = None,
+    chapter: str | None = None,
+) -> dict[str, Any]:
+    """Update a page's text content, chapter title, or page_kind on a notebook, sheet, or book."""
+    if kernel.strict_acl:
+        kernel.require_write_access(actor, evrak_id)
+    node, doc = _load_paper_doc(kernel, evrak_id)
+    page = _find_page(doc, page_no)
+
+    if page_kind is not None:
+        if page_kind not in PAGE_KINDS:
+            raise PaperValidationError(
+                f"Geçersiz sayfa düzeni '{page_kind}'. İzin verilenler: {', '.join(PAGE_KINDS)}"
+            )
+        if doc.get("doc_kind") == "book" and page_kind == "table":
+            raise PaperValidationError("Kitap sayfaları metin/bölüm düzeninde olmalıdır.")
+        page["page_kind"] = page_kind
+        if page_kind == "table":
+            page.setdefault("columns", json.loads(json.dumps(columns or doc.get("default_columns") or DEFAULT_TABLE_COLUMNS)))
+            page.setdefault("rows", [])
+
+    if title is not None:
+        page["title"] = title.strip()
+    if chapter is not None:
+        page["chapter"] = chapter.strip()
+        if title is None:
+            page["title"] = chapter.strip()
+    if content is not None:
+        page["content"] = content
+        if doc.get("doc_kind") == "book":
+            page["body"] = content
+
+    assert node.parent_id is not None
+    _, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=actor)
+    return saved
+

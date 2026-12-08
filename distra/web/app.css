@@ -112,4 +112,13 @@ textarea { width: 100%; min-height: 240px; background: #090d14; color: var(--tex
 .paper-modal { width: min(520px, 92vw); background: var(--panel); border: 1px solid var(--gold); border-radius: 12px; padding: 18px; box-shadow: 0 24px 60px rgba(0,0,0,0.75); }
 .paper-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .paper-form-grid input, .paper-form-grid select { width: 100%; margin-top: 4px; background: #090d14; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; font-size: 12px; }
+.paper-sheet.paper-bind-sheet { border-left: 1px solid #d6c8ad; padding-left: 24px; }
+.paper-text-surface { width: 100%; min-height: 290px; color: #111827; border: 1px solid #d6c8ad; border-radius: 6px; padding: 10px 14px; font-family: Georgia, 'Times New Roman', serif; font-size: 15px; line-height: 28px; resize: vertical; }
+.paper-text-surface.paper-lined { background: repeating-linear-gradient(to bottom, #fdf9ee 0px, #fdf9ee 27px, #93c5fd 27px, #93c5fd 28px); }
+.paper-text-surface.paper-blank { background: #fdfbf4; }
+.book-reader-layout { display: grid; grid-template-columns: 240px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 980px) { .book-reader-layout { grid-template-columns: 1fr; } }
+.book-cover-card { border-radius: 10px; padding: 18px; color: #f8fafc; box-shadow: 0 14px 32px rgba(0,0,0,0.55); border-left: 10px solid rgba(0,0,0,0.35); }
+.book-cover-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: #fde68a; }
+
 

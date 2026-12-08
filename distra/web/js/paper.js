@@ -44,7 +44,7 @@ function openPaperCreateModal(parentId) {
   modal.innerHTML = `
     <div class="paper-modal">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <strong style="color:var(--gold);font-size:15px;">Yeni Kâğıt / Defter Oluştur</strong>
+        <strong style="color:var(--gold);font-size:15px;">Yeni Kâğıt / Defter / Kitap Oluştur</strong>
         <button class="crumb" id="paper-create-close">Kapat</button>
       </div>
       <div class="paper-form-grid">
@@ -52,6 +52,9 @@ function openPaperCreateModal(parentId) {
           <label class="hint">Evrak Türü</label>
           <select id="pc-kind">
             <option value="table_notebook">Tablo Defteri (Üretim / Plan)</option>
+            <option value="notebook">Defter (Çizgili / Çizgisiz / Karışık)</option>
+            <option value="sheet">Tek Yaprak Kâğıt</option>
+            <option value="book">Kitap</option>
           </select>
         </div>
         <div>
@@ -59,15 +62,15 @@ function openPaperCreateModal(parentId) {
           <input id="pc-name" value="haftalik-plan.paper" />
         </div>
         <div>
-          <label class="hint">Kapak Başlığı</label>
+          <label class="hint">Kapak / Başlık</label>
           <input id="pc-title" value="Haftalık Üretim Planı" />
         </div>
         <div>
-          <label class="hint">Dönem</label>
+          <label class="hint">Dönem / Konu / Yazar</label>
           <input id="pc-period" value="2026-W50" />
         </div>
         <div>
-          <label class="hint">Cilt Türü</label>
+          <label class="hint">Cilt Türü (Defterler)</label>
           <select id="pc-binding">
             <option value="bound">Ciltli</option>
             <option value="spiral">Telli / Spiral</option>
@@ -81,6 +84,14 @@ function openPaperCreateModal(parentId) {
             <option value="A6">A6 (105×148)</option>
           </select>
         </div>
+        <div>
+          <label class="hint">İlk Sayfa Düzeni</label>
+          <select id="pc-page-kind">
+            <option value="lined">Çizgili</option>
+            <option value="blank">Çizgisiz (Düz)</option>
+            <option value="table">Tablo</option>
+          </select>
+        </div>
       </div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
         <button class="new-btn" id="pc-submit">Oluştur &amp; Aç</button>
@@ -90,18 +101,23 @@ function openPaperCreateModal(parentId) {
   document.body.appendChild(modal);
   document.getElementById("paper-create-close").onclick = () => modal.remove();
   document.getElementById("pc-submit").onclick = async () => {
+    const kind = document.getElementById("pc-kind").value;
+    const periodOrSubj = document.getElementById("pc-period").value.trim();
     try {
       const res = await api("/api/gui/paper/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           parent_id: parentId,
-          doc_kind: document.getElementById("pc-kind").value,
-          name: document.getElementById("pc-name").value.trim() || "defter.paper",
-          title: document.getElementById("pc-title").value.trim() || "Yeni Defter",
-          period: document.getElementById("pc-period").value.trim(),
+          doc_kind: kind,
+          name: document.getElementById("pc-name").value.trim() || `${kind}.paper`,
+          title: document.getElementById("pc-title").value.trim() || "Yeni Evrak",
+          period: periodOrSubj,
+          subject: periodOrSubj,
+          author: state.actor,
           binding: document.getElementById("pc-binding").value,
           paper_size: document.getElementById("pc-size").value,
+          page_kind: kind === "table_notebook" ? "table" : document.getElementById("pc-page-kind").value,
           actor: state.actor
         })
       });
@@ -120,6 +136,11 @@ function renderPaperDocument(container, data) {
   const evrak = data.current;
   if (!doc || !evrak) return;
 
+  if (doc.doc_kind === "book") {
+    renderBookReader(container, evrak, doc);
+    return;
+  }
+
   const pages = doc.pages || [];
   if (!pages.some(p => p.page_no === activePaperPageNo)) {
     activePaperPageNo = pages.length ? pages[0].page_no : 1;
@@ -127,7 +148,8 @@ function renderPaperDocument(container, data) {
 
   const cover = doc.cover || {};
   const sizeClass = `paper-size-${(cover.paper_size || doc.paper_size || "A4").toLowerCase()}`;
-  const bindingClass = cover.binding ? `paper-bind-${cover.binding}` : "paper-bind-bound";
+  const bindingClass = cover.binding ? `paper-bind-${cover.binding}` : (doc.doc_kind === "sheet" ? "paper-bind-sheet" : "paper-bind-bound");
+  const canAddPage = doc.doc_kind === "table_notebook" || doc.doc_kind === "notebook";
 
   const wrapper = document.createElement("div");
   wrapper.className = "paper-workspace";
@@ -135,38 +157,51 @@ function renderPaperDocument(container, data) {
   const sheet = document.createElement("div");
   sheet.className = `paper-sheet ${sizeClass} ${bindingClass}`;
 
+  const bindLabel = cover.binding ? ` &bull; ${cover.binding === "spiral" ? "Telli/Spiral" : "Ciltli"}` : "";
   const coverBanner = document.createElement("div");
   coverBanner.className = "paper-cover-header";
   coverBanner.innerHTML = `
     <div>
-      <div class="paper-kind-tag">${escapeHtml(paperDocLabel(doc.doc_kind))} &bull; ${escapeHtml(cover.paper_size || "A4")} &bull; ${cover.binding === "spiral" ? "Telli/Spiral" : "Ciltli"}</div>
+      <div class="paper-kind-tag">${escapeHtml(paperDocLabel(doc.doc_kind))} &bull; ${escapeHtml(cover.paper_size || "A4")}${bindLabel}</div>
       <h2 class="paper-title">${escapeHtml(cover.title || evrak.name)}</h2>
       <div class="paper-meta">${cover.period ? `Dönem: <strong>${escapeHtml(cover.period)}</strong> &bull; ` : ""}Sahip: ${escapeHtml(evrak.owner)}</div>
     </div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-      <button class="crumb" id="paper-add-page-btn">+ Yeni Tarihli Sayfa</button>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;" id="paper-hdr-actions">
+      ${canAddPage ? `
+        <select id="paper-new-page-kind" style="background:#efe4cc;color:#111827;border:1px solid #cbbba0;border-radius:6px;padding:4px 6px;font-size:12px;">
+          <option value="table" ${doc.doc_kind === "table_notebook" ? "selected" : ""}>Tablo Sayfası</option>
+          <option value="lined" ${doc.doc_kind === "notebook" ? "selected" : ""}>Çizgili Sayfa</option>
+          <option value="blank">Çizgisiz Sayfa</option>
+        </select>
+        <button class="crumb" id="paper-add-page-btn">+ Yeni Sayfa</button>
+      ` : ""}
     </div>
   `;
   sheet.appendChild(coverBanner);
 
   // Page tabs
-  const tabs = document.createElement("div");
-  tabs.className = "paper-page-tabs";
-  pages.forEach(p => {
-    const b = document.createElement("button");
-    b.className = "paper-page-tab" + (p.page_no === activePaperPageNo ? " active" : "");
-    b.textContent = `S.${p.page_no} (${p.date || ""})`;
-    b.onclick = () => {
-      activePaperPageNo = p.page_no;
-      renderPaperDocument(container, data);
-    };
-    tabs.appendChild(b);
-  });
-  sheet.appendChild(tabs);
+  if (pages.length > 1 || canAddPage) {
+    const tabs = document.createElement("div");
+    tabs.className = "paper-page-tabs";
+    pages.forEach(p => {
+      const b = document.createElement("button");
+      b.className = "paper-page-tab" + (p.page_no === activePaperPageNo ? " active" : "");
+      const pkTag = p.page_kind === "table" ? "Tablo" : (p.page_kind === "lined" ? "Çizgili" : "Düz");
+      b.textContent = `S.${p.page_no} [${pkTag}] (${p.date || ""})`;
+      b.onclick = () => {
+        activePaperPageNo = p.page_no;
+        renderPaperDocument(container, data);
+      };
+      tabs.appendChild(b);
+    });
+    sheet.appendChild(tabs);
+  }
 
   const page = pages.find(p => p.page_no === activePaperPageNo) || pages[0];
   if (page && page.page_kind === "table") {
     renderTablePageBody(sheet, evrak, doc, page);
+  } else if (page) {
+    renderTextPageBody(sheet, evrak, doc, page);
   }
 
   wrapper.appendChild(sheet);
@@ -181,6 +216,8 @@ function renderPaperDocument(container, data) {
   const addPageBtn = document.getElementById("paper-add-page-btn");
   if (addPageBtn) {
     addPageBtn.onclick = async () => {
+      const pkEl = document.getElementById("paper-new-page-kind");
+      const pk = pkEl ? pkEl.value : "lined";
       const dateStr = prompt("Yeni sayfa tarihi (YYYY-AA-GG):", new Date().toISOString().slice(0, 10));
       if (dateStr === null) return;
       const titleStr = prompt("Sayfa başlığı:", `Sayfa ${pages.length + 1}`);
@@ -194,7 +231,7 @@ function renderPaperDocument(container, data) {
             actor: state.actor,
             date: dateStr.trim() || undefined,
             title: titleStr.trim(),
-            page_kind: "table"
+            page_kind: pk
           })
         });
         activePaperPageNo = res.paper.pages[res.paper.pages.length - 1].page_no;
@@ -204,6 +241,151 @@ function renderPaperDocument(container, data) {
       }
     };
   }
+}
+
+function renderTextPageBody(sheet, evrak, doc, page) {
+  const isLined = page.page_kind === "lined";
+  const headerRow = document.createElement("div");
+  headerRow.className = "paper-page-subhead";
+  headerRow.innerHTML = `<span><strong>Sayfa ${page.page_no}:</strong> ${escapeHtml(page.title || "")}</span><span>Düzen: ${isLined ? "Çizgili" : "Çizgisiz"} &bull; ${escapeHtml(page.date || "")}</span>`;
+  sheet.appendChild(headerRow);
+
+  const ta = document.createElement("textarea");
+  ta.className = `paper-text-surface ${isLined ? "paper-lined" : "paper-blank"}`;
+  ta.value = page.content || "";
+  ta.placeholder = isLined ? "Çizgili sayfaya yazın..." : "Çizgisiz boş sayfaya yazın...";
+  sheet.appendChild(ta);
+
+  const bar = document.createElement("div");
+  bar.style.display = "flex";
+  bar.style.gap = "8px";
+  bar.style.marginTop = "10px";
+  const saveBtn = document.createElement("button");
+  saveBtn.className = "paper-mini-btn add";
+  saveBtn.style.padding = "7px 14px";
+  saveBtn.style.fontSize = "12px";
+  saveBtn.textContent = "Sayfayı Kaydet";
+  saveBtn.onclick = async () => {
+    try {
+      await api("/api/gui/paper/page-content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          evrak_id: evrak.id,
+          page_no: page.page_no,
+          content: ta.value,
+          actor: state.actor
+        })
+      });
+      load(evrak.id);
+    } catch (err) { alert(err.message); }
+  };
+  bar.appendChild(saveBtn);
+  sheet.appendChild(bar);
+}
+
+function renderBookReader(container, evrak, doc) {
+  const cover = doc.cover || {};
+  const pages = doc.pages || [];
+  if (!pages.some(p => p.page_no === activePaperPageNo)) {
+    activePaperPageNo = pages.length ? pages[0].page_no : 1;
+  }
+  const curIdx = Math.max(0, pages.findIndex(p => p.page_no === activePaperPageNo));
+  const curPage = pages[curIdx];
+  const sizeClass = `paper-size-${(cover.paper_size || "A5").toLowerCase()}`;
+
+  const wrap = document.createElement("div");
+  wrap.className = "book-reader-layout";
+
+  const coverCard = document.createElement("div");
+  coverCard.className = "book-cover-card";
+  coverCard.style.background = cover.cover_color || "#1e3a5f";
+  coverCard.innerHTML = `
+    <div class="book-cover-badge">KİTAP &bull; ${escapeHtml(cover.paper_size || "A5")}</div>
+    <h2 style="margin:8px 0 4px;font-size:22px;color:#fef3c7;">${escapeHtml(cover.title || evrak.name)}</h2>
+    <div style="font-size:13px;color:#e2e8f0;">Yazar: <strong>${escapeHtml(cover.author || evrak.owner)}</strong></div>
+    ${cover.subject ? `<div style="font-size:12px;color:#cbd5e1;margin-top:4px;">Konu: ${escapeHtml(cover.subject)}</div>` : ""}
+    <div style="margin-top:12px;font-size:11px;color:#93c5fd;">İçindekiler (${pages.length} bölüm)</div>
+    <div id="book-toc" style="display:flex;flex-direction:column;gap:4px;margin-top:6px;"></div>
+    <button class="crumb" id="book-add-chapter-btn" style="margin-top:12px;width:100%;">+ Yeni Bölüm Ekle</button>
+  `;
+  wrap.appendChild(coverCard);
+
+  const pageBox = document.createElement("div");
+  pageBox.className = `paper-sheet ${sizeClass} paper-bind-bound`;
+  if (curPage) {
+    pageBox.innerHTML = `
+      <div class="paper-cover-header">
+        <div>
+          <div class="paper-kind-tag">Bölüm ${curPage.page_no} / ${pages.length}</div>
+          <h2 class="paper-title">${escapeHtml(curPage.chapter || curPage.title || "")}</h2>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="crumb" id="book-prev-btn" ${curIdx <= 0 ? "disabled" : ""}>&larr; Önceki</button>
+          <button class="crumb" id="book-next-btn" ${curIdx >= pages.length - 1 ? "disabled" : ""}>Sonraki &rarr;</button>
+        </div>
+      </div>
+      <textarea id="book-page-editor" class="paper-text-surface paper-blank">${escapeHtml(curPage.body !== undefined ? curPage.body : (curPage.content || ""))}</textarea>
+      <div style="margin-top:10px;display:flex;justify-content:flex-end;">
+        <button class="paper-mini-btn add" id="book-save-page-btn" style="padding:7px 14px;font-size:12px;">Bölümü Kaydet</button>
+      </div>
+    `;
+  }
+  wrap.appendChild(pageBox);
+
+  container.innerHTML = "";
+  container.appendChild(wrap);
+
+  const toc = document.getElementById("book-toc");
+  pages.forEach(p => {
+    const btn = document.createElement("button");
+    btn.className = "arch-room" + (p.page_no === activePaperPageNo ? " active" : "");
+    btn.style.color = "#f8fafc";
+    btn.textContent = `${p.page_no}. ${p.chapter || p.title}`;
+    btn.onclick = () => {
+      activePaperPageNo = p.page_no;
+      renderBookReader(container, evrak, doc);
+    };
+    toc.appendChild(btn);
+  });
+
+  const prevBtn = document.getElementById("book-prev-btn");
+  const nextBtn = document.getElementById("book-next-btn");
+  if (prevBtn) prevBtn.onclick = () => { if (curIdx > 0) { activePaperPageNo = pages[curIdx - 1].page_no; renderBookReader(container, evrak, doc); } };
+  if (nextBtn) nextBtn.onclick = () => { if (curIdx < pages.length - 1) { activePaperPageNo = pages[curIdx + 1].page_no; renderBookReader(container, evrak, doc); } };
+
+  const savePageBtn = document.getElementById("book-save-page-btn");
+  if (savePageBtn && curPage) {
+    savePageBtn.onclick = async () => {
+      try {
+        await api("/api/gui/paper/page-content", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            evrak_id: evrak.id,
+            page_no: curPage.page_no,
+            content: document.getElementById("book-page-editor").value,
+            actor: state.actor
+          })
+        });
+        load(evrak.id);
+      } catch (err) { alert(err.message); }
+    };
+  }
+
+  document.getElementById("book-add-chapter-btn").onclick = async () => {
+    const ch = prompt("Yeni bölüm adı:", `Bölüm ${pages.length + 1}`);
+    if (!ch) return;
+    try {
+      const res = await api("/api/gui/paper/page", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ evrak_id: evrak.id, actor: state.actor, title: ch, page_kind: "blank", content: "" })
+      });
+      activePaperPageNo = res.paper.pages[res.paper.pages.length - 1].page_no;
+      load(evrak.id);
+    } catch (err) { alert(err.message); }
+  };
 }
 
 function renderTablePageBody(sheet, evrak, doc, page) {

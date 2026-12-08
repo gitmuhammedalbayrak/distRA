@@ -17,10 +17,14 @@ from distra.paper import (
     PaperValidationError,
     add_page,
     add_suggestion,
+    create_book,
+    create_notebook,
+    create_sheet,
     create_table_notebook,
     delete_table_row,
     read_paper_doc,
     resolve_suggestion,
+    update_page_content,
     upsert_table_row,
 )
 
@@ -275,8 +279,157 @@ class TestDistraPaper(unittest.TestCase):
             )
             self.assertEqual(res_accept["paper"]["pages"][0]["rows"][0]["cells"]["gerceklesen"], 42)
             self.assertEqual(res_accept["paper"]["pages"][0]["totals"]["gerceklesen"], 42)
+
+            # Create mixed notebook, sheet, and book via GUI API (#6)
+            nb = self._post(
+                base,
+                "/api/gui/paper/create",
+                {
+                    "parent_id": self.masa.id,
+                    "doc_kind": "notebook",
+                    "name": "gui-defter.paper",
+                    "title": "Karışık Not Defteri",
+                    "binding": "spiral",
+                    "paper_size": "A5",
+                    "page_kind": "lined",
+                    "actor": "hakan",
+                },
+            )
+            self.assertEqual(nb["paper"]["cover"]["binding"], "spiral")
+            self.assertEqual(nb["paper"]["cover"]["paper_size"], "A5")
+            updated_nb = self._post(
+                base,
+                "/api/gui/paper/page-content",
+                {
+                    "evrak_id": nb["evrak"]["id"],
+                    "page_no": 1,
+                    "content": "Birinci çizgili sayfa notu",
+                    "actor": "hakan",
+                },
+            )
+            self.assertEqual(updated_nb["paper"]["pages"][0]["content"], "Birinci çizgili sayfa notu")
+
+            bk = self._post(
+                base,
+                "/api/gui/paper/create",
+                {
+                    "parent_id": self.masa.id,
+                    "doc_kind": "book",
+                    "name": "gui-kitap.paper",
+                    "title": "distRA Mimarisi",
+                    "author": "hakan",
+                    "subject": "İşletim Sistemleri",
+                    "paper_size": "A5",
+                    "actor": "hakan",
+                },
+            )
+            self.assertEqual(bk["paper"]["doc_kind"], "book")
         finally:
             gui.stop()
+
+    def test_notebook_binding_sizes_mixed_pages_sheet_and_book(self) -> None:
+        # 1. Spiral A5 notebook with mixed lined, blank, and table pages
+        nb_node, nb = create_notebook(
+            self.kernel,
+            self.masa.id,
+            "saha-defteri.paper",
+            owner="hakan",
+            title="Saha Defteri",
+            binding="spiral",
+            paper_size="A5",
+            default_page_kind="lined",
+        )
+        self.assertEqual(nb["cover"]["binding"], "spiral")
+        self.assertEqual(nb["cover"]["paper_size"], "A5")
+        self.assertEqual(nb["pages"][0]["page_kind"], "lined")
+
+        nb = update_page_content(
+            self.kernel, nb_node.id, 1, actor="hakan", content="Çizgili giriş notu"
+        )
+        nb = add_page(
+            self.kernel,
+            nb_node.id,
+            actor="hakan",
+            title="Kroki Alanı",
+            page_kind="blank",
+            content="Serbest çizim taslağı",
+        )
+        nb = add_page(
+            self.kernel,
+            nb_node.id,
+            actor="hakan",
+            title="Ölçüm Tablosu",
+            page_kind="table",
+        )
+        nb = upsert_table_row(
+            self.kernel,
+            nb_node.id,
+            3,
+            actor="hakan",
+            cells={"tarih": "2026-12-07", "urun": "Boru", "planlanan": 12, "gerceklesen": 12},
+        )
+        self.assertEqual([p["page_kind"] for p in nb["pages"]], ["lined", "blank", "table"])
+        self.assertEqual(nb["pages"][2]["totals"]["planlanan"], 12)
+
+        # Bound A6 notebook preserves independent binding & size
+        b_node, b_doc = create_notebook(
+            self.kernel,
+            self.masa.id,
+            "cep-defteri.paper",
+            owner="hakan",
+            title="Cep Defteri",
+            binding="bound",
+            paper_size="A6",
+            default_page_kind="blank",
+        )
+        self.assertEqual(b_doc["cover"]["binding"], "bound")
+        self.assertEqual(b_doc["cover"]["paper_size"], "A6")
+        self.assertEqual(b_doc["pages"][0]["page_kind"], "blank")
+
+        # 2. Single leaf sheets across A4/A5/A6; cannot add extra pages to a single sheet
+        s_node, s_doc = create_sheet(
+            self.kernel,
+            self.masa.id,
+            "tek-yaprak.paper",
+            owner="hakan",
+            title="Tek Yaprak Fiş",
+            paper_size="A6",
+            page_kind="blank",
+            content="Hızlı tek yaprak not",
+        )
+        self.assertEqual(s_doc["doc_kind"], "sheet")
+        self.assertEqual(s_doc["cover"]["paper_size"], "A6")
+        with self.assertRaises(PaperValidationError):
+            add_page(self.kernel, s_node.id, actor="hakan", page_kind="lined")
+
+        # 3. Book object distinct from notebook, with cover & ordered chapters
+        bk_node, bk = create_book(
+            self.kernel,
+            self.masa.id,
+            "kitap.paper",
+            owner="hakan",
+            title="Mekânsal İnternet",
+            author="Muhammed Albayrak",
+            subject="Sistem Mimarisi",
+            paper_size="A4",
+            pages=[
+                {"chapter": "Önsöz", "body": "Klasör içinde klasör olmaz."},
+                {"chapter": "Araziler", "body": "Her bilgisayar bir arazidir."},
+            ],
+        )
+        self.assertEqual(bk["doc_kind"], "book")
+        self.assertEqual(bk["cover"]["author"], "Muhammed Albayrak")
+        self.assertEqual(len(bk["pages"]), 2)
+        self.assertEqual(bk["pages"][1]["chapter"], "Araziler")
+
+        # Re-open from disk and confirm order, page kinds, and content persist
+        reopened = DistraKernel(self.root)
+        reloaded_nb = read_paper_doc(reopened, nb_node.id)
+        self.assertEqual([p["page_kind"] for p in reloaded_nb["pages"]], ["lined", "blank", "table"])
+        self.assertEqual(reloaded_nb["pages"][0]["content"], "Çizgili giriş notu")
+        self.assertEqual(reloaded_nb["pages"][2]["totals"]["planlanan"], 12)
+        reloaded_bk = read_paper_doc(reopened, bk_node.id)
+        self.assertEqual(reloaded_bk["pages"][0]["body"], "Klasör içinde klasör olmaz.")
 
 
 if __name__ == "__main__":

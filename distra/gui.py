@@ -26,11 +26,15 @@ from .paper import (
     PaperError,
     add_page,
     add_suggestion,
+    create_book,
+    create_notebook,
+    create_sheet,
     create_table_notebook,
     delete_table_row,
     parse_paper_doc,
     read_paper_doc,
     resolve_suggestion,
+    update_page_content,
     upsert_table_row,
 )
 from .village import (
@@ -661,6 +665,51 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         )
                         self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
                         return
+                    if doc_kind == "notebook":
+                        node, doc = create_notebook(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            title=data.get("title") or name,
+                            binding=data.get("binding", "spiral"),
+                            paper_size=data.get("paper_size", "A4"),
+                            default_page_kind=data.get("page_kind", "lined"),
+                            initial_pages=data.get("initial_pages"),
+                            columns=data.get("columns"),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
+                    if doc_kind == "sheet":
+                        node, doc = create_sheet(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            title=data.get("title") or name,
+                            paper_size=data.get("paper_size", "A4"),
+                            page_kind=data.get("page_kind", "lined"),
+                            content=data.get("content", ""),
+                            columns=data.get("columns"),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
+                    if doc_kind == "book":
+                        node, doc = create_book(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            title=data.get("title") or name,
+                            author=data.get("author", ""),
+                            subject=data.get("subject", ""),
+                            paper_size=data.get("paper_size", "A5"),
+                            cover_color=data.get("cover_color", "#1e3a5f"),
+                            pages=data.get("pages"),
+                            published=bool(data.get("published", False)),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
                     raise PaperError(f"Desteklenmeyen evrak türü: {doc_kind}")
                 if self.path == "/api/gui/paper/page":
                     doc = add_page(
@@ -672,6 +721,20 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         page_kind=data.get("page_kind", "table"),
                         columns=data.get("columns"),
                         content=data.get("content", ""),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/page-content":
+                    doc = update_page_content(
+                        kernel,
+                        data["evrak_id"],
+                        int(data["page_no"]),
+                        actor=data.get("actor", "egemen"),
+                        title=data.get("title"),
+                        content=data.get("content"),
+                        page_kind=data.get("page_kind"),
+                        columns=data.get("columns"),
+                        chapter=data.get("chapter"),
                     )
                     self._send_json(200, {"paper": doc})
                     return
