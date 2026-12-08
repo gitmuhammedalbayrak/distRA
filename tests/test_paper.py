@@ -12,19 +12,28 @@ from pathlib import Path
 from distra.gui import DistraGUIServer
 from distra.kernel import DistraKernel, PermissionDeniedError
 from distra.mcp_server import DistraMCPServer
-from distra.ontology import Role
+from distra.ontology import NodeType, Role
 from distra.paper import (
     PaperValidationError,
     add_page,
     add_suggestion,
     create_book,
+    create_envelope,
+    create_letter,
     create_notebook,
+    create_postcard,
     create_sheet,
     create_table_notebook,
     delete_table_row,
+    deliver_correspondence,
+    enclose_in_envelope,
+    open_envelope,
+    read_envelope_for_actor,
     read_paper_doc,
     resolve_suggestion,
+    seal_envelope,
     update_page_content,
+    update_paper_fields,
     upsert_table_row,
 )
 
@@ -430,6 +439,174 @@ class TestDistraPaper(unittest.TestCase):
         self.assertEqual(reloaded_nb["pages"][2]["totals"]["planlanan"], 12)
         reloaded_bk = read_paper_doc(reopened, bk_node.id)
         self.assertEqual(reloaded_bk["pages"][0]["body"], "Klasör içinde klasör olmaz.")
+
+    def test_letter_sealed_envelope_postcard_and_delivery_isolation(self) -> None:
+        # Prepare recipient desk ("ayse")
+        ayse_oda = self.kernel.create_node(
+            NodeType.ODA, "ayse-odasi", owner="ayse", parent_id=self.world["kat"].id
+        )
+        ayse_masa = self.kernel.get_child_by_name(ayse_oda.id, "main", NodeType.MASA)
+        assert ayse_masa is not None
+
+        # 1. Draft a letter
+        lt_node, lt_doc = create_letter(
+            self.kernel,
+            self.masa.id,
+            "davet-mektubu.paper",
+            owner="hakan",
+            date="2026-12-07",
+            salutation="Sayın Ayşe,",
+            body="Teknoloji Köyü toplantısına davetlisiniz.",
+            signature="Hakan",
+        )
+        self.assertEqual(lt_doc["doc_kind"], "letter")
+        self.assertEqual(lt_doc["salutation"], "Sayın Ayşe,")
+
+        # 2. Enclose in envelope, seal, and deliver to ayse's desk
+        env_node, _ = create_envelope(
+            self.kernel,
+            self.masa.id,
+            "ayse-zarfi.paper",
+            owner="hakan",
+            sender="hakan",
+            recipient="ayse",
+            subject="Toplantı Daveti",
+        )
+        enclose_in_envelope(self.kernel, env_node.id, lt_node.id, actor="hakan")
+        seal_envelope(self.kernel, env_node.id, actor="hakan")
+
+        deliv_node, deliv_doc = deliver_correspondence(
+            self.kernel, env_node.id, ayse_masa.id, actor="hakan"
+        )
+        self.assertTrue(deliv_doc["delivered"])
+        self.assertNotEqual(deliv_node.id, env_node.id)
+
+        # Mutate sender's original draft letter -> delivered envelope copy remains unchanged!
+        update_paper_fields(
+            self.kernel, lt_node.id, actor="hakan", fields={"body": "Değişmiş taslak"}
+        )
+
+        # Unauthorized actor ("yabanci") cannot open or peek into sealed envelope
+        redacted = read_envelope_for_actor(self.kernel, deliv_node.id, actor="yabanci")
+        self.assertTrue(redacted["locked"])
+        self.assertIsNone(redacted["enclosed_doc"])
+        with self.assertRaises(PermissionDeniedError):
+            open_envelope(self.kernel, deliv_node.id, actor="yabanci")
+
+        # Authorized recipient ("ayse") opens sealed envelope and reads original enclosed letter
+        opened = open_envelope(self.kernel, deliv_node.id, actor="ayse")
+        self.assertFalse(opened["sealed"])
+        self.assertEqual(opened["opened_by"], "ayse")
+        self.assertEqual(
+            opened["enclosed_doc"]["body"], "Teknoloji Köyü toplantısına davetlisiniz."
+        )
+
+        # 3. Two-sided Postcard delivered WITHOUT an envelope + draft isolation
+        pc_node, pc_doc = create_postcard(
+            self.kernel,
+            self.masa.id,
+            "koy-kartpostali.paper",
+            owner="hakan",
+            front_design="teknokoy",
+            front_caption="Teknoloji Köyü'nden Selam!",
+            message="Köprü ve dere harika görünüyor.",
+            recipient="ayse",
+            address="/turkiye/disk0/ana-beylik/saray/kat-1/ayse-odasi/main",
+            sender="hakan",
+        )
+        self.assertEqual(pc_doc["front"]["design"], "teknokoy")
+        self.assertEqual(pc_doc["back"]["message"], "Köprü ve dere harika görünüyor.")
+        deliv_pc, _ = deliver_correspondence(
+            self.kernel, pc_node.id, ayse_masa.id, actor="hakan"
+        )
+        update_paper_fields(
+            self.kernel, pc_node.id, actor="hakan", fields={"message": "Yeni taslak mesajı"}
+        )
+        self.assertEqual(
+            read_paper_doc(self.kernel, deliv_pc.id)["back"]["message"],
+            "Köprü ve dere harika görünüyor.",
+        )
+
+    def test_gui_correspondence_http_and_sealed_403(self) -> None:
+        ayse_oda = self.kernel.create_node(
+            NodeType.ODA, "ayse-gui", owner="ayse", parent_id=self.world["kat"].id
+        )
+        ayse_masa = self.kernel.get_child_by_name(ayse_oda.id, "main", NodeType.MASA)
+        assert ayse_masa is not None
+
+        gui = DistraGUIServer(self.kernel, host="127.0.0.1", port=0)
+        gui.start_background()
+        try:
+            base = f"http://127.0.0.1:{gui.port}"
+            lt = self._post(
+                base,
+                "/api/gui/paper/create",
+                {
+                    "parent_id": self.masa.id,
+                    "doc_kind": "letter",
+                    "name": "gui-mektup.paper",
+                    "salutation": "Merhaba Ayşe,",
+                    "body": "Gizli mektup metni.",
+                    "signature": "Hakan",
+                    "actor": "hakan",
+                },
+            )
+            env = self._post(
+                base,
+                "/api/gui/paper/create",
+                {
+                    "parent_id": self.masa.id,
+                    "doc_kind": "envelope",
+                    "name": "gui-zarf.paper",
+                    "sender": "hakan",
+                    "recipient": "ayse",
+                    "subject": "Gizli",
+                    "actor": "hakan",
+                },
+            )
+            eid = env["evrak"]["id"]
+            self._post(
+                base,
+                "/api/gui/paper/envelope/enclose",
+                {"envelope_id": eid, "letter_id": lt["evrak"]["id"], "actor": "hakan"},
+            )
+            self._post(
+                base,
+                "/api/gui/paper/envelope/seal",
+                {"envelope_id": eid, "actor": "hakan"},
+            )
+            deliv = self._post(
+                base,
+                "/api/gui/paper/deliver",
+                {"source_evrak_id": eid, "target_parent_id": ayse_masa.id, "actor": "hakan"},
+            )
+            deliv_id = deliv["delivered_evrak"]["id"]
+
+            # Unauthorized peek via GET returns locked=True, enclosed_doc=None
+            with urllib.request.urlopen(f"{base}/api/gui/paper?evrak_id={deliv_id}&actor=yabanci") as resp:
+                peek = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(peek["paper"]["locked"])
+                self.assertIsNone(peek["paper"]["enclosed_doc"])
+
+            # Unauthorized open via POST returns HTTP 403
+            with self.assertRaises(urllib.error.HTTPError) as ctx_403:
+                self._post(
+                    base,
+                    "/api/gui/paper/envelope/open",
+                    {"envelope_id": deliv_id, "actor": "yabanci"},
+                )
+            self.assertEqual(ctx_403.exception.code, 403)
+
+            # Authorized open succeeds
+            opened = self._post(
+                base,
+                "/api/gui/paper/envelope/open",
+                {"envelope_id": deliv_id, "actor": "ayse"},
+            )
+            self.assertFalse(opened["paper"]["sealed"])
+            self.assertEqual(opened["paper"]["enclosed_doc"]["body"], "Gizli mektup metni.")
+        finally:
+            gui.stop()
 
 
 if __name__ == "__main__":

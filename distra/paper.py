@@ -12,6 +12,7 @@ from datetime import date as dt_date, datetime, timezone
 from typing import Any
 
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
+from .ontology import NodeType, Role, validate_containment
 
 PAPER_SCHEMA = "distra.paper.v1"
 
@@ -791,4 +792,375 @@ def update_page_content(
     assert node.parent_id is not None
     _, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=actor)
     return saved
+
+
+POSTCARD_DESIGNS = {
+    "manzara": {"label": "Doğa & Dağlar", "palette": ["#0ea5e9", "#22c55e"]},
+    "teknokoy": {"label": "Teknoloji Köyü", "palette": ["#1e3a8a", "#5eead4"]},
+    "saray": {"label": "distRA Sarayı", "palette": ["#92400e", "#fbbf24"]},
+    "deniz": {"label": "Mavi Kıyı", "palette": ["#0284c7", "#fde047"]},
+}
+
+
+def create_letter(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    date: str | None = None,
+    salutation: str = "",
+    body: str = "",
+    signature: str = "",
+    paper_size: str = "A4",
+    title: str = "",
+) -> tuple[Node, dict[str, Any]]:
+    """Create a structured Letter (`mektup`) with date, salutation, body, and signature."""
+    clean_size = _validate_paper_size(paper_size)
+    now = _now_iso()
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "letter",
+        "cover": {
+            "title": title.strip() or salutation.strip() or name,
+            "author": owner,
+            "paper_size": clean_size,
+            "created_at": now,
+        },
+        "date": date or _today_iso(),
+        "salutation": salutation,
+        "body": body,
+        "signature": signature or owner,
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def create_envelope(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    sender: str,
+    recipient: str,
+    subject: str = "",
+) -> tuple[Node, dict[str, Any]]:
+    """Create an Envelope (`zarf`) capable of enclosing and sealing a Letter."""
+    clean_sender = sender.strip() or owner
+    clean_recipient = recipient.strip()
+    if not clean_recipient:
+        raise PaperValidationError("Zarf için alıcı (recipient) belirtilmelidir.")
+    now = _now_iso()
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "envelope",
+        "cover": {
+            "title": subject.strip() or f"{clean_sender} → {clean_recipient}",
+            "author": clean_sender,
+            "paper_size": "A5",
+            "created_at": now,
+        },
+        "sender": clean_sender,
+        "recipient": clean_recipient,
+        "subject": subject.strip(),
+        "sealed": False,
+        "enclosed_doc": None,
+        "enclosed_from_id": None,
+        "opened_by": None,
+        "opened_at": None,
+        "delivered": False,
+        "delivered_at": None,
+        "delivered_from_id": None,
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def enclose_in_envelope(
+    kernel: DistraKernel,
+    envelope_id: str,
+    letter_id: str,
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Place a snapshot of a Letter (or correspondence sheet) inside an unsealed Envelope."""
+    if kernel.strict_acl:
+        kernel.require_write_access(actor, envelope_id)
+    env_node, env_doc = _load_paper_doc(kernel, envelope_id)
+    if env_doc.get("doc_kind") != "envelope":
+        raise PaperValidationError("Hedef evrak bir zarf değil.")
+    if env_doc.get("sealed"):
+        raise PaperValidationError("Kapatılmış zarfın içine yeni evrak konulamaz.")
+
+    _, letter_doc = _load_paper_doc(kernel, letter_id)
+    if letter_doc.get("doc_kind") == "envelope":
+        raise PaperValidationError("Zarf içine zarf konulamaz.")
+
+    env_doc["enclosed_doc"] = json.loads(json.dumps(letter_doc))
+    env_doc["enclosed_from_id"] = letter_id
+    assert env_node.parent_id is not None
+    _, saved = _save_paper_doc(kernel, env_node.parent_id, env_node.name, env_doc, owner=actor)
+    return saved
+
+
+def seal_envelope(
+    kernel: DistraKernel,
+    envelope_id: str,
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Seal an Envelope after enclosing a document."""
+    if kernel.strict_acl:
+        kernel.require_write_access(actor, envelope_id)
+    env_node, env_doc = _load_paper_doc(kernel, envelope_id)
+    if env_doc.get("doc_kind") != "envelope":
+        raise PaperValidationError("Yalnızca zarf kapatılabilir.")
+    if not env_doc.get("enclosed_doc"):
+        raise PaperValidationError("Boş zarf kapatılamaz; önce içine mektup koyun.")
+    env_doc["sealed"] = True
+    env_doc["sealed_by"] = actor
+    env_doc["sealed_at"] = _now_iso()
+    assert env_node.parent_id is not None
+    _, saved = _save_paper_doc(kernel, env_node.parent_id, env_node.name, env_doc, owner=actor)
+    return saved
+
+
+def _can_access_sealed_envelope(env_node: Node, env_doc: dict[str, Any], actor: str) -> bool:
+    if not env_doc.get("sealed"):
+        return True
+    if env_doc.get("delivered"):
+        return actor == env_doc.get("recipient")
+    return actor in {env_doc.get("recipient"), env_doc.get("sender"), env_node.owner}
+
+
+def open_envelope(
+    kernel: DistraKernel,
+    envelope_id: str,
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Open an Envelope; sealed envelopes may ONLY be opened by the authorized recipient."""
+    env_node, env_doc = _load_paper_doc(kernel, envelope_id)
+    if env_doc.get("doc_kind") != "envelope":
+        raise PaperValidationError("Yalnızca zarf açılabilir.")
+    if env_doc.get("sealed") and not _can_access_sealed_envelope(env_node, env_doc, actor):
+        raise PermissionDeniedError(
+            f"Bu kapalı zarfı yalnızca yetkili alıcı ('{env_doc.get('recipient')}') açabilir."
+        )
+    env_doc["sealed"] = False
+    env_doc["opened_by"] = actor
+    env_doc["opened_at"] = _now_iso()
+    assert env_node.parent_id is not None
+    _, saved = _save_paper_doc(kernel, env_node.parent_id, env_node.name, env_doc, owner=env_node.owner)
+    return saved
+
+
+def read_envelope_for_actor(
+    kernel: DistraKernel,
+    envelope_id: str,
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Read an Envelope safely: hides `enclosed_doc` with `locked=True` when sealed for non-recipients."""
+    env_node, env_doc = _load_paper_doc(kernel, envelope_id)
+    if env_doc.get("doc_kind") != "envelope":
+        raise PaperValidationError("Evrak bir zarf değil.")
+    if env_doc.get("sealed") and not _can_access_sealed_envelope(env_node, env_doc, actor):
+        redacted = json.loads(json.dumps(env_doc))
+        redacted["enclosed_doc"] = None
+        redacted["locked"] = True
+        return redacted
+    out = json.loads(json.dumps(env_doc))
+    out["locked"] = False
+    return out
+
+
+def read_paper_for_actor(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any] | None:
+    """Parse any paper document on `evrak_id` while applying envelope seal redaction for `actor`."""
+    raw = kernel.read_evrak(evrak_id)
+    parsed = parse_paper_doc(raw)
+    if parsed is None:
+        return None
+    if parsed.get("doc_kind") == "envelope":
+        return read_envelope_for_actor(kernel, evrak_id, actor=actor)
+    return parsed
+
+
+def create_postcard(
+    kernel: DistraKernel,
+    parent_id: str,
+    name: str,
+    *,
+    owner: str,
+    front_design: str = "manzara",
+    front_caption: str = "",
+    message: str = "",
+    recipient: str = "",
+    address: str = "",
+    sender: str = "",
+) -> tuple[Node, dict[str, Any]]:
+    """Create a two-sided Postcard (`kartpostal`) usable with or without an envelope."""
+    design_key = front_design if front_design in POSTCARD_DESIGNS else "manzara"
+    design_meta = POSTCARD_DESIGNS[design_key]
+    now = _now_iso()
+    doc: dict[str, Any] = {
+        "schema": PAPER_SCHEMA,
+        "doc_kind": "postcard",
+        "cover": {
+            "title": front_caption.strip() or f"Kartpostal ({design_meta['label']})",
+            "author": sender.strip() or owner,
+            "paper_size": "A6",
+            "created_at": now,
+        },
+        "front": {
+            "design": design_key,
+            "label": design_meta["label"],
+            "palette": design_meta["palette"],
+            "caption": front_caption.strip() or design_meta["label"],
+        },
+        "back": {
+            "message": message,
+            "recipient": recipient.strip(),
+            "address": address.strip(),
+            "sender": sender.strip() or owner,
+            "date": _today_iso(),
+        },
+        "delivered": False,
+        "delivered_at": None,
+        "delivered_from_id": None,
+        "suggestions": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
+
+
+def update_paper_fields(
+    kernel: DistraKernel,
+    evrak_id: str,
+    *,
+    actor: str,
+    fields: dict[str, Any],
+) -> dict[str, Any]:
+    """Update editable fields on letter, envelope (if unsealed), or postcard."""
+    if kernel.strict_acl:
+        kernel.require_write_access(actor, evrak_id)
+    node, doc = _load_paper_doc(kernel, evrak_id)
+    kind = doc.get("doc_kind")
+
+    if kind == "letter":
+        for k in ("date", "salutation", "body", "signature"):
+            if k in fields and fields[k] is not None:
+                doc[k] = str(fields[k])
+        if "paper_size" in fields and fields["paper_size"]:
+            doc.setdefault("cover", {})["paper_size"] = _validate_paper_size(str(fields["paper_size"]))
+        if "title" in fields and fields["title"]:
+            doc.setdefault("cover", {})["title"] = str(fields["title"]).strip()
+    elif kind == "envelope":
+        if doc.get("sealed"):
+            raise PaperValidationError("Kapatılmış zarfın alanları değiştirilemez.")
+        for k in ("sender", "recipient", "subject"):
+            if k in fields and fields[k] is not None:
+                doc[k] = str(fields[k]).strip()
+        if not doc.get("recipient"):
+            raise PaperValidationError("Zarf için alıcı boş bırakılamaz.")
+    elif kind == "postcard":
+        if doc.get("delivered"):
+            raise PaperValidationError("Teslim edilmiş kartpostal nüshası düzenlenemez.")
+        front = doc.setdefault("front", {})
+        back = doc.setdefault("back", {})
+        if "front_design" in fields and fields["front_design"] in POSTCARD_DESIGNS:
+            dk = fields["front_design"]
+            front["design"] = dk
+            front["label"] = POSTCARD_DESIGNS[dk]["label"]
+            front["palette"] = POSTCARD_DESIGNS[dk]["palette"]
+        if "front_caption" in fields and fields["front_caption"] is not None:
+            front["caption"] = str(fields["front_caption"])
+        for k in ("message", "recipient", "address", "sender", "date"):
+            if k in fields and fields[k] is not None:
+                back[k] = str(fields[k])
+    else:
+        raise PaperValidationError(f"'{kind}' için alan güncelleme desteklenmiyor.")
+
+    assert node.parent_id is not None
+    _, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=actor)
+    return saved
+
+
+def deliver_correspondence(
+    kernel: DistraKernel,
+    source_evrak_id: str,
+    target_parent_id: str,
+    *,
+    actor: str,
+    recipient: str | None = None,
+    target_name: str | None = None,
+) -> tuple[Node, dict[str, Any]]:
+    """Deliver a copy of an Envelope or Postcard to a target Masa or Dosya.
+
+    The delivered copy is fully independent from the sender's draft.
+    """
+    src_node, src_doc = _load_paper_doc(kernel, source_evrak_id)
+    kind = src_doc.get("doc_kind")
+    if kind not in ("envelope", "postcard"):
+        raise PaperValidationError(
+            "Yalnızca Zarf veya Kartpostal teslim edilebilir (mektubu önce zarfa koyun)."
+        )
+    target_parent = kernel.get_node(target_parent_id)
+    validate_containment(NodeType.EVRAK, target_parent.node_type)
+
+    delivered_doc = json.loads(json.dumps(src_doc))
+    delivered_doc["delivered"] = True
+    delivered_doc["delivered_at"] = _now_iso()
+    delivered_doc["delivered_from_id"] = src_node.id
+    delivered_doc["delivered_by"] = actor
+    if recipient:
+        if kind == "envelope":
+            delivered_doc["recipient"] = recipient.strip()
+        elif kind == "postcard":
+            delivered_doc.setdefault("back", {})["recipient"] = recipient.strip()
+
+    desired_name = (target_name or src_node.name).strip()
+    if kernel.get_child_by_name(target_parent_id, desired_name, NodeType.EVRAK) is not None:
+        if "." in desired_name:
+            stem, ext = desired_name.rsplit(".", 1)
+            desired_name = f"{stem}-{uuid.uuid4().hex[:6]}.{ext}"
+        else:
+            desired_name = f"{desired_name}-{uuid.uuid4().hex[:6]}"
+
+    recipient_name = (
+        delivered_doc.get("recipient")
+        if kind == "envelope"
+        else (delivered_doc.get("back") or {}).get("recipient")
+    ) or target_parent.owner
+
+    delivered_node, saved_doc = _save_paper_doc(
+        kernel,
+        target_parent_id,
+        desired_name,
+        delivered_doc,
+        owner=target_parent.owner,
+    )
+    if recipient_name and recipient_name != target_parent.owner:
+        kernel.grant_access(
+            delivered_node.id,
+            recipient_name,
+            Role.SAHIP,
+            by_actor=target_parent.owner,
+        )
+    with kernel._tx() as conn:  # noqa: SLF001
+        kernel._audit(  # noqa: SLF001
+            conn,
+            actor,
+            "paper_deliver",
+            delivered_node.id,
+            f"kind={kind} to={recipient_name}",
+        )
+    return delivered_node, saved_doc
+
 

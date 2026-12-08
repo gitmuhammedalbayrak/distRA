@@ -34,7 +34,10 @@ async function api(url, opts) {
 
 async function load(nodeId = null) {
   state.current_id = nodeId;
-  const q = nodeId ? `?node_id=${encodeURIComponent(nodeId)}` : "";
+  const params = new URLSearchParams();
+  if (nodeId) params.set("node_id", nodeId);
+  if (state.actor) params.set("actor", state.actor);
+  const q = params.toString() ? `?${params.toString()}` : "";
   const data = await api(`/api/gui/state${q}`);
   render(data);
 }

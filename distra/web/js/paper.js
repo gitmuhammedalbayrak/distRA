@@ -55,6 +55,9 @@ function openPaperCreateModal(parentId) {
             <option value="notebook">Defter (Çizgili / Çizgisiz / Karışık)</option>
             <option value="sheet">Tek Yaprak Kâğıt</option>
             <option value="book">Kitap</option>
+            <option value="letter">Mektup</option>
+            <option value="envelope">Zarf</option>
+            <option value="postcard">Kartpostal (İki Yüzlü)</option>
           </select>
         </div>
         <div>
@@ -62,11 +65,11 @@ function openPaperCreateModal(parentId) {
           <input id="pc-name" value="haftalik-plan.paper" />
         </div>
         <div>
-          <label class="hint">Kapak / Başlık</label>
+          <label class="hint">Kapak / Başlık / Konu</label>
           <input id="pc-title" value="Haftalık Üretim Planı" />
         </div>
         <div>
-          <label class="hint">Dönem / Konu / Yazar</label>
+          <label class="hint">Dönem / Alıcı (Zarf/Kartpostal)</label>
           <input id="pc-period" value="2026-W50" />
         </div>
         <div>
@@ -103,6 +106,7 @@ function openPaperCreateModal(parentId) {
   document.getElementById("pc-submit").onclick = async () => {
     const kind = document.getElementById("pc-kind").value;
     const periodOrSubj = document.getElementById("pc-period").value.trim();
+    const titleVal = document.getElementById("pc-title").value.trim() || "Yeni Evrak";
     try {
       const res = await api("/api/gui/paper/create", {
         method: "POST",
@@ -111,10 +115,14 @@ function openPaperCreateModal(parentId) {
           parent_id: parentId,
           doc_kind: kind,
           name: document.getElementById("pc-name").value.trim() || `${kind}.paper`,
-          title: document.getElementById("pc-title").value.trim() || "Yeni Evrak",
+          title: titleVal,
+          subject: titleVal,
           period: periodOrSubj,
-          subject: periodOrSubj,
+          recipient: periodOrSubj || "egemen",
+          salutation: "Sayın " + (periodOrSubj || "İlgili") + ",",
+          front_caption: titleVal,
           author: state.actor,
+          sender: state.actor,
           binding: document.getElementById("pc-binding").value,
           paper_size: document.getElementById("pc-size").value,
           page_kind: kind === "table_notebook" ? "table" : document.getElementById("pc-page-kind").value,
@@ -130,6 +138,7 @@ function openPaperCreateModal(parentId) {
 }
 
 let activePaperPageNo = 1;
+let postcardBackSide = false;
 
 function renderPaperDocument(container, data) {
   const doc = data.paper_doc;
@@ -138,6 +147,18 @@ function renderPaperDocument(container, data) {
 
   if (doc.doc_kind === "book") {
     renderBookReader(container, evrak, doc);
+    return;
+  }
+  if (doc.doc_kind === "letter") {
+    renderLetterView(container, evrak, doc);
+    return;
+  }
+  if (doc.doc_kind === "envelope") {
+    renderEnvelopeView(container, evrak, doc);
+    return;
+  }
+  if (doc.doc_kind === "postcard") {
+    renderPostcardView(container, evrak, doc);
     return;
   }
 
@@ -675,3 +696,323 @@ function renderSuggestionsMargin(evrak, doc, pageNo) {
 window.renderPaperCreateToolbar = renderPaperCreateToolbar;
 window.renderPaperDocument = renderPaperDocument;
 window.paperDocLabel = paperDocLabel;
+
+async function promptDeliverCorrespondence(sourceEvrakId, defaultRecipient) {
+  const targetPath = prompt(
+    "Teslim edilecek hedef Masa veya Dosya yolunu girin:",
+    "/turkiye/disk0/ana-beylik/saray/kat-1/ana-oda/main"
+  );
+  if (!targetPath) return;
+  try {
+    const res = await api("/api/gui/paper/deliver", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_evrak_id: sourceEvrakId,
+        target_parent_path: targetPath.trim(),
+        recipient: defaultRecipient || undefined,
+        actor: state.actor
+      })
+    });
+    alert(`Teslim edildi: ${res.delivered_evrak.name} (Taslak korundu)`);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function renderLetterView(container, evrak, doc) {
+  const sheet = document.createElement("div");
+  sheet.className = "paper-sheet paper-bind-sheet paper-size-a4";
+  sheet.innerHTML = `
+    <div class="paper-cover-header">
+      <div>
+        <div class="paper-kind-tag">MEKTUP &bull; ${escapeHtml((doc.cover && doc.cover.paper_size) || "A4")}</div>
+        <h2 class="paper-title">${escapeHtml((doc.cover && doc.cover.title) || evrak.name)}</h2>
+      </div>
+      <div style="font-size:12px;color:#4b5563;">Tarih: <input id="lt-date" value="${escapeHtml(doc.date || "")}" class="paper-inline-input" /></div>
+    </div>
+    <div style="margin-bottom:8px;">
+      <label class="paper-field-label">Hitap</label>
+      <input id="lt-salutation" class="paper-field-input" value="${escapeHtml(doc.salutation || "")}" />
+    </div>
+    <div style="margin-bottom:10px;">
+      <label class="paper-field-label">Mektup Metni</label>
+      <textarea id="lt-body" class="paper-text-surface paper-lined">${escapeHtml(doc.body || "")}</textarea>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div style="flex:1;min-width:180px;">
+        <label class="paper-field-label">İmza</label>
+        <input id="lt-signature" class="paper-field-input" value="${escapeHtml(doc.signature || "")}" />
+      </div>
+      <button class="paper-mini-btn add" id="lt-save-btn" style="padding:8px 16px;font-size:12px;">Mektubu Kaydet</button>
+    </div>
+  `;
+  container.innerHTML = "";
+  container.appendChild(sheet);
+
+  document.getElementById("lt-save-btn").onclick = async () => {
+    try {
+      await api("/api/gui/paper/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          evrak_id: evrak.id,
+          actor: state.actor,
+          fields: {
+            date: document.getElementById("lt-date").value,
+            salutation: document.getElementById("lt-salutation").value,
+            body: document.getElementById("lt-body").value,
+            signature: document.getElementById("lt-signature").value
+          }
+        })
+      });
+      load(evrak.id);
+    } catch (err) { alert(err.message); }
+  };
+}
+
+function renderEnvelopeView(container, evrak, doc) {
+  const sealed = !!doc.sealed;
+  const locked = !!doc.locked;
+  const enclosed = doc.enclosed_doc;
+
+  const card = document.createElement("div");
+  card.className = `envelope-card ${sealed ? "is-sealed" : "is-open"}`;
+  card.innerHTML = `
+    <div class="envelope-top">
+      <div>
+        <div class="paper-kind-tag">ZARF &bull; ${sealed ? "🔒 KAPALI / MÜHÜRLÜ" : "✉️ AÇIK"} ${doc.delivered ? "&bull; TESLİM EDİLDİ" : "&bull; TASLAK"}</div>
+        <h2 class="paper-title">${escapeHtml(doc.subject || evrak.name)}</h2>
+      </div>
+      <div class="envelope-stamp">distRA POSTA</div>
+    </div>
+    <div class="paper-form-grid" style="margin-bottom:12px;">
+      <div>
+        <label class="paper-field-label">Gönderen</label>
+        <input id="env-sender" class="paper-field-input" value="${escapeHtml(doc.sender || "")}" ${sealed ? "disabled" : ""} />
+      </div>
+      <div>
+        <label class="paper-field-label">Alıcı</label>
+        <input id="env-recipient" class="paper-field-input" value="${escapeHtml(doc.recipient || "")}" ${sealed ? "disabled" : ""} />
+      </div>
+      <div>
+        <label class="paper-field-label">Konu</label>
+        <input id="env-subject" class="paper-field-input" value="${escapeHtml(doc.subject || "")}" ${sealed ? "disabled" : ""} />
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;" id="env-actions"></div>
+    <div id="env-inner-box"></div>
+  `;
+  container.innerHTML = "";
+  container.appendChild(card);
+
+  const actions = document.getElementById("env-actions");
+  if (!sealed) {
+    const saveMeta = document.createElement("button");
+    saveMeta.className = "paper-mini-btn";
+    saveMeta.textContent = "Zarf Bilgilerini Kaydet";
+    saveMeta.onclick = async () => {
+      try {
+        await api("/api/gui/paper/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            evrak_id: evrak.id,
+            actor: state.actor,
+            fields: {
+              sender: document.getElementById("env-sender").value,
+              recipient: document.getElementById("env-recipient").value,
+              subject: document.getElementById("env-subject").value
+            }
+          })
+        });
+        load(evrak.id);
+      } catch (err) { alert(err.message); }
+    };
+    actions.appendChild(saveMeta);
+
+    const encBtn = document.createElement("button");
+    encBtn.className = "paper-mini-btn add";
+    encBtn.textContent = "Mektup Koy";
+    encBtn.onclick = async () => {
+      try {
+        const parentState = await api(`/api/gui/state?node_id=${encodeURIComponent(evrak.parent_id)}&actor=${encodeURIComponent(state.actor)}`);
+        const letters = (parentState.children || []).filter(
+          c => c.node_type === "evrak" && c.id !== evrak.id && c.metadata && c.metadata.doc_kind === "letter"
+        );
+        let letterId = "";
+        if (letters.length === 1) {
+          letterId = letters[0].id;
+        } else if (letters.length > 1) {
+          const listing = letters.map((l, i) => `${i + 1}. ${l.name} (${l.id})`).join("\n");
+          const pick = prompt(`Zarfa konacak mektubun sıra numarasını girin:\n${listing}`, "1");
+          if (!pick) return;
+          const idx = parseInt(pick, 10) - 1;
+          if (!letters[idx]) { alert("Geçersiz seçim."); return; }
+          letterId = letters[idx].id;
+        } else {
+          letterId = prompt("Aynı konumda mektup yok. Mektup ID girin:", "") || "";
+          if (!letterId) return;
+        }
+        await api("/api/gui/paper/envelope/enclose", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ envelope_id: evrak.id, letter_id: letterId, actor: state.actor })
+        });
+        load(evrak.id);
+      } catch (err) { alert(err.message); }
+    };
+    actions.appendChild(encBtn);
+
+    if (enclosed) {
+      const sealBtn = document.createElement("button");
+      sealBtn.className = "paper-mini-btn";
+      sealBtn.style.background = "#92400e";
+      sealBtn.textContent = "Zarfı Kapat (Mühürle)";
+      sealBtn.onclick = async () => {
+        try {
+          await api("/api/gui/paper/envelope/seal", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ envelope_id: evrak.id, actor: state.actor })
+          });
+          load(evrak.id);
+        } catch (err) { alert(err.message); }
+      };
+      actions.appendChild(sealBtn);
+    }
+  } else {
+    const openBtn = document.createElement("button");
+    openBtn.className = "paper-mini-btn add";
+    openBtn.textContent = "Zarfı Aç";
+    openBtn.onclick = async () => {
+      try {
+        await api("/api/gui/paper/envelope/open", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ envelope_id: evrak.id, actor: state.actor })
+        });
+        load(evrak.id);
+      } catch (err) { alert(err.message); }
+    };
+    actions.appendChild(openBtn);
+  }
+
+  if (!doc.delivered) {
+    const delivBtn = document.createElement("button");
+    delivBtn.className = "paper-mini-btn add";
+    delivBtn.textContent = "Alıcıya Teslim Et";
+    delivBtn.onclick = () => promptDeliverCorrespondence(evrak.id, doc.recipient);
+    actions.appendChild(delivBtn);
+  }
+
+  const innerBox = document.getElementById("env-inner-box");
+  if (locked) {
+    innerBox.innerHTML = `<div class="envelope-locked">🔒 Bu zarf mühürlüdür. Yalnızca yetkili alıcı (<strong>${escapeHtml(doc.recipient)}</strong>) açıp içeriğini okuyabilir.</div>`;
+  } else if (enclosed) {
+    innerBox.innerHTML = `
+      <div class="paper-sheet paper-bind-sheet" style="margin-top:8px;">
+        <div class="paper-kind-tag">ZARF İÇERİĞİ &bull; ${escapeHtml(paperDocLabel(enclosed.doc_kind))}</div>
+        <div class="paper-meta" style="margin-bottom:8px;">Tarih: ${escapeHtml(enclosed.date || "-")}</div>
+        <div style="font-weight:700;margin-bottom:6px;">${escapeHtml(enclosed.salutation || "")}</div>
+        <pre style="white-space:pre-wrap;font-family:Georgia,serif;font-size:14px;line-height:1.6;margin:0 0 12px 0;">${escapeHtml(enclosed.body || enclosed.content || "")}</pre>
+        <div style="text-align:right;font-style:italic;">${escapeHtml(enclosed.signature || "")}</div>
+      </div>
+    `;
+  } else {
+    innerBox.innerHTML = `<div class="hint" style="color:#4b5563;">Zarf şu an boş. Aynı masada/dosyada bir Mektup oluşturup "Mektup Koy" ile içine yerleştirin.</div>`;
+  }
+}
+
+function renderPostcardView(container, evrak, doc) {
+  const front = doc.front || {};
+  const back = doc.back || {};
+  const pal = front.palette || ["#0ea5e9", "#22c55e"];
+
+  const wrap = document.createElement("div");
+  wrap.className = "postcard-shell";
+
+  const topBar = document.createElement("div");
+  topBar.style.display = "flex";
+  topBar.style.gap = "8px";
+  topBar.style.marginBottom = "10px";
+  topBar.style.flexWrap = "wrap";
+  topBar.innerHTML = `
+    <button class="new-btn" id="pc-flip-btn">🔄 ${postcardBackSide ? "Ön Yüzü Göster" : "Arka Yüzü Çevir"}</button>
+    ${!doc.delivered ? `<button class="new-btn" id="pc-deliver-btn" style="border-color:var(--gold);color:var(--gold);">📮 Zarfsız Teslim Et</button>` : `<span class="crumb">Teslim Edilmiş Nüsha (${escapeHtml(doc.delivered_at || "")})</span>`}
+  `;
+  wrap.appendChild(topBar);
+
+  const card = document.createElement("div");
+  card.className = "postcard-face";
+  if (!postcardBackSide) {
+    card.style.background = `linear-gradient(135deg, ${pal[0]}, ${pal[1]})`;
+    card.innerHTML = `
+      <div class="postcard-front-art">
+        <div style="font-size:12px;letter-spacing:0.12em;text-transform:uppercase;opacity:0.9;">distRA KARTPOSTAL &bull; ÖN YÜZ</div>
+        <h2 style="margin:14px 0 6px;font-size:26px;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,0.45);">${escapeHtml(front.caption || front.label || "Selamlar")}</h2>
+        <div style="font-size:13px;color:#f8fafc;opacity:0.92;">Tasarım: ${escapeHtml(front.label || front.design)}</div>
+      </div>
+    `;
+  } else {
+    card.style.background = "#fdf8ec";
+    card.style.color = "#1f2937";
+    card.innerHTML = `
+      <div class="postcard-back-grid">
+        <div class="postcard-back-left">
+          <div class="paper-kind-tag">ARKA YÜZ &bull; MESAJ</div>
+          <textarea id="pc-msg" class="paper-text-surface paper-lined" style="min-height:170px;" ${doc.delivered ? "disabled" : ""}>${escapeHtml(back.message || "")}</textarea>
+        </div>
+        <div class="postcard-back-right">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span class="paper-kind-tag">ALICI &amp; ADRES</span>
+            <span class="envelope-stamp">PUL</span>
+          </div>
+          <label class="paper-field-label">Gönderen</label>
+          <input id="pc-sender" class="paper-field-input" value="${escapeHtml(back.sender || "")}" ${doc.delivered ? "disabled" : ""} />
+          <label class="paper-field-label" style="margin-top:6px;">Alıcı</label>
+          <input id="pc-recipient" class="paper-field-input" value="${escapeHtml(back.recipient || "")}" ${doc.delivered ? "disabled" : ""} />
+          <label class="paper-field-label" style="margin-top:6px;">Adres (Ülke / Arazi / Oda)</label>
+          <input id="pc-address" class="paper-field-input" value="${escapeHtml(back.address || "")}" ${doc.delivered ? "disabled" : ""} />
+          ${!doc.delivered ? `<button class="paper-mini-btn add" id="pc-save-btn" style="margin-top:10px;padding:7px 12px;">Kartpostalı Kaydet</button>` : ""}
+        </div>
+      </div>
+    `;
+  }
+  wrap.appendChild(card);
+
+  container.innerHTML = "";
+  container.appendChild(wrap);
+
+  document.getElementById("pc-flip-btn").onclick = () => {
+    postcardBackSide = !postcardBackSide;
+    renderPostcardView(container, evrak, doc);
+  };
+  const delivBtn = document.getElementById("pc-deliver-btn");
+  if (delivBtn) {
+    delivBtn.onclick = () => promptDeliverCorrespondence(evrak.id, back.recipient);
+  }
+  const saveBtn = document.getElementById("pc-save-btn");
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      try {
+        await api("/api/gui/paper/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            evrak_id: evrak.id,
+            actor: state.actor,
+            fields: {
+              message: document.getElementById("pc-msg").value,
+              sender: document.getElementById("pc-sender").value,
+              recipient: document.getElementById("pc-recipient").value,
+              address: document.getElementById("pc-address").value
+            }
+          })
+        });
+        load(evrak.id);
+      } catch (err) { alert(err.message); }
+    };
+  }
+}
+

@@ -27,14 +27,23 @@ from .paper import (
     add_page,
     add_suggestion,
     create_book,
+    create_envelope,
+    create_letter,
     create_notebook,
+    create_postcard,
     create_sheet,
     create_table_notebook,
     delete_table_row,
+    deliver_correspondence,
+    enclose_in_envelope,
+    open_envelope,
     parse_paper_doc,
     read_paper_doc,
+    read_paper_for_actor,
     resolve_suggestion,
+    seal_envelope,
     update_page_content,
+    update_paper_fields,
     upsert_table_row,
 )
 from .village import (
@@ -322,10 +331,13 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                     paper_doc = None
                     sessions = None
                     board = None
+                    req_actor = qs.get("actor", ["egemen"])[0]
                     if current is not None:
                         if current.node_type == NodeType.EVRAK:
                             evrak_content = kernel.read_evrak(current.id)
-                            paper_doc = parse_paper_doc(evrak_content)
+                            paper_doc = read_paper_for_actor(kernel, current.id, actor=req_actor)
+                            if paper_doc is not None and paper_doc.get("locked"):
+                                evrak_content = ""
                         if active_oda is not None:
                             sessions = [s.to_dict() for s in kernel.list_room_sessions(active_oda.id)]
                             board = [m.to_dict() for m in kernel.list_room_messages(active_oda.id)]
@@ -359,11 +371,12 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                 try:
                     qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                     evrak_id = qs.get("evrak_id", [None])[0]
+                    req_actor = qs.get("actor", ["egemen"])[0]
                     if not evrak_id:
                         raise ValueError("evrak_id gerekli")
                     node = kernel.get_node(evrak_id)
-                    raw = kernel.read_evrak(evrak_id)
-                    parsed = parse_paper_doc(raw)
+                    parsed = read_paper_for_actor(kernel, evrak_id, actor=req_actor)
+                    raw = "" if (parsed and parsed.get("locked")) else kernel.read_evrak(evrak_id)
                     self._send_json(200, {"evrak": node.to_dict(), "paper": parsed, "raw": raw})
                 except PermissionDeniedError as exc:
                     self._send_json(403, {"error": str(exc)})
@@ -710,7 +723,99 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         )
                         self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
                         return
+                    if doc_kind == "letter":
+                        node, doc = create_letter(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            date=data.get("date"),
+                            salutation=data.get("salutation", "Sayın İlgili,"),
+                            body=data.get("body", ""),
+                            signature=data.get("signature", actor),
+                            paper_size=data.get("paper_size", "A4"),
+                            title=data.get("title", ""),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
+                    if doc_kind == "envelope":
+                        node, doc = create_envelope(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            sender=data.get("sender", actor),
+                            recipient=data.get("recipient") or "egemen",
+                            subject=data.get("subject") or data.get("title", ""),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
+                    if doc_kind == "postcard":
+                        node, doc = create_postcard(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            front_design=data.get("front_design", "manzara"),
+                            front_caption=data.get("front_caption") or data.get("title", ""),
+                            message=data.get("message", ""),
+                            recipient=data.get("recipient", ""),
+                            address=data.get("address", ""),
+                            sender=data.get("sender", actor),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
                     raise PaperError(f"Desteklenmeyen evrak türü: {doc_kind}")
+                if self.path == "/api/gui/paper/update":
+                    doc = update_paper_fields(
+                        kernel,
+                        data["evrak_id"],
+                        actor=data.get("actor", "egemen"),
+                        fields=data.get("fields") or {},
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/envelope/enclose":
+                    doc = enclose_in_envelope(
+                        kernel,
+                        data["envelope_id"],
+                        data["letter_id"],
+                        actor=data.get("actor", "egemen"),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/envelope/seal":
+                    doc = seal_envelope(
+                        kernel,
+                        data["envelope_id"],
+                        actor=data.get("actor", "egemen"),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/envelope/open":
+                    doc = open_envelope(
+                        kernel,
+                        data["envelope_id"],
+                        actor=data.get("actor", "egemen"),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/deliver":
+                    target_parent_id = data.get("target_parent_id")
+                    if not target_parent_id and data.get("target_parent_path"):
+                        target_parent_id = kernel.resolve_path(data["target_parent_path"]).id
+                    if not target_parent_id:
+                        raise ValueError("target_parent_id veya target_parent_path gerekli")
+                    node, doc = deliver_correspondence(
+                        kernel,
+                        data["source_evrak_id"],
+                        target_parent_id,
+                        actor=data.get("actor", "egemen"),
+                        recipient=data.get("recipient"),
+                        target_name=data.get("target_name"),
+                    )
+                    self._send_json(200, {"delivered_evrak": node.to_dict(), "paper": doc})
+                    return
                 if self.path == "/api/gui/paper/page":
                     doc = add_page(
                         kernel,
