@@ -2,6 +2,17 @@
 
 All notable changes to **distRA** are documented in this file.
 
+## [0.6.0] - 2026-12-08
+
+### Added
+- **Read ACL, Public/Staff Building Scopes & HMAC Visitor Auth (#18)**: Enforced spatial Read ACL (`can_read`, `require_read_access`, `require_room_access`), `staff_only`/`private_archive` isolation, public venue profiles, desk-free visitor sessions (`actor_kind="visitor"`), and timed HMAC-SHA256 Bearer tokens across `/api/v1/auth/visitor`, `/api/v1/public/places`, `/api/v1/ls`, and `/api/v1/evrak`.
+- **Inter-Computer Land Travel (#11)**: Added `distra/travel.py` (`otobus` / `gemi` transit routes, live probe status, offline/denied safe embarkation preserving origin sessions and local files, return workflow) wired to `/api/v1/travel/arrive|depart` and `/api/gui/travel/*` + `Seyahat & Mekânlar` UI (`distra/web/js/social.js`).
+- **Room-Scoped SSE Event Stream & WebRTC Signaling Hub (#19)**: Added pure-stdlib thread-safe `RoomRealtimeHub` (`distra/realtime.py`) powering room-isolated SSE streams (`/realtime/events`, `?once=1`), ephemeral chat events, default-OFF voice state, and peer-validated SDP/ICE WebRTC signaling.
+- **Guest Face-to-Face Chat Bubbles & Opt-In WebRTC Voice (#12)**: Added timed floating 3D speech bubbles (`window.show3DChatBubble` in `distra/web/js/world3d.js`), live ephemeral speech bubbles with optional short session-only history, and opt-in WebRTC voice chat (microphone OFF by default, zero audio recording).
+- **Single-Floor Social Cafe & Staff Office (#13)**: Added `distra/public_spaces.py` (`create_cafe_venue` with `giris`/`salon`/`personel-ofisi`), `open`/`invited`/`closed` gatekeeping, staff role grants (`grant_cafe_staff`), and host moderation (`mute`, `kick`, `unban`, `invite`) synced to real-time voice/chat state.
+- **Cross-Land Public Library & Publishing (#14)**: Added `create_library_venue` (`okuma-salonu`/`yayin-raflari` + isolated `ozel-arsiv`), `publish_book` / `unpublish_book` preserving private working drafts, read-only copies, and cross-land search by title/author/subject (`/api/v1/library/books|book`, `/api/gui/library/*`).
+- **CI/CD Hardening & Release Sync (#20)**: Added Node.js `node --check distra/web/js/*.js`, import/version smoke checks in `.github/workflows/ci.yml`, `tests/test_packaging_and_versions.py`, and synced `0.6.0` metadata & documentation.
+
 ## [0.5.0] - 2026-12-07
 
 ### Added

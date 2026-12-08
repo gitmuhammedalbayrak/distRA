@@ -163,7 +163,10 @@ Build a minimal Debian Bookworm kernel + `initramfs` image that boots straight i
 - [x] Standard `stdio` MCP server for AI agents
 - [x] Bootable minimal Debian/QEMU image (`distro/build_image.sh`, `distro/run_qemu.sh`)
 - [x] Inter-land network protocol (`distra/network.py` — `serve`, `peer-ls`, `send`)
-- [x] Spatial desktop GUI driven by `allowed_children_for` (`distra/gui.py` — `gui`)
+- [x] Spatial desktop GUI driven by `allowed_children_for` & 3D Sims-style building/furniture editor (`distra/gui.py`, `distra/spatial_layout.py`, `distra/furniture_catalog.py`)
+- [x] Paper-native documents: table notebooks with AI suggestions, notebooks, sheets, books, correspondence (letters/envelopes/postcards), CSV/XLSX (`distra/paper.py`)
+- [x] Inter-computer bus/ship travel, HMAC visitor auth, single-floor social cafes & host moderation (`distra/travel.py`, `distra/public_spaces.py`)
+- [x] Room-scoped SSE speech bubbles, opt-in WebRTC voice, and cross-land read-only public libraries (`distra/realtime.py`)
 
 ---
 
