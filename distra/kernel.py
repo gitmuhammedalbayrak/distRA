@@ -943,22 +943,24 @@ class DistraKernel:
         *,
         actor: str,
         actor_kind: str = "human",
-        masa_name: str = "main",
+        masa_name: str | None = "main",
         create_masa: bool = False,
     ) -> Session:
         """Enter a room (Oda = Oturum) and sit at a desk (Masa), optionally creating one."""
-        if actor_kind not in ("human", "agent"):
-            raise KernelError("actor_kind 'human' veya 'agent' olmalıdır.")
+        if actor_kind not in ("human", "agent", "visitor"):
+            raise KernelError("actor_kind 'human', 'agent' veya 'visitor' olmalıdır.")
 
         oda = self.get_node(oda_id)
         if oda.node_type != NodeType.ODA:
             raise KernelError(
                 f"Oturum yalnızca bir 'oda' içinde açılabilir ('{oda.node_type.value}' değil)."
             )
+        if self.strict_acl:
+            self.require_room_access(actor, oda_id)
 
-        masa = self.get_child_by_name(oda_id, masa_name, NodeType.MASA)
+        masa = self.get_child_by_name(oda_id, masa_name, NodeType.MASA) if masa_name else None
         if masa is None:
-            if create_masa:
+            if create_masa and masa_name:
                 masa = self.create_node(
                     NodeType.MASA,
                     masa_name,
@@ -966,9 +968,12 @@ class DistraKernel:
                     parent_id=oda_id,
                     metadata={"kind": actor_kind},
                 )
+            elif actor_kind == "visitor":
+                masa = None
             else:
                 raise KernelError(f"Odada '{masa_name}' masası bulunamadı.")
 
+        masa_id = masa.id if masa is not None else None
         now = _now_iso()
         session_id = uuid.uuid4().hex[:12]
         with self._tx() as conn:
@@ -983,7 +988,7 @@ class DistraKernel:
                     SET actor_kind = ?, masa_id = ?, status = 'active', last_seen = ?
                     WHERE id = ?
                     """,
-                    (actor_kind, masa.id, now, existing["id"]),
+                    (actor_kind, masa_id, now, existing["id"]),
                 )
                 sid = existing["id"]
             else:
@@ -992,7 +997,7 @@ class DistraKernel:
                     INSERT INTO sessions (id, oda_id, actor, actor_kind, masa_id, status, joined_at, last_seen)
                     VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
                     """,
-                    (session_id, oda_id, actor, actor_kind, masa.id, now, now),
+                    (session_id, oda_id, actor, actor_kind, masa_id, now, now),
                 )
                 sid = session_id
 
@@ -1106,6 +1111,118 @@ class DistraKernel:
                 f"'{actor}' bu konumda yazma/değiştirme yetkisine sahip değil."
             )
         return role
+
+    def find_parent_building(self, node_id: str) -> Node | None:
+        """Return the enclosing BINA or SARAY node for `node_id` (or `node_id` itself)."""
+        for anc in reversed(self.get_ancestors(node_id)):
+            if anc.node_type in (NodeType.BINA, NodeType.SARAY):
+                return anc
+        return None
+
+    def get_public_profile(self, node_id: str) -> dict[str, Any] | None:
+        """Return the `public_profile` dictionary on a building (or enclosing building), if any."""
+        bnode = self.find_parent_building(node_id)
+        if bnode is None:
+            return None
+        prof = (bnode.metadata or {}).get("public_profile")
+        return prof if isinstance(prof, dict) else None
+
+    def is_staff_only_room(self, node_id: str) -> bool:
+        """Return True if `node_id` or any ancestor is marked `staff_only` or `private_archive`."""
+        for anc in self.get_ancestors(node_id):
+            meta = anc.metadata or {}
+            if meta.get("staff_only") or meta.get("private_archive"):
+                return True
+        return False
+
+    def is_actor_muted(self, actor: str, node_id: str) -> bool:
+        """Return True if `actor` is muted in the enclosing public venue."""
+        prof = self.get_public_profile(node_id)
+        if prof is None:
+            return False
+        muted = prof.get("muted_actors") or []
+        return actor in muted
+
+    def can_read(self, actor: str, node_id: str) -> bool:
+        """Evaluate whether `actor` may read/inspect `node_id` honoring staff_only, bans, grants, and public venues."""
+        ancestors = self.get_ancestors(node_id)
+        target = ancestors[-1]
+        role = self.effective_role(actor, node_id)
+
+        # Staff-only / private archive isolation: never open to public guests or building-level ZIYARETCI.
+        restricted_anc = next(
+            (
+                a
+                for a in reversed(ancestors)
+                if (a.metadata or {}).get("staff_only") or (a.metadata or {}).get("private_archive")
+            ),
+            None,
+        )
+        if restricted_anc is not None:
+            if role in (Role.EGEMEN, Role.SAHIP, Role.ESYA_SAHIBI):
+                return True
+            if role == Role.ZIYARETCI:
+                # Only allow ZIYARETCI if granted directly at/below the restricted room itself, never from parent building.
+                room_level_role = self._direct_grant_role(actor, restricted_anc.id)
+                return room_level_role in (Role.ZIYARETCI, Role.ESYA_SAHIBI, Role.SAHIP, Role.EGEMEN)
+            return False
+
+        # Banned visitor on a public venue
+        prof = self.get_public_profile(node_id)
+        if prof is not None and actor in (prof.get("banned_actors") or []):
+            if role not in (Role.EGEMEN, Role.SAHIP):
+                return False
+
+        if role in (Role.EGEMEN, Role.SAHIP, Role.ESYA_SAHIBI, Role.ZIYARETCI):
+            return True
+
+        # Public venue access (cafe, library, etc.)
+        if prof is not None:
+            access = str(prof.get("access", "closed"))
+            if access == "closed":
+                return False
+            if access == "invited" and actor not in (prof.get("invited_actors") or []):
+                return False
+            if prof.get("kind") == "library" and target.node_type == NodeType.EVRAK:
+                return bool((target.metadata or {}).get("published"))
+            return True
+
+        return False
+
+    def _direct_grant_role(self, actor: str, node_id: str) -> Role | None:
+        conn = self._connect_readonly()
+        try:
+            row = conn.execute(
+                "SELECT role FROM grants WHERE node_id = ? AND actor = ?",
+                (node_id, actor),
+            ).fetchone()
+            return Role(row["role"]) if row is not None else None
+        finally:
+            conn.close()
+
+    def require_read_access(self, actor: str, node_id: str) -> None:
+        """Enforce read/visit permission on `node_id` when `strict_acl` is enabled."""
+        if self.strict_acl and not self.can_read(actor, node_id):
+            raise PermissionDeniedError(
+                f"'{actor}' bu kaynağa okuma/erişim yetkisine sahip değil."
+            )
+
+    def can_enter_room(self, actor: str, oda_id: str) -> bool:
+        """Return True if `oda_id` is a room and `actor` is allowed to enter it."""
+        oda = self.get_node(oda_id)
+        if oda.node_type != NodeType.ODA:
+            return False
+        return self.can_read(actor, oda_id)
+
+    def require_room_access(self, actor: str, oda_id: str) -> None:
+        """Ensure `actor` can enter room `oda_id` when `strict_acl` is enabled."""
+        oda = self.get_node(oda_id)
+        if oda.node_type != NodeType.ODA:
+            raise KernelError("Geçerli bir 'oda' düğümü gerekli.")
+        if self.strict_acl and not self.can_enter_room(actor, oda_id):
+            raise PermissionDeniedError(
+                f"'{actor}' '{oda.name}' odasına giriş yetkisine sahip değil."
+            )
 
     def grant_access(
         self,
