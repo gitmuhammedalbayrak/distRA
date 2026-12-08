@@ -2555,10 +2555,66 @@ async function render3DTwin() {
     renderer.render(scene, camera);
   }
 
+  const activeChatBubbles = new Map();
+  function makeChatBubbleSprite(actor, text) {
+    const c = document.createElement("canvas");
+    c.width = 420;
+    c.height = 112;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 4;
+    ctx.fillRect(6, 6, 408, 86);
+    ctx.strokeRect(6, 6, 408, 86);
+    ctx.fillStyle = "#5eead4";
+    ctx.font = "bold 19px sans-serif";
+    ctx.fillText(String(actor || "misafir").slice(0, 24) + ":", 18, 32);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "20px sans-serif";
+    ctx.fillText(String(text || "").slice(0, 34), 18, 66);
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(3.2, 0.88, 1);
+    return sp;
+  }
+
+  window.show3DChatBubble = (actor, text, ttlMs = 7000) => {
+    const cleanText = String(text || "").trim();
+    if (!cleanText) return;
+    const cleanActor = String(actor || "");
+    const targetAvatar = agentAvatars.find(
+      ag => ag.userData.actor === cleanActor || ag.userData.limbs?.torso?.userData?.label === `AI Personel: ${cleanActor}`
+    ) || playerRig;
+    const prev = activeChatBubbles.get(targetAvatar);
+    if (prev) {
+      clearTimeout(prev.timerId);
+      targetAvatar.remove(prev.sprite);
+      if (prev.sprite.material && prev.sprite.material.map) prev.sprite.material.map.dispose();
+      if (prev.sprite.material) prev.sprite.material.dispose();
+    }
+    const sp = makeChatBubbleSprite(cleanActor, cleanText);
+    sp.position.set(0, 2.75, 0);
+    targetAvatar.add(sp);
+    const timerId = setTimeout(() => {
+      targetAvatar.remove(sp);
+      if (sp.material && sp.material.map) sp.material.map.dispose();
+      if (sp.material) sp.material.dispose();
+      activeChatBubbles.delete(targetAvatar);
+    }, Math.max(1200, Number(ttlMs) || 7000));
+    activeChatBubbles.set(targetAvatar, { sprite: sp, timerId });
+  };
+
   renderer.setAnimationLoop(animate);
   twinCleanup = () => {
     clearTimeout(validateTimer);
     clearTimeout(moveValidateTimer);
+    activeChatBubbles.forEach((entry, target) => {
+      clearTimeout(entry.timerId);
+      target.remove(entry.sprite);
+    });
+    activeChatBubbles.clear();
+    window.show3DChatBubble = null;
     renderer.setAnimationLoop(null);
     window.removeEventListener("resize", onResize);
     window.removeEventListener("keydown", onKeyDown);

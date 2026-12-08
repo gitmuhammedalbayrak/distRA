@@ -240,4 +240,320 @@ function renderSocialView() {
   });
 }
 
+let chatVoiceState = {
+  roomId: "",
+  remote: false,
+  bubbles: [],
+  history: [],
+  showHistory: false,
+  micOn: false,
+  voiceStates: {},
+  eventSource: null,
+  localStream: null,
+  peers: {},
+  signalTimer: null,
+};
+
+function _closeRealtimeConnections() {
+  if (chatVoiceState.eventSource) {
+    try { chatVoiceState.eventSource.close(); } catch (_e) {}
+    chatVoiceState.eventSource = null;
+  }
+  if (chatVoiceState.signalTimer) {
+    clearInterval(chatVoiceState.signalTimer);
+    chatVoiceState.signalTimer = null;
+  }
+  if (chatVoiceState.localStream) {
+    chatVoiceState.localStream.getTracks().forEach(t => { try { t.stop(); } catch (_e) {} });
+    chatVoiceState.localStream = null;
+  }
+  Object.values(chatVoiceState.peers).forEach(pc => { try { pc.close(); } catch (_e) {} });
+  chatVoiceState.peers = {};
+  chatVoiceState.micOn = false;
+}
+
+function _renderBubblesAndHistory() {
+  const bEl = document.getElementById("chat-bubbles-live");
+  if (bEl) {
+    const now = Date.now();
+    chatVoiceState.bubbles = chatVoiceState.bubbles.filter(b => b.expiresAt > now);
+    bEl.innerHTML = chatVoiceState.bubbles.length
+      ? chatVoiceState.bubbles.map(b => `<div class="chat-bubble-row"><strong>${_escapeHtml(b.actor)}:</strong> ${_escapeHtml(b.text)}</div>`).join("")
+      : `<div class="hint">Şu an aktif konuşma balonu yok.</div>`;
+  }
+  const hWrap = document.getElementById("chat-history-wrap");
+  if (hWrap) {
+    hWrap.style.display = chatVoiceState.showHistory ? "block" : "none";
+    if (chatVoiceState.showHistory) {
+      hWrap.innerHTML = chatVoiceState.history.length
+        ? chatVoiceState.history.slice(-12).map(h => `<div class="hint">&bull; <strong>${_escapeHtml(h.actor)}</strong>: ${_escapeHtml(h.text)}</div>`).join("")
+        : `<div class="hint">Kısa oturum geçmişi boş.</div>`;
+    }
+  }
+  const vEl = document.getElementById("voice-peers-list");
+  if (vEl) {
+    const entries = Object.values(chatVoiceState.voiceStates || {});
+    vEl.innerHTML = entries.length
+      ? entries.map(v => `<span class="status-pill ${v.mic_on ? "online" : "home"}">${_escapeHtml(v.actor)}: ${v.mic_on ? "Mikrofon Açık" : "Mikrofon Kapalı"}</span>`).join(" ")
+      : `<span class="hint">Odada ses katılımcısı yok (Ses kaydedilmez).</span>`;
+  }
+  const micBtn = document.getElementById("voice-mic-toggle");
+  if (micBtn) {
+    micBtn.textContent = chatVoiceState.micOn
+      ? "🎙️ Mikrofon: Açık (Kapat)"
+      : "🔇 Mikrofon: Kapalı (Ses Kaydedilmez)";
+    micBtn.style.borderColor = chatVoiceState.micOn ? "#4ade80" : "var(--border)";
+    micBtn.style.color = chatVoiceState.micOn ? "#4ade80" : "var(--text)";
+  }
+}
+
+function _pushLiveBubble(actor, text, ttlMs) {
+  const ttl = Math.max(1200, Number(ttlMs) || 7000);
+  const item = { actor, text, expiresAt: Date.now() + ttl };
+  chatVoiceState.bubbles.push(item);
+  chatVoiceState.history.push({ actor, text });
+  if (typeof window.show3DChatBubble === "function") {
+    window.show3DChatBubble(actor, text, ttl);
+  }
+  _renderBubblesAndHistory();
+  setTimeout(_renderBubblesAndHistory, ttl + 60);
+}
+
+async function _ensureRtcPeer(remoteActor, initiator) {
+  if (chatVoiceState.peers[remoteActor] || typeof RTCPeerConnection === "undefined") {
+    return chatVoiceState.peers[remoteActor] || null;
+  }
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  chatVoiceState.peers[remoteActor] = pc;
+  if (chatVoiceState.localStream) {
+    chatVoiceState.localStream.getTracks().forEach(track => pc.addTrack(track, chatVoiceState.localStream));
+  }
+  pc.onicecandidate = async ev => {
+    if (!ev.candidate || !chatVoiceState.roomId) return;
+    try {
+      await api("/api/gui/voice/signal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          room_id: chatVoiceState.roomId,
+          from_actor: state.actor,
+          to_actor: remoteActor,
+          signal_type: "ice",
+          payload: ev.candidate,
+          remote: chatVoiceState.remote,
+        }),
+      });
+    } catch (_e) {}
+  };
+  pc.ontrack = ev => {
+    let aud = document.getElementById(`rtc-audio-${remoteActor}`);
+    if (!aud) {
+      aud = document.createElement("audio");
+      aud.id = `rtc-audio-${remoteActor}`;
+      aud.autoplay = true;
+      aud.style.display = "none";
+      document.body.appendChild(aud);
+    }
+    if (ev.streams && ev.streams[0]) aud.srcObject = ev.streams[0];
+  };
+  if (initiator) {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await api("/api/gui/voice/signal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        room_id: chatVoiceState.roomId,
+        from_actor: state.actor,
+        to_actor: remoteActor,
+        signal_type: "offer",
+        payload: offer,
+        remote: chatVoiceState.remote,
+      }),
+    });
+  }
+  return pc;
+}
+
+async function _handleIncomingSignals() {
+  if (!chatVoiceState.roomId || !chatVoiceState.micOn) return;
+  try {
+    const res = await api(
+      `/api/gui/voice/signals?room_id=${encodeURIComponent(chatVoiceState.roomId)}&actor=${encodeURIComponent(state.actor)}&remote=${chatVoiceState.remote ? "1" : "0"}`
+    );
+    for (const sig of res.signals || []) {
+      const pc = await _ensureRtcPeer(sig.from_actor, false);
+      if (!pc) continue;
+      if (sig.signal_type === "offer") {
+        await pc.setRemoteDescription(new RTCSessionDescription(sig.payload));
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        await api("/api/gui/voice/signal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room_id: chatVoiceState.roomId,
+            from_actor: state.actor,
+            to_actor: sig.from_actor,
+            signal_type: "answer",
+            payload: ans,
+            remote: chatVoiceState.remote,
+          }),
+        });
+      } else if (sig.signal_type === "answer") {
+        await pc.setRemoteDescription(new RTCSessionDescription(sig.payload));
+      } else if (sig.signal_type === "ice" && sig.payload) {
+        await pc.addIceCandidate(new RTCIceCandidate(sig.payload));
+      }
+    }
+  } catch (_e) {}
+}
+
+function _connectRoomRealtime(roomId, isRemote) {
+  _closeRealtimeConnections();
+  chatVoiceState.roomId = roomId;
+  chatVoiceState.remote = Boolean(isRemote);
+  if (!roomId || typeof EventSource === "undefined") return;
+  const url = `/api/gui/realtime/events?room_id=${encodeURIComponent(roomId)}&actor=${encodeURIComponent(state.actor)}&remote=${isRemote ? "1" : "0"}`;
+  const es = new EventSource(url);
+  chatVoiceState.eventSource = es;
+  es.addEventListener("snapshot", ev => {
+    const data = JSON.parse(ev.data);
+    chatVoiceState.history = data.chat_history || [];
+    chatVoiceState.voiceStates = data.voice_states || {};
+    _renderBubblesAndHistory();
+  });
+  es.addEventListener("chat", ev => {
+    const data = JSON.parse(ev.data);
+    _pushLiveBubble(data.actor, data.text, data.ttl_ms);
+  });
+  es.addEventListener("voice_state", ev => {
+    const data = JSON.parse(ev.data);
+    chatVoiceState.voiceStates = data.voice_states || {};
+    _renderBubblesAndHistory();
+  });
+  es.addEventListener("moderation", ev => {
+    const data = JSON.parse(ev.data);
+    if (data.target_actor === state.actor && (data.action === "mute" || data.action === "kick")) {
+      if (chatVoiceState.localStream) {
+        chatVoiceState.localStream.getTracks().forEach(t => { try { t.stop(); } catch (_e) {} });
+        chatVoiceState.localStream = null;
+      }
+      chatVoiceState.micOn = false;
+      _renderBubblesAndHistory();
+    }
+  });
+}
+
+function _mountChatVoicePanel() {
+  const host = document.getElementById("social-extra-panels");
+  if (!host) return;
+  const t = socialState.travel || {};
+  const defaultRoomId = (t.active && t.remote_oda && t.remote_oda.id)
+    ? t.remote_oda.id
+    : (chatVoiceState.roomId || "");
+  const isRemote = Boolean(t.active && t.remote_oda && defaultRoomId === t.remote_oda.id);
+
+  host.innerHTML = `
+    <div class="social-card" style="margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <div>
+          <h3 style="margin:0;">Yüz Yüze Oda Sohbeti &amp; WebRTC Ses</h3>
+          <div class="hint">Sadece odadaki konuklara görünen geçici konuşma balonları; ses varsayılan kapalı ve kayıt tutulmaz.</div>
+        </div>
+        <button class="crumb" id="voice-mic-toggle">🔇 Mikrofon: Kapalı (Ses Kaydedilmez)</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <input id="chat-room-id" class="social-input" style="flex:1;min-width:180px;" value="${_escapeHtml(defaultRoomId)}" placeholder="Oda ID (ör. aktif oda veya cafe salonu)" />
+        <label class="hint" style="display:flex;align-items:center;gap:4px;">
+          <input type="checkbox" id="chat-remote-chk" ${isRemote ? "checked" : ""} /> Uzak Ziyaret Odası
+        </label>
+        <button class="crumb" id="chat-connect-btn">Odaya Bağlan</button>
+      </div>
+      <div id="voice-peers-list" style="margin-bottom:8px;"></div>
+      <div id="chat-bubbles-live" style="margin-bottom:8px;"></div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input id="chat-msg-input" class="social-input" style="flex:1;" placeholder="Odadakilere yüz yüze bir mesaj söyle..." />
+        <button class="new-btn" id="chat-send-btn">Söyle (Balon)</button>
+      </div>
+      <label class="hint" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+        <input type="checkbox" id="chat-history-toggle" ${chatVoiceState.showHistory ? "checked" : ""} /> Kısa oturum geçmişini göster (diske yazılmaz)
+      </label>
+      <div id="chat-history-wrap" style="margin-top:6px;display:none;"></div>
+    </div>
+  `;
+
+  document.getElementById("chat-connect-btn").onclick = () => {
+    const rid = document.getElementById("chat-room-id").value.trim();
+    const rem = document.getElementById("chat-remote-chk").checked;
+    _connectRoomRealtime(rid, rem);
+  };
+  document.getElementById("chat-send-btn").onclick = async () => {
+    const rid = document.getElementById("chat-room-id").value.trim();
+    const text = document.getElementById("chat-msg-input").value.trim();
+    const rem = document.getElementById("chat-remote-chk").checked;
+    if (!rid || !text) return;
+    try {
+      await api("/api/gui/chat/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room_id: rid, actor: state.actor, text, remote: rem }),
+      });
+      document.getElementById("chat-msg-input").value = "";
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+  document.getElementById("chat-history-toggle").onchange = ev => {
+    chatVoiceState.showHistory = Boolean(ev.target.checked);
+    _renderBubblesAndHistory();
+  };
+  document.getElementById("voice-mic-toggle").onclick = async () => {
+    const rid = document.getElementById("chat-room-id").value.trim();
+    const rem = document.getElementById("chat-remote-chk").checked;
+    if (!rid) { alert("Önce oda ID girin."); return; }
+    const nextMic = !chatVoiceState.micOn;
+    try {
+      if (nextMic && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        chatVoiceState.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } else if (!nextMic && chatVoiceState.localStream) {
+        chatVoiceState.localStream.getTracks().forEach(t => { try { t.stop(); } catch (_e) {} });
+        chatVoiceState.localStream = null;
+      }
+      await api("/api/gui/voice/state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room_id: rid, actor: state.actor, mic_on: nextMic, remote: rem }),
+      });
+      chatVoiceState.micOn = nextMic;
+      if (nextMic) {
+        if (!chatVoiceState.signalTimer) {
+          chatVoiceState.signalTimer = setInterval(_handleIncomingSignals, 1500);
+        }
+        for (const peerActor of Object.keys(chatVoiceState.voiceStates || {})) {
+          if (peerActor !== state.actor) await _ensureRtcPeer(peerActor, true);
+        }
+      } else if (chatVoiceState.signalTimer) {
+        clearInterval(chatVoiceState.signalTimer);
+        chatVoiceState.signalTimer = null;
+      }
+      _renderBubblesAndHistory();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  if (defaultRoomId && chatVoiceState.roomId !== defaultRoomId) {
+    _connectRoomRealtime(defaultRoomId, isRemote);
+  } else {
+    _renderBubblesAndHistory();
+  }
+}
+
+const _origRenderSocialView = renderSocialView;
+renderSocialView = function () {
+  _origRenderSocialView();
+  _mountChatVoicePanel();
+};
+
 window.loadSocialView = loadSocialView;
