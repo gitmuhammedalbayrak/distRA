@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "distra"
-version = "0.3.0"
+version = "0.4.0"
 description = "Spatial, non-recursive OS kernel, filesystem interface, and MCP server for humans and AI agents."
 readme = "README.md"
 license = { file = "LICENSE" }
