@@ -52,6 +52,26 @@
           <!-- Minimal Game HUD: only (i) Info button top-right & hidden exit-3d-btn for Esc/M -->
           <button id="exit-3d-btn" style="display:none;"></button>
           <span id="twin3d-status" style="display:none;"></span>
+          <div id="sims-hud-bar" class="sims-hud-bar">
+            <button class="crumb active" id="hud-fps-btn">FPS</button>
+            <button class="crumb" id="hud-tps-btn">TPS</button>
+            <button class="crumb" id="hud-top-btn">Üstten [U]</button>
+            <span style="color:#334155;">|</span>
+            <button class="crumb" id="hud-roof-btn" title="Çatı görünürlüğü">Çatı Gizli</button>
+            <button class="crumb active" id="hud-cutaway-btn" title="Üstten kesit duvar">Kesit Duvar</button>
+            <button class="crumb" id="hud-fullwall-btn" title="Tam yükseklik duvar">Tam Duvar</button>
+            <span style="color:#334155;">|</span>
+            <button class="crumb" id="hud-floor-down">Kat -</button>
+            <span id="hud-floor-label" class="hint" style="font-size:11px;min-width:42px;text-align:center;">Kat 1</span>
+            <button class="crumb" id="hud-floor-up">Kat +</button>
+            <span style="color:#334155;">|</span>
+            <button class="crumb" id="hud-edit-building" style="border-color:#fbbf24;color:#fbbf24;">Bina Düzenle (Köşe)</button>
+            <button class="crumb" id="hud-edit-move" style="border-color:#38bdf8;color:#38bdf8;">Eşya Taşı [X]</button>
+            <button class="crumb" id="hud-rotate-btn">Döndür 90° [R]</button>
+            <button class="crumb" id="hud-open-catalog" style="border-color:#4ade80;color:#4ade80;">Mobilya Kataloğu [B]</button>
+            <button class="crumb" id="hud-edit-cancel" style="display:none;border-color:#f87171;color:#f87171;">İptal (Esc)</button>
+          </div>
+          <div id="twin3d-edit-banner" style="display:none;position:absolute;top:56px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:rgba(10,14,22,0.9);border:1px solid #fbbf24;font-size:12px;color:#fef3c7;z-index:9;white-space:nowrap;"></div>
           <button id="btn-info-3d" title="Kontroller &amp; Kısayollar (I)" style="position:absolute;top:14px;right:14px;width:34px;height:34px;border-radius:50%;background:rgba(10,14,22,0.72);backdrop-filter:blur(6px);border:1px solid rgba(94,234,212,0.6);color:var(--accent);font-weight:800;font-size:15px;font-family:serif;cursor:pointer;z-index:8;display:flex;align-items:center;justify-content:center;">i</button>
 
           <!-- Info / Shortcuts Popover (opens on clicking 'i' or pressing I) -->
@@ -123,13 +143,14 @@
             <div id="teleport-list" style="display:flex;flex-direction:column;gap:6px;"></div>
           </div>
 
-          <div id="twin3d-decor-modal" style="display:none;position:absolute;top:14px;right:14px;width:270px;background:rgba(10,14,22,0.92);border:1px solid #4ade80;border-radius:12px;padding:14px;z-index:10;box-shadow:0 16px 40px rgba(0,0,0,0.65);">
+          <div id="twin3d-decor-modal" style="display:none;position:absolute;top:14px;right:14px;width:360px;max-height:78%;overflow-y:auto;background:rgba(10,14,22,0.95);border:1px solid #4ade80;border-radius:12px;padding:14px;z-index:11;box-shadow:0 16px 40px rgba(0,0,0,0.75);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <strong style="color:#4ade80;font-size:13px;">Sims Eşya &amp; Duvar Tablosu</strong>
+              <strong style="color:#4ade80;font-size:13px;">Mobilya &amp; Eşya Kataloğu (Sims)</strong>
               <button class="crumb" id="close-decor-3d">Kapat</button>
             </div>
             <div class="hint" id="decor-room-hint" style="margin-bottom:8px;">Bir odanın içine girip eşya veya tablo yerleştirin.</div>
-            <div id="decor-catalog-btns" style="display:flex;flex-direction:column;gap:6px;"></div>
+            <div id="catalog-cat-tabs" class="catalog-tabs"></div>
+            <div id="decor-catalog-btns" style="display:flex;flex-direction:column;gap:8px;"></div>
           </div>
 
           <div id="twin3d-desk-modal" style="display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);max-height:82%;overflow-y:auto;background:rgba(12,17,27,0.95);border:2px solid var(--gold);border-radius:14px;padding:18px;z-index:15;box-shadow:0 24px 60px rgba(0,0,0,0.75);">
@@ -275,6 +296,7 @@
   </script>
   <script src="/web/js/paper.js"></script>
   <script src="/web/js/desktop.js"></script>
+  <script src="/web/js/furniture3d.js"></script>
   <script src="/web/js/world3d.js"></script>
   <script src="/web/js/staff.js"></script>
 </body>

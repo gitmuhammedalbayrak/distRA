@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
+from .furniture_catalog import FURNITURE_CATALOG, get_furniture_spec
 from .kernel import DistraKernel
 from .ontology import NodeType, Role
 
@@ -91,20 +93,48 @@ def load_decor(root: Path) -> dict[str, list[dict[str, Any]]]:
         return {}
 
 
-def add_room_decor(root: Path, room_id: str, item_type: str, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> list[dict[str, Any]]:
-    if item_type not in DECOR_CATALOG:
+def add_room_decor(
+    root: Path,
+    room_id: str,
+    item_type: str,
+    x: float = 0.0,
+    y: float = 0.0,
+    z: float = 0.0,
+    *,
+    material: str | None = None,
+    rot_y: float = 0.0,
+    support_id: str | None = None,
+    model_id: str | None = None,
+) -> list[dict[str, Any]]:
+    chosen_model = model_id or item_type
+    if chosen_model in FURNITURE_CATALOG:
+        fspec = get_furniture_spec(chosen_model)
+        label = fspec["label"]
+        surface = fspec["surface"]
+        default_mat = fspec["default_material"]
+    elif item_type in DECOR_CATALOG:
+        meta = DECOR_CATALOG[item_type]
+        label = meta["label"]
+        surface = meta["kind"]
+        default_mat = "ceviz"
+    else:
         raise ValueError(f"Bilinmeyen eşya tipi: {item_type}")
+
     data = load_decor(root)
     items = data.setdefault(room_id, [])
-    meta = DECOR_CATALOG[item_type]
     items.append({
-        "id": f"dec-{len(items) + 1}",
+        "id": f"dec-{uuid.uuid4().hex[:8]}",
         "type": item_type,
-        "label": meta["label"],
-        "kind": meta["kind"],
-        "x": round(float(x), 2),
-        "y": round(float(y), 2),
-        "z": round(float(z), 2),
+        "model_id": chosen_model,
+        "material": material or default_mat,
+        "label": label,
+        "kind": surface,
+        "surface": surface,
+        "support_id": support_id,
+        "rot_y": round(float(rot_y) % 360.0, 2),
+        "x": round(float(x), 3),
+        "y": round(float(y), 3),
+        "z": round(float(z), 3),
     })
     _decor_path(root).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return items

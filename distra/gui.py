@@ -55,6 +55,18 @@ from .paper import (
     update_paper_fields,
     upsert_table_row,
 )
+from .furniture_catalog import list_catalog_payload
+from .spatial_layout import (
+    SpatialLayoutError,
+    get_building_floorplan,
+    get_room_layout,
+    move_item,
+    place_catalog_item,
+    update_building_floorplan,
+    update_item_style,
+    validate_floorplan_resize,
+    validate_item_placement,
+)
 from .village import (
     DECOR_CATALOG,
     add_room_decor,
@@ -216,9 +228,9 @@ def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[
                 for f in kernel.list_children(b.id, NodeType.KAT):
                     rooms: list[dict[str, Any]] = []
                     for r in kernel.list_children(f.id, NodeType.ODA):
-                        children = kernel.list_children(r.id)
-                        masas = [{"id": c.id, "name": c.name} for c in children if c.node_type == NodeType.MASA]
-                        dolaps = [{"id": c.id, "name": c.name} for c in children if c.node_type == NodeType.DOLAP]
+                        room_layout = get_room_layout(kernel, r.id)
+                        masas = [{"id": m["id"], "name": m["name"], **m} for m in room_layout["masas"]]
+                        dolaps = [{"id": d["id"], "name": d["name"], **d} for d in room_layout["dolaps"]]
                         agents = [
                             {"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id}
                             for s in kernel.list_room_sessions(r.id)
@@ -231,8 +243,10 @@ def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[
                                 "main_masa_id": masas[0]["id"] if masas else None,
                                 "masas": masas,
                                 "dolaps": dolaps,
+                                "evraks": room_layout["evraks"],
+                                "bounds": room_layout["bounds"],
                                 "agents": agents,
-                                "decor": decor_map.get(r.id, []),
+                                "decor": room_layout["decor"],
                             }
                         )
                     floors.append({"id": f.id, "name": f.name, "rooms": rooms})
@@ -245,6 +259,7 @@ def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[
                         "arazi_name": arazi.name,
                         "beylik_name": beylik.name,
                         "land_index": li,
+                        "floorplan": get_building_floorplan(kernel, b.id),
                         "floors": floors,
                     }
                 )
@@ -452,6 +467,21 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
 
             if self.path == "/api/gui/staff":
                 self._send_json(200, {"staff": [s.to_dict() for s in kernel.list_staff_agents()]})
+                return
+
+            if req_path == "/api/gui/catalog":
+                self._send_json(200, list_catalog_payload())
+                return
+
+            if req_path == "/api/gui/layout/building":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    building_id = qs.get("building_id", [None])[0]
+                    if not building_id:
+                        raise ValueError("building_id gerekli")
+                    self._send_json(200, {"building_id": building_id, "floorplan": get_building_floorplan(kernel, building_id)})
+                except (KernelError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
                 return
 
             self._send_json(404, {"error": "Not found"})
@@ -1010,6 +1040,96 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         replace=bool(data.get("replace", False)),
                     )
                     self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/layout/item/place":
+                    placed = place_catalog_item(
+                        kernel,
+                        room_id=data["room_id"],
+                        model_id=data["model_id"],
+                        x=float(data.get("x", 0.0)),
+                        y=float(data.get("y", 0.0)),
+                        z=float(data.get("z", 0.0)),
+                        rot_y=float(data.get("rot_y", 0.0)),
+                        material=data.get("material"),
+                        support_id=data.get("support_id"),
+                        auto_support=bool(data.get("auto_support", False)),
+                        name=data.get("name"),
+                        create_node=bool(data.get("create_node", True)),
+                        actor=data.get("actor", "egemen"),
+                    )
+                    self._send_json(200, {"item": placed})
+                    return
+                if self.path == "/api/gui/layout/item/style":
+                    updated = update_item_style(
+                        kernel,
+                        item_kind=data["item_kind"],
+                        item_id=data["item_id"],
+                        model_id=data.get("model_id"),
+                        material=data.get("material"),
+                        room_id=data.get("room_id"),
+                        actor=data.get("actor", "egemen"),
+                    )
+                    self._send_json(200, {"item": updated})
+                    return
+                if self.path == "/api/gui/layout/building/validate":
+                    res = validate_floorplan_resize(
+                        kernel,
+                        data["building_id"],
+                        min_x=float(data["min_x"]),
+                        max_x=float(data["max_x"]),
+                        min_z=float(data["min_z"]),
+                        max_z=float(data["max_z"]),
+                    )
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/layout/building/resize":
+                    fp = update_building_floorplan(
+                        kernel,
+                        data["building_id"],
+                        actor=data.get("actor", "egemen"),
+                        min_x=float(data["min_x"]),
+                        max_x=float(data["max_x"]),
+                        min_z=float(data["min_z"]),
+                        max_z=float(data["max_z"]),
+                    )
+                    _, world_map = _build_world_map(kernel)
+                    self._send_json(200, {"building_id": data["building_id"], "floorplan": fp, "world_map": world_map})
+                    return
+                if self.path == "/api/gui/layout/item/validate":
+                    try:
+                        res = validate_item_placement(
+                            kernel,
+                            item_kind=data["item_kind"],
+                            target_room_id=data["target_room_id"],
+                            x=float(data.get("x", 0.0)),
+                            y=float(data.get("y", 0.0)),
+                            z=float(data.get("z", 0.0)),
+                            rot_y=float(data.get("rot_y", 0.0)),
+                            model_id=data.get("model_id"),
+                            item_id=data.get("item_id"),
+                            support_id=data.get("support_id"),
+                            auto_support=bool(data.get("auto_support", False)),
+                        )
+                        self._send_json(200, res)
+                    except SpatialLayoutError as exc:
+                        self._send_json(200, {"valid": False, "reason": str(exc)})
+                    return
+                if self.path == "/api/gui/layout/item/move":
+                    moved = move_item(
+                        kernel,
+                        item_kind=data["item_kind"],
+                        item_id=data["item_id"],
+                        target_room_id=data["target_room_id"],
+                        x=float(data.get("x", 0.0)),
+                        y=float(data.get("y", 0.0)),
+                        z=float(data.get("z", 0.0)),
+                        rot_y=float(data.get("rot_y", 0.0)),
+                        support_id=data.get("support_id"),
+                        auto_support=bool(data.get("auto_support", False)),
+                        actor=data.get("actor", "egemen"),
+                    )
+                    _, world_map = _build_world_map(kernel)
+                    self._send_json(200, {"item": moved, "world_map": world_map})
                     return
                 self._send_json(404, {"error": "Not found"})
             except PermissionDeniedError as exc:
