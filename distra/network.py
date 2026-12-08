@@ -11,6 +11,7 @@ import base64
 import hashlib
 import hmac
 import json
+import queue
 import secrets
 import threading
 import time
@@ -23,6 +24,7 @@ from typing import Any
 
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
 from .ontology import NodeType, OntologyError
+from .realtime import RoomRealtimeHub
 
 
 class NetworkError(RuntimeError):
@@ -218,8 +220,17 @@ def _enforce_venue_entry(kernel: DistraKernel, target_bldg: Node, target_room: N
         kernel.require_room_access(actor, target_room.id)
 
 
-def _make_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
+class _DaemonThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+def _make_handler(
+    kernel: DistraKernel,
+    *,
+    realtime_hub: RoomRealtimeHub | None = None,
+) -> type[BaseHTTPRequestHandler]:
     auth = NetworkAuth(kernel.root_dir)
+    hub = realtime_hub or RoomRealtimeHub()
 
     class DistraNetHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -238,13 +249,20 @@ def _make_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
             raw = self.rfile.read(length) if length > 0 else b"{}"
             return json.loads(raw.decode("utf-8"))
 
-        def _authenticate(self, *, required_if_strict: bool = True) -> dict[str, Any] | None:
+        def _authenticate(
+            self,
+            *,
+            required_if_strict: bool = True,
+            query_token: str = "",
+        ) -> dict[str, Any] | None:
             hdr = self.headers.get("Authorization", "")
             token = ""
             if hdr.startswith("Bearer "):
                 token = hdr[7:].strip()
             elif self.headers.get("X-Distra-Token"):
                 token = str(self.headers.get("X-Distra-Token")).strip()
+            elif query_token:
+                token = str(query_token).strip()
 
             if token:
                 return auth.verify_visitor_token(token)
@@ -307,6 +325,79 @@ def _make_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         kernel.require_read_access(actor, evrak.id)
                     content = kernel.read_evrak(evrak.id)
                     self._send_json(200, {"evrak": evrak.to_dict(), "content": content})
+                    return
+
+                if req_path == "/api/v1/realtime/events":
+                    claims = self._authenticate(
+                        required_if_strict=True,
+                        query_token=qs.get("token", [""])[0],
+                    )
+                    actor = (claims or {}).get("actor") or qs.get("actor", [""])[0]
+                    room_id = qs.get("room_id", [""])[0].strip()
+                    if not room_id:
+                        raise ValueError("room_id parametresi gerekli")
+                    if kernel.strict_acl:
+                        kernel.require_room_access(actor, room_id)
+                    once = qs.get("once", ["0"])[0] == "1"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "close" if once else "keep-alive")
+                    self.end_headers()
+                    snap_bytes = (
+                        f"event: snapshot\ndata: {json.dumps(hub.snapshot(room_id), ensure_ascii=False)}\n\n"
+                    ).encode("utf-8")
+                    self.wfile.write(snap_bytes)
+                    self.wfile.flush()
+                    if once:
+                        return
+                    sub_q = hub.subscribe(room_id)
+                    try:
+                        while True:
+                            try:
+                                ev = sub_q.get(timeout=15.0)
+                                frame = (
+                                    f"event: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                                ).encode("utf-8")
+                                self.wfile.write(frame)
+                                self.wfile.flush()
+                            except queue.Empty:
+                                self.wfile.write(b": keepalive\n\n")
+                                self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
+                    finally:
+                        hub.unsubscribe(room_id, sub_q)
+
+                if req_path == "/api/v1/chat/history":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or qs.get("actor", [""])[0]
+                    room_id = qs.get("room_id", [""])[0].strip()
+                    if not room_id:
+                        raise ValueError("room_id parametresi gerekli")
+                    if kernel.strict_acl:
+                        kernel.require_room_access(actor, room_id)
+                    self._send_json(200, {
+                        "room_id": room_id,
+                        "history": hub.get_chat_history(room_id),
+                        "voice_states": hub.get_voice_states(room_id),
+                        "recording_disabled": True,
+                    })
+                    return
+
+                if req_path == "/api/v1/voice/signals":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or qs.get("actor", [""])[0]
+                    room_id = qs.get("room_id", [""])[0].strip()
+                    if not room_id or not actor:
+                        raise ValueError("room_id ve actor gerekli")
+                    if kernel.strict_acl:
+                        kernel.require_room_access(actor, room_id)
+                    self._send_json(200, {
+                        "room_id": room_id,
+                        "actor": actor,
+                        "signals": hub.poll_signals(room_id, actor),
+                    })
                     return
 
                 self._send_json(404, {"error": "Endpoint not found"})
@@ -407,6 +498,45 @@ def _make_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                     self._send_json(200, {"received": evrak.to_dict()})
                     return
 
+                if self.path == "/api/v1/chat/send":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or str(data.get("actor") or "").strip()
+                    event = hub.publish_chat(
+                        kernel,
+                        data["room_id"],
+                        actor,
+                        data["text"],
+                        ttl_ms=int(data.get("ttl_ms", 7000)),
+                    )
+                    self._send_json(200, {"event": event})
+                    return
+
+                if self.path == "/api/v1/voice/state":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or str(data.get("actor") or "").strip()
+                    st = hub.set_voice_state(
+                        kernel,
+                        data["room_id"],
+                        actor,
+                        mic_on=bool(data.get("mic_on", False)),
+                    )
+                    self._send_json(200, {"state": st})
+                    return
+
+                if self.path == "/api/v1/voice/signal":
+                    claims = self._authenticate(required_if_strict=True)
+                    from_actor = (claims or {}).get("actor") or str(data.get("from_actor") or "").strip()
+                    sig = hub.send_signal(
+                        kernel,
+                        data["room_id"],
+                        from_actor,
+                        data["to_actor"],
+                        data["signal_type"],
+                        data.get("payload"),
+                    )
+                    self._send_json(200, {"signal": sig})
+                    return
+
                 self._send_json(404, {"error": "Endpoint not found"})
             except NetworkAuthError as exc:
                 self._send_json(401, {"error": str(exc)})
@@ -421,9 +551,20 @@ def _make_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
 class DistraNetServer:
     """Threaded HTTP+JSON federation server for a distRA land."""
 
-    def __init__(self, kernel: DistraKernel, host: str = "127.0.0.1", port: int = 7474) -> None:
+    def __init__(
+        self,
+        kernel: DistraKernel,
+        host: str = "127.0.0.1",
+        port: int = 7474,
+        *,
+        realtime_hub: RoomRealtimeHub | None = None,
+    ) -> None:
         self.kernel = kernel
-        self.httpd = ThreadingHTTPServer((host, port), _make_handler(kernel))
+        self.realtime_hub = realtime_hub or RoomRealtimeHub()
+        self.httpd = _DaemonThreadingHTTPServer(
+            (host, port),
+            _make_handler(kernel, realtime_hub=self.realtime_hub),
+        )
         self.host, self.port = self.httpd.server_address[:2]
         self._thread: threading.Thread | None = None
 
@@ -588,3 +729,61 @@ class DistraNetClient:
                 "actor": actor,
             },
         )
+
+    def chat_send(
+        self,
+        room_id: str,
+        text: str,
+        *,
+        actor: str = "",
+        ttl_ms: int = 7000,
+    ) -> dict[str, Any]:
+        return self._post(
+            "/api/v1/chat/send",
+            {"room_id": room_id, "text": text, "actor": actor, "ttl_ms": ttl_ms},
+        )
+
+    def chat_history(self, room_id: str, *, actor: str = "") -> dict[str, Any]:
+        q = f"room_id={urllib.parse.quote(room_id)}"
+        if actor:
+            q += f"&actor={urllib.parse.quote(actor)}"
+        return self._get(f"/api/v1/chat/history?{q}")
+
+    def voice_state(
+        self,
+        room_id: str,
+        *,
+        actor: str = "",
+        mic_on: bool = False,
+    ) -> dict[str, Any]:
+        return self._post(
+            "/api/v1/voice/state",
+            {"room_id": room_id, "actor": actor, "mic_on": bool(mic_on)},
+        )
+
+    def voice_signal(
+        self,
+        room_id: str,
+        *,
+        to_actor: str,
+        signal_type: str,
+        payload: Any,
+        from_actor: str = "",
+    ) -> dict[str, Any]:
+        return self._post(
+            "/api/v1/voice/signal",
+            {
+                "room_id": room_id,
+                "from_actor": from_actor,
+                "to_actor": to_actor,
+                "signal_type": signal_type,
+                "payload": payload,
+            },
+        )
+
+    def voice_signals(self, room_id: str, *, actor: str = "") -> list[dict[str, Any]]:
+        q = f"room_id={urllib.parse.quote(room_id)}"
+        if actor:
+            q += f"&actor={urllib.parse.quote(actor)}"
+        return self._get(f"/api/v1/voice/signals?{q}")["signals"]
+
