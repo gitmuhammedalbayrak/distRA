@@ -2,6 +2,14 @@
 
 All notable changes to **distRA** are documented in this file.
 
+## [0.5.0] - 2026-12-07
+
+### Added
+- **Unified Spatial Floorplan & 3D Collision Engine (#17)**: Added `distra/spatial_layout.py` with building corner floorplans, rotated AABB collision checks, floor/wall/tabletop surface validation, and cross-room item relocation preserving node IDs and child documents.
+- **Categorized Multi-Model Furniture Catalog & Procedural 3D Meshes (#10)**: Added `distra/furniture_catalog.py` (7 categories, multiple structural models per category, 8 materials, footprint metrics), procedural Three.js builders & SVG previews in `distra/web/js/furniture3d.js`, and `GET /api/gui/catalog` + `POST /api/gui/layout/item/place|style`.
+- **Sims-Style Top-Down Camera, Cutaway Walls & Corner Drag Resize (#8)**: Added Top-Down overhead camera (`[U]`), non-destructive roof hide & cutaway wall toggle (`Kesit Duvar` / `Tam Duvar`), floor selector, and corner drag-to-resize preview/validation in `distra/web/js/world3d.js` + `/api/gui/layout/building/*`.
+- **Interactive 3D Item Pick, Drag, Rotate & Place (#9)**: Added FPS/TPS/Top-Down item pick (`[X]`), `90°` rotation (`[R]`), green/red ghost collision & surface preview, right-click/`Esc` cancel, and cross-room persistence via `/api/gui/layout/item/validate|move`.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added
