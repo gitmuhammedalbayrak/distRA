@@ -228,9 +228,9 @@ def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[
                 for f in kernel.list_children(b.id, NodeType.KAT):
                     rooms: list[dict[str, Any]] = []
                     for r in kernel.list_children(f.id, NodeType.ODA):
-                        children = kernel.list_children(r.id)
-                        masas = [{"id": c.id, "name": c.name} for c in children if c.node_type == NodeType.MASA]
-                        dolaps = [{"id": c.id, "name": c.name} for c in children if c.node_type == NodeType.DOLAP]
+                        room_layout = get_room_layout(kernel, r.id)
+                        masas = [{"id": m["id"], "name": m["name"], **m} for m in room_layout["masas"]]
+                        dolaps = [{"id": d["id"], "name": d["name"], **d} for d in room_layout["dolaps"]]
                         agents = [
                             {"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id}
                             for s in kernel.list_room_sessions(r.id)
@@ -243,8 +243,10 @@ def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[
                                 "main_masa_id": masas[0]["id"] if masas else None,
                                 "masas": masas,
                                 "dolaps": dolaps,
+                                "evraks": room_layout["evraks"],
+                                "bounds": room_layout["bounds"],
                                 "agents": agents,
-                                "decor": decor_map.get(r.id, []),
+                                "decor": room_layout["decor"],
                             }
                         )
                     floors.append({"id": f.id, "name": f.name, "rooms": rooms})
@@ -257,6 +259,7 @@ def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[
                         "arazi_name": arazi.name,
                         "beylik_name": beylik.name,
                         "land_index": li,
+                        "floorplan": get_building_floorplan(kernel, b.id),
                         "floors": floors,
                     }
                 )
@@ -468,6 +471,17 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
 
             if req_path == "/api/gui/catalog":
                 self._send_json(200, list_catalog_payload())
+                return
+
+            if req_path == "/api/gui/layout/building":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    building_id = qs.get("building_id", [None])[0]
+                    if not building_id:
+                        raise ValueError("building_id gerekli")
+                    self._send_json(200, {"building_id": building_id, "floorplan": get_building_floorplan(kernel, building_id)})
+                except (KernelError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
                 return
 
             self._send_json(404, {"error": "Not found"})
@@ -1056,6 +1070,30 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         actor=data.get("actor", "egemen"),
                     )
                     self._send_json(200, {"item": updated})
+                    return
+                if self.path == "/api/gui/layout/building/validate":
+                    res = validate_floorplan_resize(
+                        kernel,
+                        data["building_id"],
+                        min_x=float(data["min_x"]),
+                        max_x=float(data["max_x"]),
+                        min_z=float(data["min_z"]),
+                        max_z=float(data["max_z"]),
+                    )
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/layout/building/resize":
+                    fp = update_building_floorplan(
+                        kernel,
+                        data["building_id"],
+                        actor=data.get("actor", "egemen"),
+                        min_x=float(data["min_x"]),
+                        max_x=float(data["max_x"]),
+                        min_z=float(data["min_z"]),
+                        max_z=float(data["max_z"]),
+                    )
+                    _, world_map = _build_world_map(kernel)
+                    self._send_json(200, {"building_id": data["building_id"], "floorplan": fp, "world_map": world_map})
                     return
                 self._send_json(404, {"error": "Not found"})
             except PermissionDeniedError as exc:

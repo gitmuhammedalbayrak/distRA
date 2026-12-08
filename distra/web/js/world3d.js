@@ -1,5 +1,14 @@
 let twinCleanup = null;
+window.__distraTwinView = window.__distraTwinView || {
+  camMode: "fps",
+  activeTopFloor: 0,
+  wallViewMode: "cutaway",
+  hideRoof: true,
+  topdownZoom: 22,
+  topdownTarget: null
+};
 async function render3DTwin() {
+  const savedView = window.__distraTwinView;
   const container = document.getElementById("twin3d-canvas");
   const statusEl = document.getElementById("twin3d-status");
   const hudEl = document.getElementById("twin3d-hud");
@@ -484,8 +493,22 @@ async function render3DTwin() {
 
   const clickTargets = [];
   const roomCenters = [];
+  const roomLayoutMeta = {};
+  const buildingRecords = [];
+  const archLayers = { roofs: [], ceilings: [], walls: [], floorItems: [] };
+  const movableGroups = [];
+  const floorHitTargets = [];
+  const tableHitTargets = [];
   const teleportTargets = [];
   const landCounters = {};
+
+  function trackWall(mesh, fi, baseH, baseY) {
+    mesh.userData.baseScaleY = 1;
+    mesh.userData.baseH = baseH;
+    mesh.userData.baseY = baseY;
+    archLayers.walls.push({ mesh, floorIndex: fi, baseH, baseY });
+    return mesh;
+  }
 
   map.forEach((b) => {
     const li = b.land_index || 0;
@@ -500,6 +523,17 @@ async function render3DTwin() {
     const woodFloorMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.8 });
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.35 });
 
+    const fp = b.floorplan || (() => {
+      const maxRooms = Math.max(1, ...floors.map(fl => (fl.rooms || []).length));
+      const defW = Math.max(12, maxRooms * 4.8);
+      return { min_x: -defW / 2, max_x: defW / 2, min_z: -4.4, max_z: 4.4, width: defW, depth: 8.8, wall_height: 3.6 };
+    })();
+    const bWidth = fp.width;
+    const bDepth = fp.depth;
+    const wallH = fp.wall_height || 3.6;
+    const fpCx = (fp.min_x + fp.max_x) / 2;
+    const fpCz = (fp.min_z + fp.max_z) / 2;
+
     if (localIdx === 0 && li > 0) {
       const road = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.06, 36), new THREE.MeshStandardMaterial({ map: roadTex }));
       road.position.set(0, 0.03, bz + 18);
@@ -513,128 +547,310 @@ async function render3DTwin() {
     }
 
     const bLabel = makeLabelSprite(`${b.name} (${b.arazi_name || ""})`, isSaray ? "#fbbf24" : "#60a5fa");
-    bLabel.position.set(bx, floors.length * 3.8 + 3.2, bz);
+    bLabel.position.set(bx + fpCx, floors.length * 3.8 + 3.2, bz + fpCz);
     scene.add(bLabel);
-    teleportTargets.push({ label: `${b.arazi_name || "disk0"} → ${b.name}`, x: bx, y: 0, z: bz + 8.5 });
+    archLayers.roofs.push(bLabel);
+    teleportTargets.push({ label: `${b.arazi_name || "disk0"} → ${b.name}`, x: bx + fpCx, y: 0, z: bz + fp.max_z + 4.0 });
+    buildingRecords.push({ id: b.id, name: b.name, bx, bz, fp, floorsCount: Math.max(1, floors.length) });
 
-    let maxW = 12;
+    bFootprints.push({
+      minX: bx + fp.min_x - 3.5,
+      maxX: bx + fp.max_x + 3.5,
+      minZ: bz + fp.min_z - 3.5,
+      maxZ: bz + fp.max_z + 3.5
+    });
+
     floors.forEach((fl, fi) => {
       const fy = fi * 3.8 + 0.08;
       const rooms = fl.rooms || [];
-      const bWidth = Math.max(12, rooms.length * 4.8);
-      if (bWidth > maxW) maxW = bWidth;
-      const bDepth = 8.8;
-      bFootprints.push({ minX: bx - bWidth / 2 - 3.5, maxX: bx + bWidth / 2 + 3.5, minZ: bz - bDepth / 2 - 3.5, maxZ: bz + bDepth / 2 + 3.5 });
 
       const floorSlab = new THREE.Mesh(new THREE.BoxGeometry(bWidth, 0.16, bDepth), woodFloorMat);
-      floorSlab.position.set(bx, fy, bz);
+      floorSlab.position.set(bx + fpCx, fy, bz + fpCz);
       scene.add(floorSlab);
+      archLayers.floorItems.push({ obj: floorSlab, floorIndex: fi });
 
       const ceiling = new THREE.Mesh(new THREE.BoxGeometry(bWidth + 0.5, 0.24, bDepth + 0.5), new THREE.MeshStandardMaterial({ color: wallColor }));
-      ceiling.position.set(bx, fy + 3.65, bz);
+      ceiling.position.set(bx + fpCx, fy + 3.65, bz + fpCz);
       scene.add(ceiling);
+      archLayers.ceilings.push({ mesh: ceiling, floorIndex: fi });
 
-      // Solid walls + colliders
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(bWidth, 3.6, 0.28), wallMat);
-      backWall.position.set(bx, fy + 1.8, bz - bDepth / 2);
-      addCollider(bx - bWidth / 2, bx + bWidth / 2, bz - bDepth / 2 - 0.35, bz - bDepth / 2 + 0.35, fy, fy + 3.6);
+      // Solid walls + colliders built from persisted floorplan extents
+      const backWall = trackWall(new THREE.Mesh(new THREE.BoxGeometry(bWidth, wallH, 0.28), wallMat), fi, wallH, fy + wallH / 2);
+      backWall.position.set(bx + fpCx, fy + wallH / 2, bz + fp.min_z);
+      addCollider(bx + fp.min_x, bx + fp.max_x, bz + fp.min_z - 0.35, bz + fp.min_z + 0.35, fy, fy + wallH);
 
-      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, bDepth), wallMat);
-      leftWall.position.set(bx - bWidth / 2, fy + 1.8, bz);
-      addCollider(bx - bWidth / 2 - 0.35, bx - bWidth / 2 + 0.35, bz - bDepth / 2, bz + bDepth / 2, fy, fy + 3.6);
+      const leftWall = trackWall(new THREE.Mesh(new THREE.BoxGeometry(0.28, wallH, bDepth), wallMat), fi, wallH, fy + wallH / 2);
+      leftWall.position.set(bx + fp.min_x, fy + wallH / 2, bz + fpCz);
+      addCollider(bx + fp.min_x - 0.35, bx + fp.min_x + 0.35, bz + fp.min_z, bz + fp.max_z, fy, fy + wallH);
 
-      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, bDepth), wallMat);
-      rightWall.position.set(bx + bWidth / 2, fy + 1.8, bz);
-      addCollider(bx + bWidth / 2 - 0.35, bx + bWidth / 2 + 0.35, bz - bDepth / 2, bz + bDepth / 2, fy, fy + 3.6);
+      const rightWall = trackWall(new THREE.Mesh(new THREE.BoxGeometry(0.28, wallH, bDepth), wallMat), fi, wallH, fy + wallH / 2);
+      rightWall.position.set(bx + fp.max_x, fy + wallH / 2, bz + fpCz);
+      addCollider(bx + fp.max_x - 0.35, bx + fp.max_x + 0.35, bz + fp.min_z, bz + fp.max_z, fy, fy + wallH);
       scene.add(backWall, leftWall, rightWall);
 
-      // Front facade with real doorway frame + ajar wooden door + windows
-      const doorW = 2.8;
+      const doorW = Math.min(2.8, bWidth * 0.35);
       const sideFrontW = (bWidth - doorW) / 2;
       if (sideFrontW > 0.2) {
-        const flWall = new THREE.Mesh(new THREE.BoxGeometry(sideFrontW, 3.6, 0.26), wallMat);
-        flWall.position.set(bx - bWidth / 2 + sideFrontW / 2, fy + 1.8, bz + bDepth / 2);
-        const frWall = new THREE.Mesh(new THREE.BoxGeometry(sideFrontW, 3.6, 0.26), wallMat);
-        frWall.position.set(bx + bWidth / 2 - sideFrontW / 2, fy + 1.8, bz + bDepth / 2);
+        const flWall = trackWall(new THREE.Mesh(new THREE.BoxGeometry(sideFrontW, wallH, 0.26), wallMat), fi, wallH, fy + wallH / 2);
+        flWall.position.set(bx + fp.min_x + sideFrontW / 2, fy + wallH / 2, bz + fp.max_z);
+        const frWall = trackWall(new THREE.Mesh(new THREE.BoxGeometry(sideFrontW, wallH, 0.26), wallMat), fi, wallH, fy + wallH / 2);
+        frWall.position.set(bx + fp.max_x - sideFrontW / 2, fy + wallH / 2, bz + fp.max_z);
         scene.add(flWall, frWall);
-        addCollider(bx - bWidth / 2, bx - doorW / 2, bz + bDepth / 2 - 0.35, bz + bDepth / 2 + 0.35, fy, fy + 3.6);
-        addCollider(bx + doorW / 2, bx + bWidth / 2, bz + bDepth / 2 - 0.35, bz + bDepth / 2 + 0.35, fy, fy + 3.6);
-        // Windows
-        const winL = new THREE.Mesh(new THREE.BoxGeometry(Math.min(2.2, sideFrontW * 0.6), 1.4, 0.32), glassMat);
-        winL.position.set(bx - bWidth / 2 + sideFrontW / 2, fy + 1.9, bz + bDepth / 2);
-        const winR = new THREE.Mesh(new THREE.BoxGeometry(Math.min(2.2, sideFrontW * 0.6), 1.4, 0.32), glassMat);
-        winR.position.set(bx + bWidth / 2 - sideFrontW / 2, fy + 1.9, bz + bDepth / 2);
+        addCollider(bx + fp.min_x, bx + fpCx - doorW / 2, bz + fp.max_z - 0.35, bz + fp.max_z + 0.35, fy, fy + wallH);
+        addCollider(bx + fpCx + doorW / 2, bx + fp.max_x, bz + fp.max_z - 0.35, bz + fp.max_z + 0.35, fy, fy + wallH);
+        const winL = trackWall(new THREE.Mesh(new THREE.BoxGeometry(Math.min(2.2, sideFrontW * 0.6), 1.4, 0.32), glassMat), fi, 1.4, fy + 1.9);
+        winL.position.set(bx + fp.min_x + sideFrontW / 2, fy + 1.9, bz + fp.max_z);
+        const winR = trackWall(new THREE.Mesh(new THREE.BoxGeometry(Math.min(2.2, sideFrontW * 0.6), 1.4, 0.32), glassMat), fi, 1.4, fy + 1.9);
+        winR.position.set(bx + fp.max_x - sideFrontW / 2, fy + 1.9, bz + fp.max_z);
         scene.add(winL, winR);
       }
-      // Doorway header & open wooden door leaf
-      const doorHeader = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.3, 0.9, 0.28), wallMat);
-      doorHeader.position.set(bx, fy + 3.15, bz + bDepth / 2);
-      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.6, 0.1), woodFloorMat);
-      doorLeaf.position.set(bx - doorW / 2 + 0.15, fy + 1.35, bz + bDepth / 2 - 0.55);
+      const doorHeader = trackWall(new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.3, 0.9, 0.28), wallMat), fi, 0.9, fy + 3.15);
+      doorHeader.position.set(bx + fpCx, fy + 3.15, bz + fp.max_z);
+      const doorLeaf = trackWall(new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.6, 0.1), woodFloorMat), fi, 2.6, fy + 1.35);
+      doorLeaf.position.set(bx + fpCx - doorW / 2 + 0.15, fy + 1.35, bz + fp.max_z - 0.55);
       doorLeaf.rotation.y = 1.25;
       scene.add(doorHeader, doorLeaf);
 
       rooms.forEach((rm, ri) => {
         const roomSpan = bWidth / Math.max(1, rooms.length);
-        const rx = bx - bWidth / 2 + roomSpan * (ri + 0.5);
+        const rx = bx + fp.min_x + roomSpan * (ri + 0.5);
+        const rz = bz + fpCz;
         if (ri > 0) {
-          const divX = bx - bWidth / 2 + roomSpan * ri;
-          const divWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.4, bDepth * 0.62), wallMat);
-          divWall.position.set(divX, fy + 1.7, bz - bDepth * 0.18);
+          const divX = bx + fp.min_x + roomSpan * ri;
+          const divWall = trackWall(new THREE.Mesh(new THREE.BoxGeometry(0.18, wallH - 0.2, bDepth * 0.62), wallMat), fi, wallH - 0.2, fy + (wallH - 0.2) / 2);
+          divWall.position.set(divX, fy + (wallH - 0.2) / 2, rz - bDepth * 0.18);
           scene.add(divWall);
-          addCollider(divX - 0.25, divX + 0.25, bz - bDepth / 2, bz + bDepth * 0.12, fy, fy + 3.4);
+          addCollider(divX - 0.25, divX + 0.25, bz + fp.min_z, bz + fp.max_z * 0.2 + fpCz * 0.8, fy, fy + wallH);
         }
+
         const roomTitle = `${b.name} / ${rm.name}`;
-        roomCenters.push({ id: rm.id, name: rm.name, label: roomTitle, x: rx, y: fy + 0.08, z: bz });
-        teleportTargets.push({ label: `  ↳ ${b.name} / ${rm.name}`, x: rx, y: fy, z: bz + 2.8 });
+        roomCenters.push({ id: rm.id, name: rm.name, label: roomTitle, x: rx, y: fy + 0.08, z: rz, floorIndex: fi });
+        roomLayoutMeta[rm.id] = {
+          id: rm.id,
+          name: rm.name,
+          label: roomTitle,
+          buildingId: b.id,
+          floorIndex: fi,
+          rx,
+          ry: fy + 0.08,
+          rz,
+          width: roomSpan,
+          depth: bDepth
+        };
+        teleportTargets.push({ label: `  ↳ ${b.name} / ${rm.name}`, x: rx, y: fy, z: rz + Math.min(2.8, bDepth / 2 - 0.8) });
+
+        // Invisible room floor collider plane for accurate Top-Down & Move raycasting
+        const hitFloor = new THREE.Mesh(
+          new THREE.PlaneGeometry(roomSpan, bDepth),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        hitFloor.rotation.x = -Math.PI / 2;
+        hitFloor.position.set(rx, fy + 0.085, rz);
+        hitFloor.userData.roomMeta = roomLayoutMeta[rm.id];
+        scene.add(hitFloor);
+        floorHitTargets.push(hitFloor);
 
         const masas = rm.masas || [];
         const dolaps = rm.dolaps || [];
         masas.forEach((ms, mi) => {
-          const mx = rx + (mi - (masas.length - 1) / 2) * 2.1;
-          const deskScreen = addOfficeDesk(mx, fy + 0.08, bz - 1.4, `${roomTitle} (${ms.name})`, ms.id);
-          clickTargets.push(deskScreen);
+          const dx = ms.x !== undefined ? ms.x : (mi - (masas.length - 1) / 2) * 2.1;
+          const dy = ms.y !== undefined ? ms.y : 0;
+          const dz = ms.z !== undefined ? ms.z : -1.4;
+          const drot = ms.rot_y || 0;
+          const mId = ms.model_id || "masa-yonetici";
+          const mMat = ms.material || "ceviz";
+          let deskGroup;
+          let hitMesh;
+          if (window.buildFurnitureMesh) {
+            deskGroup = window.buildFurnitureMesh(mId, mMat, ms, {});
+            deskGroup.position.set(rx + dx, fy + 0.08 + dy, rz + dz);
+            deskGroup.rotation.y = (drot * Math.PI) / 180;
+            scene.add(deskGroup);
+            hitMesh = deskGroup.userData.hitMesh || deskGroup;
+          } else {
+            hitMesh = addOfficeDesk(rx + dx, fy + 0.08 + dy, rz + dz, `${roomTitle} (${ms.name})`, ms.id);
+            deskGroup = hitMesh.parent;
+          }
+          hitMesh.userData = {
+            kind: "masa",
+            targetId: ms.id,
+            label: `${roomTitle} (${ms.name}) (Otur & Yaz)`,
+            sitPos: { x: rx + dx, y: fy + 0.08 + dy, z: rz + dz + 0.95 }
+          };
+          clickTargets.push(hitMesh);
+
+          const mHeight = ms.height || 0.75;
+          const topPlane = new THREE.Mesh(
+            new THREE.PlaneGeometry(ms.width || 1.8, ms.depth || 1.0),
+            new THREE.MeshBasicMaterial({ visible: false })
+          );
+          topPlane.rotation.x = -Math.PI / 2;
+          topPlane.position.y = mHeight + 0.01;
+          topPlane.userData.deskTarget = {
+            roomId: rm.id,
+            supportId: ms.id,
+            rx,
+            ry: fy + 0.08,
+            rz,
+            height: mHeight
+          };
+          deskGroup.add(topPlane);
+          tableHitTargets.push(topPlane);
+
+          deskGroup.userData.movable = {
+            itemKind: "masa",
+            itemId: ms.id,
+            name: ms.name,
+            roomId: rm.id,
+            floorIndex: fi,
+            modelId: mId,
+            material: mMat,
+            surface: "floor",
+            supportId: null,
+            width: ms.width || 1.8,
+            depth: ms.depth || 1.0,
+            height: mHeight,
+            x: dx,
+            y: dy,
+            z: dz,
+            rotY: drot
+          };
+          movableGroups.push(deskGroup);
+          archLayers.floorItems.push({ obj: deskGroup, floorIndex: fi });
         });
+
         dolaps.forEach((dl, di) => {
-          const dxOff = masas.length ? (rx + 1.5) : (rx + (di - (dolaps.length - 1) / 2) * 1.6);
-          const dzOff = masas.length ? (bz - 3.3) : (bz - 1.5);
-          const cabMesh = addCabinet(dxOff, fy + 0.08, dzOff, `${roomTitle} (${dl.name})`, dl.id);
-          clickTargets.push(cabMesh);
+          const dx = dl.x !== undefined ? dl.x : (masas.length ? 1.5 : (di - (dolaps.length - 1) / 2) * 1.6);
+          const dy = dl.y !== undefined ? dl.y : 0;
+          const dz = dl.z !== undefined ? dl.z : (masas.length ? -3.3 : -1.5);
+          const drot = dl.rot_y || 0;
+          const dId = dl.model_id || "dolap-arsiv";
+          const dMat = dl.material || "antrasit";
+          let cabGroup;
+          let hitMesh;
+          if (window.buildFurnitureMesh) {
+            cabGroup = window.buildFurnitureMesh(dId, dMat, dl, {});
+            cabGroup.position.set(rx + dx, fy + 0.08 + dy, rz + dz);
+            cabGroup.rotation.y = (drot * Math.PI) / 180;
+            scene.add(cabGroup);
+            hitMesh = cabGroup.userData.hitMesh || cabGroup;
+          } else {
+            hitMesh = addCabinet(rx + dx, fy + 0.08 + dy, rz + dz, `${roomTitle} (${dl.name})`, dl.id);
+            cabGroup = hitMesh.parent;
+          }
+          hitMesh.userData = { kind: "dolap", targetId: dl.id, label: `${roomTitle} (${dl.name}) (Dolabı Aç)` };
+          clickTargets.push(hitMesh);
+          cabGroup.userData.movable = {
+            itemKind: "dolap",
+            itemId: dl.id,
+            name: dl.name,
+            roomId: rm.id,
+            floorIndex: fi,
+            modelId: dId,
+            material: dMat,
+            surface: "floor",
+            supportId: null,
+            width: dl.width || 1.3,
+            depth: dl.depth || 0.65,
+            height: dl.height || 2.0,
+            x: dx,
+            y: dy,
+            z: dz,
+            rotY: drot
+          };
+          movableGroups.push(cabGroup);
+          archLayers.floorItems.push({ obj: cabGroup, floorIndex: fi });
+        });
+
+        (rm.evraks || []).forEach((ev) => {
+          const eg = window.buildFurnitureMesh
+            ? window.buildFurnitureMesh(ev.model_id || "evrak-yaprak", ev.material || "beyaz", ev, {})
+            : new THREE.Group();
+          eg.position.set(rx + (ev.x || 0), fy + 0.08 + (ev.y || 0.75), rz + (ev.z || 0));
+          eg.rotation.y = ((ev.rot_y || 0) * Math.PI) / 180;
+          scene.add(eg);
+          const eh = eg.userData.hitMesh || eg;
+          eh.userData = { kind: "evrak", targetId: ev.id, label: `${ev.name} (Evrak)` };
+          clickTargets.push(eh);
+          eg.userData.movable = {
+            itemKind: "evrak",
+            itemId: ev.id,
+            name: ev.name,
+            roomId: rm.id,
+            floorIndex: fi,
+            modelId: ev.model_id || "evrak-yaprak",
+            material: ev.material || "beyaz",
+            surface: "tabletop",
+            supportId: ev.support_id || null,
+            width: ev.width || 0.35,
+            depth: ev.depth || 0.28,
+            height: ev.height || 0.05,
+            x: ev.x || 0,
+            y: ev.y || 0.75,
+            z: ev.z || 0,
+            rotY: ev.rot_y || 0
+          };
+          movableGroups.push(eg);
+          archLayers.floorItems.push({ obj: eg, floorIndex: fi });
         });
 
         (rm.agents || []).forEach((ag, ai) => {
           const agX = rx + (ai % 2 === 0 ? 0.65 : -0.65);
-          const rBounds = { minX: rx - roomSpan / 2 + 0.4, maxX: rx + roomSpan / 2 - 0.4, minZ: bz - bDepth / 2 + 0.5, maxZ: bz + bDepth / 2 - 0.8 };
-          const agMesh = addAgentPerson(agX, fy + 0.08, bz + 0.4, ag.actor, ag.masa_id || rm.main_masa_id || rm.id, rBounds);
+          const rBounds = { minX: rx - roomSpan / 2 + 0.4, maxX: rx + roomSpan / 2 - 0.4, minZ: bz + fp.min_z + 0.5, maxZ: bz + fp.max_z - 0.8 };
+          const agMesh = addAgentPerson(agX, fy + 0.08, rz + 0.4, ag.actor, ag.masa_id || rm.main_masa_id || rm.id, rBounds);
           clickTargets.push(agMesh);
+          archLayers.floorItems.push({ obj: agMesh.parent.parent, floorIndex: fi });
         });
 
         (rm.decor || []).forEach((dec) => {
-          addDecorMesh(rx, fy + 0.08, bz, dec);
+          const dg = addDecorMesh(rx, fy + 0.08, rz, dec);
+          dg.userData.movable = {
+            itemKind: "decor",
+            itemId: dec.id,
+            name: dec.name || dec.label || dec.type,
+            roomId: rm.id,
+            floorIndex: fi,
+            modelId: dec.model_id || dec.type,
+            material: dec.material || "ceviz",
+            surface: dec.surface || "floor",
+            supportId: dec.support_id || null,
+            width: dec.width || 0.8,
+            depth: dec.depth || 0.6,
+            height: dec.height || 0.9,
+            x: dec.x || 0,
+            y: dec.y || 0,
+            z: dec.z || 0,
+            rotY: dec.rot_y || 0
+          };
+          movableGroups.push(dg);
+          archLayers.floorItems.push({ obj: dg, floorIndex: fi });
         });
 
         const rLabel = makeLabelSprite(rm.name, "#5eead4");
         rLabel.scale.set(2.4, 0.55, 1);
-        rLabel.position.set(rx, fy + 2.55, bz - 1.2);
+        rLabel.position.set(rx, fy + 2.55, rz - 1.2);
         scene.add(rLabel);
+        archLayers.ceilings.push({ mesh: rLabel, floorIndex: fi });
       });
     });
 
     if (isSaray) {
       const dome = new THREE.Mesh(
-        new THREE.ConeGeometry(3.4, 2.5, 12),
+        new THREE.ConeGeometry(Math.max(3.4, Math.min(bWidth, bDepth) * 0.4), 2.5, 12),
         new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.35, roughness: 0.35 })
       );
-      dome.position.set(bx, floors.length * 3.8 + 1.35, bz);
+      dome.position.set(bx + fpCx, floors.length * 3.8 + 1.35, bz + fpCz);
       scene.add(dome);
+      archLayers.roofs.push(dome);
     } else {
       const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(maxW * 0.58, 2.2, 4),
+        new THREE.ConeGeometry(Math.max(bWidth, bDepth) * 0.58, 2.2, 4),
         new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.8 })
       );
       roof.rotation.y = Math.PI / 4;
-      roof.position.set(bx, floors.length * 3.8 + 1.2, bz);
+      roof.position.set(bx + fpCx, floors.length * 3.8 + 1.2, bz + fpCz);
       scene.add(roof);
+      archLayers.roofs.push(roof);
     }
   });
 
@@ -699,8 +915,15 @@ async function render3DTwin() {
   clickTargets.push(companion.userData.limbs.torso);
   let companionFollowing = true;
 
-  // Camera & Movement State (Default: FPS)
-  let camMode = "fps";
+  // Camera, Cutaway & Sims Build Mode State
+  let camMode = savedView.camMode || "fps";
+  let activeTopFloor = savedView.activeTopFloor || 0;
+  let wallViewMode = savedView.wallViewMode || "cutaway"; // "cutaway" | "full"
+  let hideRoof = savedView.hideRoof !== undefined ? savedView.hideRoof : true;
+  let topdownZoom = savedView.topdownZoom || 22;
+  let topdownTarget = savedView.topdownTarget
+    ? { x: savedView.topdownTarget.x, z: savedView.topdownTarget.z }
+    : { x: buildingRecords[0] ? buildingRecords[0].bx : 0, z: buildingRecords[0] ? buildingRecords[0].bz : 0 };
   let yaw = 0, pitch = -0.05, tpsDist = 5.4;
   let velY = 0;
   const keys = {};
@@ -708,21 +931,252 @@ async function render3DTwin() {
   let hoveredTarget = null;
   const dom = renderer.domElement;
 
+  const hudFps = document.getElementById("hud-fps-btn");
+  const hudTps = document.getElementById("hud-tps-btn");
+  const hudTop = document.getElementById("hud-top-btn");
+  const hudRoof = document.getElementById("hud-roof-btn");
+  const hudCut = document.getElementById("hud-cutaway-btn");
+  const hudFull = document.getElementById("hud-fullwall-btn");
+  const hudFloorDown = document.getElementById("hud-floor-down");
+  const hudFloorUp = document.getElementById("hud-floor-up");
+  const hudFloorLbl = document.getElementById("hud-floor-label");
+  const hudEditBldg = document.getElementById("hud-edit-building");
+  const hudEditMove = document.getElementById("hud-edit-move");
+  const hudRotateBtn = document.getElementById("hud-rotate-btn");
+  const hudOpenCat = document.getElementById("hud-open-catalog");
+  const hudEditCancel = document.getElementById("hud-edit-cancel");
+  const editBanner = document.getElementById("twin3d-edit-banner");
+
+  let editMode = null; // null | "building" | "move"
+  const buildingHandleGroup = new THREE.Group();
+  scene.add(buildingHandleGroup);
+  const cornerHandleMeshes = [];
+  let activeEditBuilding = null;
+  let activeCornerDrag = null;
+  let draftFloorplan = null;
+  let previewBoxGroup = null;
+  let previewValid = true;
+  let previewReason = "";
+  let validateTimer = null;
+
+  function maxFloorsCount() {
+    return Math.max(1, ...buildingRecords.map(b => b.floorsCount || 1));
+  }
+
+  function applyViewVisibility() {
+    const isTop = camMode === "topdown";
+    const hideRoofsNow = isTop ? true : !hideRoof; // in FPS/TPS keep roof visible unless explicitly hidden? No: show roofs in FPS/TPS, hide in topdown when hideRoof!
+    const roofsVisible = isTop ? !hideRoof : true;
+    archLayers.roofs.forEach(r => { r.visible = roofsVisible; });
+    archLayers.ceilings.forEach(c => {
+      c.mesh.visible = isTop ? (c.floorIndex < activeTopFloor) : true;
+    });
+    archLayers.floorItems.forEach(it => {
+      it.obj.visible = isTop ? (it.floorIndex <= activeTopFloor) : true;
+    });
+    archLayers.walls.forEach(w => {
+      const vis = isTop ? (w.floorIndex <= activeTopFloor) : true;
+      w.mesh.visible = vis;
+      if (isTop && wallViewMode === "cutaway" && w.floorIndex === activeTopFloor) {
+        const fy = w.floorIndex * 3.8 + 0.08;
+        w.mesh.scale.y = 0.25;
+        w.mesh.position.y = fy + (w.baseH * 0.25) / 2;
+      } else {
+        w.mesh.scale.y = 1;
+        w.mesh.position.y = w.baseY;
+      }
+    });
+
+    if (hudFloorLbl) hudFloorLbl.textContent = `Kat ${activeTopFloor + 1}`;
+    if (hudRoof) hudRoof.classList.toggle("active", hideRoof);
+    if (hudCut) hudCut.classList.toggle("active", wallViewMode === "cutaway");
+    if (hudFull) hudFull.classList.toggle("active", wallViewMode === "full");
+  }
+
+  function updateHudButtons() {
+    if (hudFps) hudFps.classList.toggle("active", camMode === "fps");
+    if (hudTps) hudTps.classList.toggle("active", camMode === "tps");
+    if (hudTop) hudTop.classList.toggle("active", camMode === "topdown");
+    if (hudEditBldg) hudEditBldg.classList.toggle("active", editMode === "building");
+    if (hudEditMove) hudEditMove.classList.toggle("active", editMode === "move");
+    if (hudEditCancel) hudEditCancel.style.display = editMode ? "inline-block" : "none";
+  }
+
   function setCamMode(mode) {
     camMode = mode;
+    savedView.camMode = mode;
     const isFps = mode === "fps";
+    const isTop = mode === "topdown";
     avatarGroup.visible = !isFps;
     crosshairEl.style.display = isFps ? "block" : "none";
-    btnTps.style.borderColor = !isFps ? "var(--accent)" : "var(--border)";
-    btnTps.style.color = !isFps ? "var(--accent)" : "var(--text)";
+    btnTps.style.borderColor = mode === "tps" ? "var(--accent)" : "var(--border)";
+    btnTps.style.color = mode === "tps" ? "var(--accent)" : "var(--text)";
     btnFps.style.borderColor = isFps ? "var(--accent)" : "var(--border)";
     btnFps.style.color = isFps ? "var(--accent)" : "var(--text)";
     if (isFps && pitch < -0.6) pitch = -0.05;
+    if (isTop && document.pointerLockElement === dom && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+    if (isTop) {
+      let nearest = buildingRecords[0] || null;
+      let bestD = 9999;
+      buildingRecords.forEach(b => {
+        const d = Math.hypot(playerRig.position.x - b.bx, playerRig.position.z - b.bz);
+        if (d < bestD) { bestD = d; nearest = b; }
+      });
+      if (nearest && !savedView.topdownTarget) {
+        topdownTarget = { x: nearest.bx, z: nearest.bz };
+        savedView.topdownTarget = topdownTarget;
+      }
+    }
+    applyViewVisibility();
+    updateHudButtons();
   }
-  setCamMode("fps");
+
+  function clearBuildingHandles() {
+    while (buildingHandleGroup.children.length) {
+      buildingHandleGroup.remove(buildingHandleGroup.children[0]);
+    }
+    cornerHandleMeshes.length = 0;
+    previewBoxGroup = null;
+    activeCornerDrag = null;
+    draftFloorplan = null;
+  }
+
+  function refreshBuildingPreviewVisual(rec, fp, valid, reasonText) {
+    if (previewBoxGroup) buildingHandleGroup.remove(previewBoxGroup);
+    const grp = new THREE.Group();
+    const w = Math.max(0.5, fp.max_x - fp.min_x);
+    const d = Math.max(0.5, fp.max_z - fp.min_z);
+    const cx = rec.bx + (fp.min_x + fp.max_x) / 2;
+    const cz = rec.bz + (fp.min_z + fp.max_z) / 2;
+    const fy = activeTopFloor * 3.8 + 0.18;
+    const col = valid ? 0x4ade80 : 0xf87171;
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, d),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+    );
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.set(cx, fy + 0.04, cz);
+    const wire = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(w, 3.6, d)),
+      new THREE.LineBasicMaterial({ color: col })
+    );
+    wire.position.set(cx, fy + 1.8, cz);
+    grp.add(fill, wire);
+    buildingHandleGroup.add(grp);
+    previewBoxGroup = grp;
+
+    // Position the 4 corner handles accurately
+    const corners = [
+      ["nw", rec.bx + fp.min_x, rec.bz + fp.min_z],
+      ["ne", rec.bx + fp.max_x, rec.bz + fp.min_z],
+      ["sw", rec.bx + fp.min_x, rec.bz + fp.max_z],
+      ["se", rec.bx + fp.max_x, rec.bz + fp.max_z]
+    ];
+    if (cornerHandleMeshes.length === 4) {
+      corners.forEach(([tag, hx, hz], idx) => {
+        cornerHandleMeshes[idx].position.set(hx, fy + 1.4, hz);
+        cornerHandleMeshes[idx].material.color.setHex(valid ? 0xfbbf24 : 0xf87171);
+      });
+    }
+    if (editBanner) {
+      editBanner.style.display = "block";
+      editBanner.style.borderColor = valid ? "#4ade80" : "#f87171";
+      editBanner.textContent = `Bina Düzenle (${rec.name}): ${w.toFixed(1)}m × ${d.toFixed(1)}m — ${reasonText || (valid ? "Köşeleri sürükleyip bırakın" : "Geçersiz boyut")}`;
+    }
+  }
+
+  function startBuildingEdit() {
+    clearBuildingHandles();
+    if (typeof window.__distraCancelItemMove === "function") window.__distraCancelItemMove();
+    editMode = "building";
+    if (camMode !== "topdown") setCamMode("topdown");
+
+    let targetB = buildingRecords[0] || null;
+    let bestD = 9999;
+    buildingRecords.forEach(b => {
+      const d = Math.hypot(topdownTarget.x - b.bx, topdownTarget.z - b.bz);
+      if (d < bestD) { bestD = d; targetB = b; }
+    });
+    if (!targetB) {
+      alert("Düzenlenecek bina bulunamadı.");
+      editMode = null;
+      updateHudButtons();
+      return;
+    }
+    activeEditBuilding = targetB;
+    draftFloorplan = { ...targetB.fp };
+    previewValid = true;
+    previewReason = "Köşe tutamacını sürükleyip bırakın";
+    const fy = activeTopFloor * 3.8 + 0.18;
+    const cornerDefs = [
+      ["nw", targetB.bx + draftFloorplan.min_x, targetB.bz + draftFloorplan.min_z],
+      ["ne", targetB.bx + draftFloorplan.max_x, targetB.bz + draftFloorplan.min_z],
+      ["sw", targetB.bx + draftFloorplan.min_x, targetB.bz + draftFloorplan.max_z],
+      ["se", targetB.bx + draftFloorplan.max_x, targetB.bz + draftFloorplan.max_z]
+    ];
+    cornerDefs.forEach(([tag, hx, hz]) => {
+      const hMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 1.4, 0.75),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+      );
+      hMesh.position.set(hx, fy + 1.4, hz);
+      hMesh.userData.cornerTag = tag;
+      buildingHandleGroup.add(hMesh);
+      cornerHandleMeshes.push(hMesh);
+    });
+    refreshBuildingPreviewVisual(targetB, draftFloorplan, true, previewReason);
+    updateHudButtons();
+  }
+
+  function cancelEditMode() {
+    clearBuildingHandles();
+    activeEditBuilding = null;
+    if (typeof window.__distraCancelItemMove === "function") window.__distraCancelItemMove();
+    editMode = null;
+    if (editBanner) editBanner.style.display = "none";
+    updateHudButtons();
+  }
+
+  setCamMode(camMode);
 
   btnTps.onclick = () => setCamMode("tps");
   btnFps.onclick = () => setCamMode("fps");
+  if (hudFps) hudFps.onclick = () => setCamMode("fps");
+  if (hudTps) hudTps.onclick = () => setCamMode("tps");
+  if (hudTop) hudTop.onclick = () => setCamMode(camMode === "topdown" ? "fps" : "topdown");
+  if (hudRoof) hudRoof.onclick = () => {
+    hideRoof = !hideRoof;
+    savedView.hideRoof = hideRoof;
+    applyViewVisibility();
+  };
+  if (hudCut) hudCut.onclick = () => {
+    wallViewMode = "cutaway";
+    savedView.wallViewMode = "cutaway";
+    applyViewVisibility();
+  };
+  if (hudFull) hudFull.onclick = () => {
+    wallViewMode = "full";
+    savedView.wallViewMode = "full";
+    applyViewVisibility();
+  };
+  if (hudFloorDown) hudFloorDown.onclick = () => {
+    activeTopFloor = Math.max(0, activeTopFloor - 1);
+    savedView.activeTopFloor = activeTopFloor;
+    applyViewVisibility();
+  };
+  if (hudFloorUp) hudFloorUp.onclick = () => {
+    activeTopFloor = Math.min(maxFloorsCount() - 1, activeTopFloor + 1);
+    savedView.activeTopFloor = activeTopFloor;
+    applyViewVisibility();
+  };
+  if (hudEditBldg) hudEditBldg.onclick = () => {
+    if (editMode === "building") cancelEditMode();
+    else startBuildingEdit();
+  };
+  if (hudOpenCat) hudOpenCat.onclick = () => document.getElementById("btn-decor-3d").click();
+  if (hudEditCancel) hudEditCancel.onclick = cancelEditMode;
 
   // WebXR VR Headset toggle
   let activeXRSession = null;
@@ -1175,6 +1629,7 @@ async function render3DTwin() {
       return;
     }
     if (e.key === "Escape") {
+      if (editMode) { cancelEditMode(); return; }
       if (infoModal.style.display === "block") { infoModal.style.display = "none"; return; }
       if (document.getElementById("twin3d-bag-modal").style.display === "block") { document.getElementById("twin3d-bag-modal").style.display = "none"; return; }
       if (mapExpanded) { toggleMapSize(); return; }
@@ -1188,12 +1643,13 @@ async function render3DTwin() {
     if (k === "c") fishHud.click();
     if (k === "m") document.getElementById("exit-3d-btn").click();
     if (k === "v") setCamMode(camMode === "tps" ? "fps" : "tps");
+    if (k === "u") setCamMode(camMode === "topdown" ? "fps" : "topdown");
     if (k === "f") document.getElementById("btn-fullscreen-3d").click();
     if (k === "t") document.getElementById("btn-teleport-3d").click();
     if (k === "b") document.getElementById("btn-decor-3d").click();
     if (k === "g") document.getElementById("btn-companion-3d").click();
     if (k === "h") toggleFishing();
-    if (k === "e" && hoveredTarget) openTarget(hoveredTarget);
+    if (k === "e" && hoveredTarget && !editMode) openTarget(hoveredTarget);
     if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
   };
   const onKeyUp = (e) => { keys[e.key.toLowerCase()] = false; };
@@ -1209,9 +1665,87 @@ async function render3DTwin() {
       deskModal.style.display === "block"
     );
   }
+
+  function pointerToRay(e) {
+    const rect = dom.getBoundingClientRect();
+    const mouse = document.pointerLockElement === dom
+      ? new THREE.Vector2(0, 0)
+      : new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(mouse, camera);
+    return rc;
+  }
+
+  function intersectFloorPlane(e, planeY) {
+    const rc = pointerToRay(e);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY);
+    const pt = new THREE.Vector3();
+    return rc.ray.intersectPlane(plane, pt) ? pt : null;
+  }
+
   dom.addEventListener("mouseenter", () => { lastFreeX = null; lastFreeY = null; });
-  const onMouseDown = (e) => { dragging = true; moved = false; px = e.clientX; py = e.clientY; };
-  const onMouseUp = () => { dragging = false; };
+  const onMouseDown = (e) => {
+    if (editMode === "building" && e.button === 0 && cornerHandleMeshes.length) {
+      const rc = pointerToRay(e);
+      const hits = rc.intersectObjects(cornerHandleMeshes);
+      if (hits.length) {
+        activeCornerDrag = { tag: hits[0].object.userData.cornerTag };
+        dragging = true;
+        moved = true;
+        px = e.clientX; py = e.clientY;
+        return;
+      }
+    }
+    dragging = true; moved = false; px = e.clientX; py = e.clientY;
+  };
+  const onMouseUp = async () => {
+    if (editMode === "building" && activeCornerDrag && activeEditBuilding && draftFloorplan) {
+      const dragRef = activeEditBuilding;
+      const fp = { ...draftFloorplan };
+      activeCornerDrag = null;
+      dragging = false;
+      try {
+        const val = await api("/api/gui/layout/building/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            building_id: dragRef.id,
+            min_x: fp.min_x,
+            max_x: fp.max_x,
+            min_z: fp.min_z,
+            max_z: fp.max_z
+          })
+        });
+        if (!val.valid) {
+          previewValid = false;
+          previewReason = val.reason || "Geçersiz bina boyutu.";
+          draftFloorplan = { ...dragRef.fp };
+          refreshBuildingPreviewVisual(dragRef, draftFloorplan, false, previewReason);
+          return;
+        }
+        await api("/api/gui/layout/building/resize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            building_id: dragRef.id,
+            min_x: fp.min_x,
+            max_x: fp.max_x,
+            min_z: fp.min_z,
+            max_z: fp.max_z,
+            actor: state.actor
+          })
+        });
+        editMode = null;
+        if (editBanner) editBanner.style.display = "none";
+        render3DTwin();
+      } catch (err) {
+        draftFloorplan = { ...dragRef.fp };
+        refreshBuildingPreviewVisual(dragRef, draftFloorplan, false, err.message);
+      }
+      return;
+    }
+    dragging = false;
+  };
   const onMouseMove = (e) => {
     if (document.pointerLockElement === dom) {
       // Detect QEMU/Boxes usb-tablet warp spikes and switch to smooth absolute free-look
@@ -1232,8 +1766,60 @@ async function render3DTwin() {
       return;
     }
     if (anyModalOpen()) { lastFreeX = null; lastFreeY = null; return; }
+
+    if (editMode === "building" && activeCornerDrag && activeEditBuilding && draftFloorplan) {
+      const hitPt = intersectFloorPlane(e, activeTopFloor * 3.8 + 0.18);
+      if (hitPt) {
+        const lx = Math.round((hitPt.x - activeEditBuilding.bx) * 2) / 2;
+        const lz = Math.round((hitPt.z - activeEditBuilding.bz) * 2) / 2;
+        const tag = activeCornerDrag.tag;
+        if (tag.includes("w")) draftFloorplan.min_x = Math.min(draftFloorplan.max_x - 3.0, lx);
+        if (tag.includes("e")) draftFloorplan.max_x = Math.max(draftFloorplan.min_x + 3.0, lx);
+        if (tag.includes("n")) draftFloorplan.min_z = Math.min(draftFloorplan.max_z - 3.0, lz);
+        if (tag.includes("s")) draftFloorplan.max_z = Math.max(draftFloorplan.min_z + 3.0, lz);
+        const w = draftFloorplan.max_x - draftFloorplan.min_x;
+        const d = draftFloorplan.max_z - draftFloorplan.min_z;
+        const localOk = w >= 6.0 && d >= 5.0;
+        previewValid = localOk;
+        previewReason = localOk ? "Bırakınca kaydedilir" : "Minimum 6m × 5m gerekir";
+        refreshBuildingPreviewVisual(activeEditBuilding, draftFloorplan, previewValid, previewReason);
+        clearTimeout(validateTimer);
+        validateTimer = setTimeout(async () => {
+          if (!activeEditBuilding || !draftFloorplan) return;
+          try {
+            const res = await api("/api/gui/layout/building/validate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                building_id: activeEditBuilding.id,
+                min_x: draftFloorplan.min_x,
+                max_x: draftFloorplan.max_x,
+                min_z: draftFloorplan.min_z,
+                max_z: draftFloorplan.max_z
+              })
+            });
+            previewValid = !!res.valid;
+            previewReason = res.reason || "";
+            if (activeEditBuilding && draftFloorplan) {
+              refreshBuildingPreviewVisual(activeEditBuilding, draftFloorplan, previewValid, previewReason);
+            }
+          } catch (_) {}
+        }, 70);
+      }
+      return;
+    }
+
     if (dragging) {
       moved = true;
+      if (camMode === "topdown") {
+        const dx = e.clientX - px;
+        const dy = e.clientY - py;
+        topdownTarget.x -= dx * (topdownZoom * 0.0022);
+        topdownTarget.z -= dy * (topdownZoom * 0.0022);
+        savedView.topdownTarget = topdownTarget;
+        px = e.clientX; py = e.clientY;
+        return;
+      }
       const dx = Math.max(-28, Math.min(28, e.clientX - px));
       const dy = Math.max(-28, Math.min(28, e.clientY - py));
       yaw -= dx * 0.0038;
@@ -1242,7 +1828,7 @@ async function render3DTwin() {
       return;
     }
     // Free FPS look even if user walked with WASD before clicking/dragging
-    if (camMode === "fps" && e.target === dom) {
+    if (camMode === "fps" && e.target === dom && !editMode) {
       if (lastFreeX !== null && lastFreeY !== null) {
         const dx = Math.max(-24, Math.min(24, e.clientX - lastFreeX));
         const dy = Math.max(-24, Math.min(24, e.clientY - lastFreeY));
@@ -1254,23 +1840,22 @@ async function render3DTwin() {
     }
   };
   const onDblClick = () => {
-    if (!vmPointerFallback && dom.requestPointerLock) dom.requestPointerLock();
+    if (!editMode && camMode !== "topdown" && !vmPointerFallback && dom.requestPointerLock) dom.requestPointerLock();
   };
   const onWheel = (e) => {
     e.preventDefault();
-    if (camMode === "tps") {
+    if (camMode === "topdown") {
+      topdownZoom = Math.max(8, Math.min(55, topdownZoom + e.deltaY * 0.015));
+      savedView.topdownZoom = topdownZoom;
+    } else if (camMode === "tps") {
       tpsDist = Math.max(2.4, Math.min(14, tpsDist + e.deltaY * 0.006));
     }
   };
   const onClick = (e) => {
     if (moved) return;
-    const rect = dom.getBoundingClientRect();
-    const mouse = document.pointerLockElement === dom
-      ? new THREE.Vector2(0, 0)
-      : new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(mouse, camera);
-    const hits = raycaster.intersectObjects(clickTargets);
+    if (editMode) return;
+    const rc = pointerToRay(e);
+    const hits = rc.intersectObjects(clickTargets);
     if (hits.length) {
       openTarget(hits[0].object);
     } else if (!vmPointerFallback && camMode === "fps" && document.pointerLockElement !== dom && dom.requestPointerLock) {
@@ -1331,47 +1916,62 @@ async function render3DTwin() {
     waterTex.offset.y -= dt * 0.45;
 
     const speed = (keys["shift"] ? 8.8 : 4.8) * dt;
-    const fwdX = -Math.sin(yaw), fwdZ = -Math.cos(yaw);
-    const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
+    let isMoving = false;
+    if (camMode === "topdown") {
+      const panSpeed = (keys["shift"] ? 18.0 : 10.5) * dt;
+      let pxPan = 0, pzPan = 0;
+      if (keys["w"] || keys["arrowup"]) pzPan -= 1;
+      if (keys["s"] || keys["arrowdown"]) pzPan += 1;
+      if (keys["a"] || keys["arrowleft"]) pxPan -= 1;
+      if (keys["d"] || keys["arrowright"]) pxPan += 1;
+      if (pxPan !== 0 || pzPan !== 0) {
+        topdownTarget.x = Math.max(-95, Math.min(95, topdownTarget.x + pxPan * panSpeed));
+        topdownTarget.z = Math.max(-95, Math.min(95, topdownTarget.z + pzPan * panSpeed));
+        savedView.topdownTarget = topdownTarget;
+      }
+    } else {
+      const fwdX = -Math.sin(yaw), fwdZ = -Math.cos(yaw);
+      const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
 
-    let mx = 0, mz = 0;
-    if (keys["w"] || keys["arrowup"]) { mx += fwdX; mz += fwdZ; }
-    if (keys["s"] || keys["arrowdown"]) { mx -= fwdX; mz -= fwdZ; }
-    if (keys["a"] || keys["arrowleft"]) { mx -= rightX; mz -= rightZ; }
-    if (keys["d"] || keys["arrowright"]) { mx += rightX; mz += rightZ; }
+      let mx = 0, mz = 0;
+      if (keys["w"] || keys["arrowup"]) { mx += fwdX; mz += fwdZ; }
+      if (keys["s"] || keys["arrowdown"]) { mx -= fwdX; mz -= fwdZ; }
+      if (keys["a"] || keys["arrowleft"]) { mx -= rightX; mz -= rightZ; }
+      if (keys["d"] || keys["arrowright"]) { mx += rightX; mz += rightZ; }
 
-    // WebXR thumbstick locomotion when headset is active
-    if (renderer.xr.isPresenting && activeXRSession) {
-      for (const src of activeXRSession.inputSources) {
-        if (src.gamepad && src.gamepad.axes && src.gamepad.axes.length >= 4) {
-          const ax = src.gamepad.axes[2] || 0;
-          const ay = src.gamepad.axes[3] || 0;
-          if (Math.abs(ax) > 0.15) { mx += rightX * ax; mz += rightZ * ax; }
-          if (Math.abs(ay) > 0.15) { mx -= fwdX * ay; mz -= fwdZ * ay; }
+      // WebXR thumbstick locomotion when headset is active
+      if (renderer.xr.isPresenting && activeXRSession) {
+        for (const src of activeXRSession.inputSources) {
+          if (src.gamepad && src.gamepad.axes && src.gamepad.axes.length >= 4) {
+            const ax = src.gamepad.axes[2] || 0;
+            const ay = src.gamepad.axes[3] || 0;
+            if (Math.abs(ax) > 0.15) { mx += rightX * ax; mz += rightZ * ax; }
+            if (Math.abs(ay) > 0.15) { mx -= fwdX * ay; mz -= fwdZ * ay; }
+          }
         }
       }
-    }
 
-    const isMoving = !sittingAt && Math.hypot(mx, mz) > 0.001;
-    if (!sittingAt) {
-      if (isMoving) {
-        const len = Math.hypot(mx, mz);
-        const tx = Math.max(-95, Math.min(95, playerRig.position.x + (mx / len) * speed));
-        const tz = Math.max(-95, Math.min(95, playerRig.position.z + (mz / len) * speed));
-        const [rx, rz] = resolveXZ(tx, tz, playerRig.position.y);
-        playerRig.position.x = rx;
-        playerRig.position.z = rz;
-      }
-      // Real Gravity & Jumping (Space jumps, gravity pulls back to ground)
-      const groundY = (Math.abs(playerRig.position.x) < 3.1 && Math.abs(playerRig.position.z + 15) < 4.1) ? 0.32 : 0;
-      if (keys[" "] && playerRig.position.y <= groundY + 0.06) {
-        velY = 7.0;
-      }
-      velY -= 18.5 * dt;
-      playerRig.position.y += velY * dt;
-      if (playerRig.position.y <= groundY) {
-        playerRig.position.y = groundY;
-        velY = 0;
+      isMoving = !sittingAt && Math.hypot(mx, mz) > 0.001;
+      if (!sittingAt) {
+        if (isMoving) {
+          const len = Math.hypot(mx, mz);
+          const tx = Math.max(-95, Math.min(95, playerRig.position.x + (mx / len) * speed));
+          const tz = Math.max(-95, Math.min(95, playerRig.position.z + (mz / len) * speed));
+          const [rx, rz] = resolveXZ(tx, tz, playerRig.position.y);
+          playerRig.position.x = rx;
+          playerRig.position.z = rz;
+        }
+        // Real Gravity & Jumping (Space jumps, gravity pulls back to ground)
+        const groundY = (Math.abs(playerRig.position.x) < 3.1 && Math.abs(playerRig.position.z + 15) < 4.1) ? 0.32 : 0;
+        if (keys[" "] && playerRig.position.y <= groundY + 0.06) {
+          velY = 7.0;
+        }
+        velY -= 18.5 * dt;
+        playerRig.position.y += velY * dt;
+        if (playerRig.position.y <= groundY) {
+          playerRig.position.y = groundY;
+          velY = 0;
+        }
       }
     }
 
@@ -1506,7 +2106,18 @@ async function render3DTwin() {
     avatarGroup.rotation.y = yaw;
 
     if (!renderer.xr.isPresenting) {
-      if (camMode === "fps") {
+      if (camMode === "topdown") {
+        camera.position.set(
+          topdownTarget.x - playerRig.position.x,
+          topdownZoom - playerRig.position.y,
+          topdownTarget.z + topdownZoom * 0.48 - playerRig.position.z
+        );
+        camera.lookAt(
+          topdownTarget.x,
+          activeTopFloor * 3.8,
+          topdownTarget.z
+        );
+      } else if (camMode === "fps") {
         camera.position.set(0, sittingAt ? 1.25 : 1.65, 0);
         camera.rotation.set(pitch, yaw, 0, "YXZ");
       } else {
