@@ -149,6 +149,9 @@ function render(data) {
     btn.onclick = () => createItem(t);
     tb.appendChild(btn);
   });
+  if (data.allowed.includes("evrak") && window.renderPaperCreateToolbar) {
+    window.renderPaperCreateToolbar(tb, data);
+  }
 
   document.getElementById("allowed-box").textContent =
     data.allowed.length ? data.allowed.join(", ") : "(Burada yeni öğe açılamaz)";
@@ -156,37 +159,44 @@ function render(data) {
   const contentEl = document.getElementById("content");
   contentEl.innerHTML = "";
   if (data.current && data.current.node_type === "evrak") {
-    const ta = document.createElement("textarea");
-    ta.value = data.evrak_content || "";
-    const saveBtn = document.createElement("button");
-    saveBtn.className = "new-btn";
-    saveBtn.style.marginTop = "10px";
-    saveBtn.textContent = "Evrakı Kaydet";
-    saveBtn.onclick = async () => {
-      await api("/api/gui/evrak", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          parent_id: data.current.parent_id,
-          name: data.current.name,
-          content: ta.value,
-          actor: state.actor
-        })
-      });
-      load(data.current.id);
-    };
-    contentEl.appendChild(ta);
-    contentEl.appendChild(saveBtn);
+    if (data.paper_doc && window.renderPaperDocument) {
+      window.renderPaperDocument(contentEl, data);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = data.evrak_content || "";
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "new-btn";
+      saveBtn.style.marginTop = "10px";
+      saveBtn.textContent = "Evrakı Kaydet";
+      saveBtn.onclick = async () => {
+        await api("/api/gui/evrak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            parent_id: data.current.parent_id,
+            name: data.current.name,
+            content: ta.value,
+            actor: state.actor
+          })
+        });
+        load(data.current.id);
+      };
+      contentEl.appendChild(ta);
+      contentEl.appendChild(saveBtn);
+    }
   } else {
     const grid = document.createElement("div");
     grid.className = "grid";
     data.children.forEach(c => {
       const card = document.createElement("div");
       card.className = "node-card";
+      const paperBadge = (c.node_type === "evrak" && c.metadata && c.metadata.paper_v1 && window.paperDocLabel)
+        ? window.paperDocLabel(c.metadata.doc_kind)
+        : c.node_type;
       card.innerHTML = `
         <div class="card-top">
           <div class="icon-box">${ICONS[c.node_type] || ""}</div>
-          <div class="node-type">${c.node_type}</div>
+          <div class="node-type">${paperBadge}</div>
         </div>
         <div class="node-name">${displayName(c)}</div>
         <div class="node-owner">sahip: ${c.owner}</div>`;

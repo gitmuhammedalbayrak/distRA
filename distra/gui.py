@@ -18,10 +18,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .kernel import DistraKernel, KernelError
+from .kernel import DistraKernel, KernelError, PermissionDeniedError
 from .medicavet_team import MEDICAVET_ROLES, ensure_medicavet_building
 from .ollama_agent import OllamaError, generate_with_provider, run_ollama_agent
 from .ontology import NodeType, OntologyError, Role
+from .paper import (
+    PaperError,
+    add_page,
+    add_suggestion,
+    create_table_notebook,
+    delete_table_row,
+    parse_paper_doc,
+    read_paper_doc,
+    resolve_suggestion,
+    upsert_table_row,
+)
 from .village import (
     DECOR_CATALOG,
     add_room_decor,
@@ -304,11 +315,13 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                             break
 
                     evrak_content = None
+                    paper_doc = None
                     sessions = None
                     board = None
                     if current is not None:
                         if current.node_type == NodeType.EVRAK:
                             evrak_content = kernel.read_evrak(current.id)
+                            paper_doc = parse_paper_doc(evrak_content)
                         if active_oda is not None:
                             sessions = [s.to_dict() for s in kernel.list_room_sessions(active_oda.id)]
                             board = [m.to_dict() for m in kernel.list_room_messages(active_oda.id)]
@@ -321,6 +334,7 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                             "children": children,
                             "allowed": allowed,
                             "evrak_content": evrak_content,
+                            "paper_doc": paper_doc,
                             "sessions": sessions,
                             "board": board,
                             "audit": audit,
@@ -334,6 +348,22 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         },
                     )
                 except (KernelError, OntologyError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/paper":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    evrak_id = qs.get("evrak_id", [None])[0]
+                    if not evrak_id:
+                        raise ValueError("evrak_id gerekli")
+                    node = kernel.get_node(evrak_id)
+                    raw = kernel.read_evrak(evrak_id)
+                    parsed = parse_paper_doc(raw)
+                    self._send_json(200, {"evrak": node.to_dict(), "paper": parsed, "raw": raw})
+                except PermissionDeniedError as exc:
+                    self._send_json(403, {"error": str(exc)})
+                except (KernelError, OntologyError, ValueError) as exc:
                     self._send_json(400, {"error": str(exc)})
                 return
 
@@ -610,7 +640,88 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                     res = ensure_tech_village(kernel)
                     self._send_json(200, res)
                     return
+                if self.path == "/api/gui/paper/create":
+                    doc_kind = data.get("doc_kind", "table_notebook")
+                    actor = data.get("actor", "egemen")
+                    parent_id = data["parent_id"]
+                    name = data["name"]
+                    if doc_kind == "table_notebook":
+                        node, doc = create_table_notebook(
+                            kernel,
+                            parent_id,
+                            name,
+                            owner=actor,
+                            title=data.get("title") or name,
+                            period=data.get("period", ""),
+                            columns=data.get("columns"),
+                            binding=data.get("binding", "bound"),
+                            paper_size=data.get("paper_size", "A4"),
+                            page_date=data.get("page_date"),
+                            page_title=data.get("page_title", ""),
+                        )
+                        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+                        return
+                    raise PaperError(f"Desteklenmeyen evrak türü: {doc_kind}")
+                if self.path == "/api/gui/paper/page":
+                    doc = add_page(
+                        kernel,
+                        data["evrak_id"],
+                        actor=data.get("actor", "egemen"),
+                        date=data.get("date"),
+                        title=data.get("title", ""),
+                        page_kind=data.get("page_kind", "table"),
+                        columns=data.get("columns"),
+                        content=data.get("content", ""),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/row":
+                    if data.get("action") == "delete":
+                        doc = delete_table_row(
+                            kernel,
+                            data["evrak_id"],
+                            int(data["page_no"]),
+                            data["row_id"],
+                            actor=data.get("actor", "egemen"),
+                        )
+                    else:
+                        doc = upsert_table_row(
+                            kernel,
+                            data["evrak_id"],
+                            int(data["page_no"]),
+                            actor=data.get("actor", "egemen"),
+                            cells=data.get("cells") or {},
+                            row_id=data.get("row_id"),
+                        )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/suggest":
+                    doc = add_suggestion(
+                        kernel,
+                        data["evrak_id"],
+                        actor=data.get("actor", "ajan"),
+                        page_no=int(data.get("page_no", 1)),
+                        note=data["note"],
+                        row_id=data.get("row_id"),
+                        col_key=data.get("col_key"),
+                        proposed_value=data.get("proposed_value"),
+                        kind=data.get("kind", "cell_suggestion"),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/paper/resolve-suggestion":
+                    doc = resolve_suggestion(
+                        kernel,
+                        data["evrak_id"],
+                        data["suggestion_id"],
+                        actor=data.get("actor", "egemen"),
+                        accept=bool(data.get("accept", False)),
+                    )
+                    self._send_json(200, {"paper": doc})
+                    return
                 self._send_json(404, {"error": "Not found"})
+            except PermissionDeniedError as exc:
+                self._send_json(403, {"error": str(exc)})
             except (KernelError, OntologyError, OllamaError, KeyError, ValueError) as exc:
                 self._send_json(400, {"error": str(exc)})
             except Exception as exc:
