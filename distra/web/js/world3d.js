@@ -1178,6 +1178,330 @@ async function render3DTwin() {
   if (hudOpenCat) hudOpenCat.onclick = () => document.getElementById("btn-decor-3d").click();
   if (hudEditCancel) hudEditCancel.onclick = cancelEditMode;
 
+  // Interactive 3D Item Move, Rotate & Catalog Placement Controller (#9)
+  let moveState = null;
+  let moveValidateTimer = null;
+
+  function cleanupMoveGhost() {
+    clearTimeout(moveValidateTimer);
+    if (moveState) {
+      if (moveState.ghostGroup) scene.remove(moveState.ghostGroup);
+      if (moveState.footprintRing) scene.remove(moveState.footprintRing);
+      if (moveState.origGroup) moveState.origGroup.visible = true;
+      moveState = null;
+    }
+  }
+  window.__distraCancelItemMove = cleanupMoveGhost;
+
+  function setGhostVisualValidity(valid) {
+    if (!moveState || !moveState.footprintRing) return;
+    const col = valid ? 0x4ade80 : 0xf87171;
+    moveState.footprintRing.material.color.setHex(col);
+    if (moveState.ghostGroup) {
+      moveState.ghostGroup.traverse(obj => {
+        if (obj.isMesh && obj.material && obj.material.emissive) {
+          obj.material.emissive.setHex(valid ? 0x065f46 : 0x7f1d1d);
+          obj.material.emissiveIntensity = 0.45;
+        }
+      });
+    }
+  }
+
+  function buildMoveGhost(stateObj) {
+    if (stateObj.ghostGroup) scene.remove(stateObj.ghostGroup);
+    if (stateObj.footprintRing) scene.remove(stateObj.footprintRing);
+    const spec = {
+      width: stateObj.width || 1.0,
+      depth: stateObj.depth || 0.8,
+      height: stateObj.height || 0.8,
+      node_type: stateObj.itemKind === "masa" || stateObj.itemKind === "dolap" ? stateObj.itemKind : null
+    };
+    const g = window.buildFurnitureMesh
+      ? window.buildFurnitureMesh(stateObj.modelId, stateObj.material, spec, { ghost: true })
+      : new THREE.Mesh(new THREE.BoxGeometry(spec.width, spec.height, spec.depth), new THREE.MeshBasicMaterial({ color: 0x4ade80, wireframe: true }));
+    const ring = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(spec.width, 0.08, spec.depth)),
+      new THREE.LineBasicMaterial({ color: stateObj.valid ? 0x4ade80 : 0xf87171 })
+    );
+    scene.add(g);
+    scene.add(ring);
+    stateObj.ghostGroup = g;
+    stateObj.footprintRing = ring;
+  }
+
+  function updateMoveBanner() {
+    if (!editBanner) return;
+    if (editMode !== "move") return;
+    editBanner.style.display = "block";
+    if (!moveState) {
+      editBanner.style.borderColor = "#38bdf8";
+      editBanner.textContent = "Eşya Taşıma: Taşımak istediğiniz eşyaya tıklayın [R: 90° Döndür, Esc / Sağ Tık: İptal]";
+      return;
+    }
+    const rm = roomLayoutMeta[moveState.targetRoomId];
+    const rmName = rm ? rm.name : "Oda seçin";
+    editBanner.style.borderColor = moveState.valid ? "#4ade80" : "#f87171";
+    const statusTxt = moveState.valid ? "Tıkla & Bırak" : (moveState.reason || "Geçersiz Konum");
+    editBanner.textContent = `${moveState.name} (${rmName} • ${moveState.rotY}°) — ${statusTxt}`;
+  }
+
+  function syncGhostPosition() {
+    if (!moveState || !moveState.ghostGroup || !moveState.footprintRing) return;
+    const rm = roomLayoutMeta[moveState.targetRoomId];
+    if (!rm) return;
+    const wx = rm.rx + moveState.x;
+    const wy = rm.ry + moveState.y;
+    const wz = rm.rz + moveState.z;
+    const rad = (moveState.rotY * Math.PI) / 180;
+    moveState.ghostGroup.position.set(wx, wy, wz);
+    moveState.ghostGroup.rotation.y = rad;
+    moveState.footprintRing.position.set(wx, wy + 0.05, wz);
+    moveState.footprintRing.rotation.y = rad;
+    setGhostVisualValidity(moveState.valid);
+    updateMoveBanner();
+  }
+
+  function triggerMoveValidation() {
+    if (!moveState || !moveState.targetRoomId) return;
+    const stRef = moveState;
+    clearTimeout(moveValidateTimer);
+    moveValidateTimer = setTimeout(async () => {
+      if (moveState !== stRef) return;
+      try {
+        const res = await api("/api/gui/layout/item/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            item_kind: stRef.itemKind,
+            item_id: stRef.itemId,
+            target_room_id: stRef.targetRoomId,
+            model_id: stRef.modelId,
+            x: stRef.x,
+            y: stRef.y,
+            z: stRef.z,
+            rot_y: stRef.rotY,
+            support_id: stRef.supportId
+          })
+        });
+        if (moveState !== stRef) return;
+        stRef.valid = !!res.valid;
+        stRef.reason = res.reason || "";
+        if (res.valid && res.y !== undefined) stRef.y = res.y;
+        syncGhostPosition();
+      } catch (err) {
+        if (moveState === stRef) {
+          stRef.valid = false;
+          stRef.reason = err.message;
+          syncGhostPosition();
+        }
+      }
+    }, 55);
+  }
+
+  function startMoveMode() {
+    clearBuildingHandles();
+    activeEditBuilding = null;
+    cleanupMoveGhost();
+    editMode = "move";
+    updateHudButtons();
+    updateMoveBanner();
+  }
+
+  window.__distraStartCatalogPreview = function startCatalogPreview(spec, matKey) {
+    clearBuildingHandles();
+    activeEditBuilding = null;
+    cleanupMoveGhost();
+    editMode = "move";
+    const nearRm = findNearestRoom();
+    moveState = {
+      mode: "place",
+      itemKind: spec.node_type || "decor",
+      itemId: null,
+      name: spec.label,
+      roomId: nearRm ? nearRm.id : null,
+      targetRoomId: nearRm ? nearRm.id : null,
+      modelId: spec.model_id,
+      material: matKey || spec.default_material,
+      surface: spec.surface || "floor",
+      width: spec.width || 0.8,
+      depth: spec.depth || 0.6,
+      height: spec.height || 0.8,
+      x: 0,
+      y: spec.surface === "wall" ? 2.0 : 0,
+      z: spec.surface === "wall" ? -4.0 : 0.4,
+      rotY: 0,
+      supportId: null,
+      origGroup: null,
+      valid: false,
+      reason: "Hedef oda veya masa üzerine getirin"
+    };
+    buildMoveGhost(moveState);
+    if (moveState.targetRoomId) {
+      syncGhostPosition();
+      triggerMoveValidation();
+    } else {
+      updateMoveBanner();
+    }
+    updateHudButtons();
+  };
+
+  function pickMovableFromRay(rc) {
+    const hits = rc.intersectObjects(movableGroups, true);
+    if (!hits.length) return false;
+    let obj = hits[0].object;
+    while (obj && !obj.userData.movable) obj = obj.parent;
+    if (!obj || !obj.userData.movable) return false;
+    const mv = obj.userData.movable;
+    cleanupMoveGhost();
+    moveState = {
+      mode: "move",
+      ...mv,
+      targetRoomId: mv.roomId,
+      origGroup: obj,
+      valid: true,
+      reason: "Yeni konuma tıklayın [R: Döndür]"
+    };
+    obj.visible = false;
+    buildMoveGhost(moveState);
+    syncGhostPosition();
+    updateMoveBanner();
+    return true;
+  }
+
+  function updateMovePreviewAtPointer(e) {
+    if (!moveState) return;
+    const rc = pointerToRay(e);
+    if (moveState.surface === "tabletop") {
+      const tHits = rc.intersectObjects(tableHitTargets, false);
+      if (tHits.length) {
+        const dt = tHits[0].object.userData.deskTarget;
+        const rm = roomLayoutMeta[dt.roomId];
+        if (rm) {
+          moveState.targetRoomId = dt.roomId;
+          moveState.supportId = dt.supportId;
+          moveState.x = Math.round((tHits[0].point.x - rm.rx) * 10) / 10;
+          moveState.y = dt.height;
+          moveState.z = Math.round((tHits[0].point.z - rm.rz) * 10) / 10;
+          syncGhostPosition();
+          triggerMoveValidation();
+          return;
+        }
+      }
+      const fHits = rc.intersectObjects(floorHitTargets, false);
+      if (fHits.length) {
+        const rm = fHits[0].object.userData.roomMeta;
+        moveState.targetRoomId = rm.id;
+        moveState.supportId = null;
+        moveState.x = Math.round((fHits[0].point.x - rm.rx) * 5) / 5;
+        moveState.y = 0;
+        moveState.z = Math.round((fHits[0].point.z - rm.rz) * 5) / 5;
+        moveState.valid = false;
+        moveState.reason = "Masaüstü nesnesi yalnızca masa yüzeyine konabilir.";
+        syncGhostPosition();
+      }
+      return;
+    }
+
+    const fHits = rc.intersectObjects(floorHitTargets, false);
+    if (!fHits.length) return;
+    const rm = fHits[0].object.userData.roomMeta;
+    moveState.targetRoomId = rm.id;
+    moveState.supportId = null;
+    if (moveState.surface === "wall") {
+      moveState.x = Math.max(-rm.width / 2 + 0.75, Math.min(rm.width / 2 - 0.75, Math.round((fHits[0].point.x - rm.rx) * 5) / 5));
+      moveState.z = Math.round((-rm.depth / 2 + 0.12) * 10) / 10;
+      moveState.y = 2.0;
+    } else {
+      moveState.x = Math.round((fHits[0].point.x - rm.rx) * 5) / 5;
+      moveState.z = Math.round((fHits[0].point.z - rm.rz) * 5) / 5;
+      moveState.y = 0;
+    }
+    syncGhostPosition();
+    triggerMoveValidation();
+  }
+
+  function rotateActiveItem() {
+    if (!moveState) return;
+    moveState.rotY = (moveState.rotY + 90) % 360;
+    syncGhostPosition();
+    triggerMoveValidation();
+  }
+
+  async function commitActiveMove() {
+    if (!moveState || !moveState.targetRoomId) return;
+    const stRef = moveState;
+    try {
+      const val = await api("/api/gui/layout/item/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_kind: stRef.itemKind,
+          item_id: stRef.itemId,
+          target_room_id: stRef.targetRoomId,
+          model_id: stRef.modelId,
+          x: stRef.x,
+          y: stRef.y,
+          z: stRef.z,
+          rot_y: stRef.rotY,
+          support_id: stRef.supportId
+        })
+      });
+      if (!val.valid) {
+        stRef.valid = false;
+        stRef.reason = val.reason || "Geçersiz yerleştirme.";
+        syncGhostPosition();
+        return;
+      }
+      if (stRef.mode === "place") {
+        await api("/api/gui/layout/item/place", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room_id: stRef.targetRoomId,
+            model_id: stRef.modelId,
+            material: stRef.material,
+            x: stRef.x,
+            y: val.y !== undefined ? val.y : stRef.y,
+            z: stRef.z,
+            rot_y: stRef.rotY,
+            support_id: stRef.supportId,
+            actor: state.actor
+          })
+        });
+      } else {
+        await api("/api/gui/layout/item/move", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            item_kind: stRef.itemKind,
+            item_id: stRef.itemId,
+            target_room_id: stRef.targetRoomId,
+            x: stRef.x,
+            y: val.y !== undefined ? val.y : stRef.y,
+            z: stRef.z,
+            rot_y: stRef.rotY,
+            support_id: stRef.supportId,
+            actor: state.actor
+          })
+        });
+      }
+      cleanupMoveGhost();
+      editMode = null;
+      if (editBanner) editBanner.style.display = "none";
+      render3DTwin();
+    } catch (err) {
+      stRef.valid = false;
+      stRef.reason = err.message;
+      syncGhostPosition();
+    }
+  }
+
+  if (hudEditMove) hudEditMove.onclick = () => {
+    if (editMode === "move") cancelEditMode();
+    else startMoveMode();
+  };
+  if (hudRotateBtn) hudRotateBtn.onclick = rotateActiveItem;
+
   // WebXR VR Headset toggle
   let activeXRSession = null;
   btnVr.onclick = async () => {
@@ -1644,6 +1968,8 @@ async function render3DTwin() {
     if (k === "m") document.getElementById("exit-3d-btn").click();
     if (k === "v") setCamMode(camMode === "tps" ? "fps" : "tps");
     if (k === "u") setCamMode(camMode === "topdown" ? "fps" : "topdown");
+    if (k === "x") { if (editMode === "move") cancelEditMode(); else startMoveMode(); }
+    if (k === "r" && editMode === "move" && moveState) rotateActiveItem();
     if (k === "f") document.getElementById("btn-fullscreen-3d").click();
     if (k === "t") document.getElementById("btn-teleport-3d").click();
     if (k === "b") document.getElementById("btn-decor-3d").click();
@@ -1809,6 +2135,11 @@ async function render3DTwin() {
       return;
     }
 
+    if (editMode === "move" && moveState && !dragging) {
+      updateMovePreviewAtPointer(e);
+      return;
+    }
+
     if (dragging) {
       moved = true;
       if (camMode === "topdown") {
@@ -1853,6 +2184,14 @@ async function render3DTwin() {
   };
   const onClick = (e) => {
     if (moved) return;
+    if (editMode === "move") {
+      if (!moveState) {
+        pickMovableFromRay(pointerToRay(e));
+      } else {
+        commitActiveMove();
+      }
+      return;
+    }
     if (editMode) return;
     const rc = pointerToRay(e);
     const hits = rc.intersectObjects(clickTargets);
@@ -1860,6 +2199,12 @@ async function render3DTwin() {
       openTarget(hits[0].object);
     } else if (!vmPointerFallback && camMode === "fps" && document.pointerLockElement !== dom && dom.requestPointerLock) {
       dom.requestPointerLock();
+    }
+  };
+  const onContextMenu = (e) => {
+    if (editMode) {
+      e.preventDefault();
+      cancelEditMode();
     }
   };
 
@@ -1879,6 +2224,7 @@ async function render3DTwin() {
   dom.addEventListener("dblclick", onDblClick);
   dom.addEventListener("wheel", onWheel, { passive: false });
   dom.addEventListener("click", onClick);
+  dom.addEventListener("contextmenu", onContextMenu);
 
   function resolveXZ(nx, nz, py) {
     const rad = 0.35;
@@ -2211,6 +2557,8 @@ async function render3DTwin() {
 
   renderer.setAnimationLoop(animate);
   twinCleanup = () => {
+    clearTimeout(validateTimer);
+    clearTimeout(moveValidateTimer);
     renderer.setAnimationLoop(null);
     window.removeEventListener("resize", onResize);
     window.removeEventListener("keydown", onKeyDown);

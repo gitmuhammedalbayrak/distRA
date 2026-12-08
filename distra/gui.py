@@ -1095,6 +1095,42 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                     _, world_map = _build_world_map(kernel)
                     self._send_json(200, {"building_id": data["building_id"], "floorplan": fp, "world_map": world_map})
                     return
+                if self.path == "/api/gui/layout/item/validate":
+                    try:
+                        res = validate_item_placement(
+                            kernel,
+                            item_kind=data["item_kind"],
+                            target_room_id=data["target_room_id"],
+                            x=float(data.get("x", 0.0)),
+                            y=float(data.get("y", 0.0)),
+                            z=float(data.get("z", 0.0)),
+                            rot_y=float(data.get("rot_y", 0.0)),
+                            model_id=data.get("model_id"),
+                            item_id=data.get("item_id"),
+                            support_id=data.get("support_id"),
+                            auto_support=bool(data.get("auto_support", False)),
+                        )
+                        self._send_json(200, res)
+                    except SpatialLayoutError as exc:
+                        self._send_json(200, {"valid": False, "reason": str(exc)})
+                    return
+                if self.path == "/api/gui/layout/item/move":
+                    moved = move_item(
+                        kernel,
+                        item_kind=data["item_kind"],
+                        item_id=data["item_id"],
+                        target_room_id=data["target_room_id"],
+                        x=float(data.get("x", 0.0)),
+                        y=float(data.get("y", 0.0)),
+                        z=float(data.get("z", 0.0)),
+                        rot_y=float(data.get("rot_y", 0.0)),
+                        support_id=data.get("support_id"),
+                        auto_support=bool(data.get("auto_support", False)),
+                        actor=data.get("actor", "egemen"),
+                    )
+                    _, world_map = _build_world_map(kernel)
+                    self._send_json(200, {"item": moved, "world_map": world_map})
+                    return
                 self._send_json(404, {"error": "Not found"})
             except PermissionDeniedError as exc:
                 self._send_json(403, {"error": str(exc)})
