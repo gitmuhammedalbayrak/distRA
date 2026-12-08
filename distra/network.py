@@ -135,6 +135,89 @@ def _discover_public_places(kernel: DistraKernel, *, actor: str = "") -> list[di
     return places
 
 
+def _build_identity_payload(kernel: DistraKernel) -> dict[str, Any]:
+    countries = [c.to_dict() for c in kernel.list_children(None, NodeType.ULKE)]
+    lands = []
+    for c in countries:
+        lands.extend(a.to_dict() for a in kernel.list_children(c["id"], NodeType.ARAZI))
+    return {
+        "countries": countries,
+        "lands": lands,
+        "strict_acl": kernel.strict_acl,
+    }
+
+
+def _resolve_travel_target(
+    kernel: DistraKernel,
+    data: dict[str, Any],
+    *,
+    actor: str,
+) -> tuple[Node, Node]:
+    target_bldg: Node | None = None
+    target_room: Node | None = None
+
+    if data.get("target_path"):
+        resolved = kernel.resolve_path(str(data["target_path"]))
+        if resolved.node_type == NodeType.ODA:
+            target_room = resolved
+            target_bldg = kernel.find_parent_building(resolved.id)
+        elif resolved.node_type in (NodeType.BINA, NodeType.SARAY):
+            target_bldg = resolved
+        else:
+            target_bldg = kernel.find_parent_building(resolved.id)
+    elif data.get("target_building_id"):
+        target_bldg = kernel.get_node(str(data["target_building_id"]))
+    elif data.get("target_bina"):
+        want_b = str(data["target_bina"]).strip()
+        all_bldgs = kernel.list_nodes_by_type(NodeType.BINA) + kernel.list_nodes_by_type(NodeType.SARAY)
+        target_bldg = next((b for b in all_bldgs if b.id == want_b or b.name == want_b), None)
+        if target_bldg is None:
+            raise PermissionDeniedError(f"Hedef bina bulunamadı: {want_b}")
+    else:
+        open_places = _discover_public_places(kernel, actor=actor)
+        if open_places:
+            target_bldg = kernel.get_node(open_places[0]["id"])
+        else:
+            b_list = kernel.list_nodes_by_type(NodeType.BINA) + kernel.list_nodes_by_type(NodeType.SARAY)
+            if b_list:
+                target_bldg = b_list[0]
+
+    if target_bldg is None:
+        raise PermissionDeniedError("Giriş yapılabilecek hedef bina bulunamadı.")
+
+    if target_room is None and data.get("target_oda"):
+        want_r = str(data["target_oda"]).strip()
+        for fl in kernel.list_children(target_bldg.id, NodeType.KAT):
+            for rm in kernel.list_children(fl.id, NodeType.ODA):
+                if rm.id == want_r or rm.name == want_r:
+                    target_room = rm
+                    break
+            if target_room is not None:
+                break
+        if target_room is None:
+            raise PermissionDeniedError(f"Hedef binada '{want_r}' odası bulunamadı.")
+
+    if target_room is None:
+        target_room = _pick_arrival_room(kernel, target_bldg)
+    if target_room is None:
+        raise PermissionDeniedError("Hedef binada giriş yapılacak oda bulunamadı.")
+    return target_bldg, target_room
+
+
+def _enforce_venue_entry(kernel: DistraKernel, target_bldg: Node, target_room: Node, *, actor: str) -> None:
+    prof = (target_bldg.metadata or {}).get("public_profile")
+    if isinstance(prof, dict):
+        acc = str(prof.get("access", "closed"))
+        if actor in (prof.get("banned_actors") or []) and actor != target_bldg.owner:
+            raise PermissionDeniedError(f"'{actor}' bu mekândan yasaklı.")
+        if acc == "closed" and actor != target_bldg.owner:
+            raise PermissionDeniedError("Bu mekân şu anda ziyarete kapalı.")
+        if acc == "invited" and actor != target_bldg.owner and actor not in (prof.get("invited_actors") or []):
+            raise PermissionDeniedError("Bu mekân yalnızca davetli ziyaretçilere açık.")
+    if kernel.strict_acl:
+        kernel.require_room_access(actor, target_room.id)
+
+
 def _make_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
     auth = NetworkAuth(kernel.root_dir)
 
@@ -242,48 +325,8 @@ def _make_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                     if not actor:
                         raise ValueError("actor gerekli")
                     origin_land = str(data.get("origin_land") or "")
-                    target_bldg: Node | None = None
-                    target_room: Node | None = None
-
-                    if data.get("target_path"):
-                        resolved = kernel.resolve_path(str(data["target_path"]))
-                        if resolved.node_type == NodeType.ODA:
-                            target_room = resolved
-                            target_bldg = kernel.find_parent_building(resolved.id)
-                        elif resolved.node_type in (NodeType.BINA, NodeType.SARAY):
-                            target_bldg = resolved
-                        else:
-                            target_bldg = kernel.find_parent_building(resolved.id)
-                    elif data.get("target_building_id"):
-                        target_bldg = kernel.get_node(str(data["target_building_id"]))
-                    else:
-                        open_places = _discover_public_places(kernel, actor=actor)
-                        if open_places:
-                            target_bldg = kernel.get_node(open_places[0]["id"])
-                        else:
-                            b_list = kernel.list_nodes_by_type(NodeType.BINA) + kernel.list_nodes_by_type(NodeType.SARAY)
-                            if b_list:
-                                target_bldg = b_list[0]
-
-                    if target_bldg is None:
-                        raise PermissionDeniedError("Giriş yapılabilecek hedef bina bulunamadı.")
-                    if target_room is None:
-                        target_room = _pick_arrival_room(kernel, target_bldg)
-                    if target_room is None:
-                        raise PermissionDeniedError("Hedef binada giriş yapılacak oda bulunamadı.")
-
-                    # Public profile gatekeeping + strict ACL room entry check
-                    prof = (target_bldg.metadata or {}).get("public_profile")
-                    if isinstance(prof, dict):
-                        acc = str(prof.get("access", "closed"))
-                        if actor in (prof.get("banned_actors") or []) and actor != target_bldg.owner:
-                            raise PermissionDeniedError(f"'{actor}' bu mekândan yasaklı.")
-                        if acc == "closed" and actor != target_bldg.owner:
-                            raise PermissionDeniedError("Bu mekân şu anda ziyarete kapalı.")
-                        if acc == "invited" and actor != target_bldg.owner and actor not in (prof.get("invited_actors") or []):
-                            raise PermissionDeniedError("Bu mekân yalnızca davetli ziyaretçilere açık.")
-                    if kernel.strict_acl:
-                        kernel.require_room_access(actor, target_room.id)
+                    target_bldg, target_room = _resolve_travel_target(kernel, data, actor=actor)
+                    _enforce_venue_entry(kernel, target_bldg, target_room, actor=actor)
 
                     token = auth.issue_visitor_token(
                         actor,
@@ -298,6 +341,55 @@ def _make_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         "arrival_room_id": target_room.id,
                         "arrival_path": kernel.format_path(target_room.id),
                     })
+                    return
+
+                if self.path == "/api/v1/travel/arrive":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or str(data.get("actor") or "").strip()
+                    if not actor:
+                        raise ValueError("actor gerekli")
+                    vehicle = str(data.get("vehicle") or "otobus")
+                    target_bldg, target_room = _resolve_travel_target(kernel, data, actor=actor)
+                    _enforce_venue_entry(kernel, target_bldg, target_room, actor=actor)
+                    session = kernel.join_room(
+                        target_room.id,
+                        actor=actor,
+                        actor_kind="visitor",
+                        masa_name=None,
+                        create_masa=False,
+                    )
+                    self._send_json(200, {
+                        "arrived": True,
+                        "vehicle": vehicle,
+                        "actor": actor,
+                        "identity": _build_identity_payload(kernel),
+                        "bina": target_bldg.to_dict(),
+                        "oda": {**target_room.to_dict(), "path": kernel.format_path(target_room.id)},
+                        "session": session.to_dict(),
+                        "places": _discover_public_places(kernel, actor=actor),
+                    })
+                    return
+
+                if self.path == "/api/v1/travel/depart":
+                    claims = self._authenticate(required_if_strict=False)
+                    actor = (claims or {}).get("actor") or str(data.get("actor") or "").strip()
+                    if not actor:
+                        raise ValueError("actor gerekli")
+                    oda_id = str(data.get("oda_id") or "").strip()
+                    if oda_id:
+                        kernel.leave_room(oda_id, actor)
+                    else:
+                        conn = kernel._connect_readonly()
+                        try:
+                            rows = conn.execute(
+                                "SELECT DISTINCT oda_id FROM sessions WHERE actor = ? AND actor_kind = 'visitor' AND status = 'active'",
+                                (actor,),
+                            ).fetchall()
+                        finally:
+                            conn.close()
+                        for r in rows:
+                            kernel.leave_room(r["oda_id"], actor)
+                    self._send_json(200, {"ok": True, "actor": actor, "oda_id": oda_id or None})
                     return
 
                 if self.path == "/api/v1/evrak/receive":
@@ -413,15 +505,60 @@ class DistraNetClient:
         origin_land: str = "",
         target_building_id: str | None = None,
         target_path: str | None = None,
+        target_bina: str | None = None,
+        target_oda: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"actor": actor, "origin_land": origin_land}
         if target_building_id:
             payload["target_building_id"] = target_building_id
         if target_path:
             payload["target_path"] = target_path
+        if target_bina:
+            payload["target_bina"] = target_bina
+        if target_oda:
+            payload["target_oda"] = target_oda
         res = self._post("/api/v1/auth/visitor", payload)
         self.token = res.get("token")
         return res
+
+    def travel_arrive(
+        self,
+        *,
+        actor: str,
+        vehicle: str = "otobus",
+        target_bina: str | None = None,
+        target_oda: str | None = None,
+        target_path: str | None = None,
+        target_building_id: str | None = None,
+        origin_ulke: str = "",
+        origin_arazi: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "actor": actor,
+            "vehicle": vehicle,
+            "origin_ulke": origin_ulke,
+            "origin_arazi": origin_arazi,
+        }
+        if target_bina:
+            payload["target_bina"] = target_bina
+        if target_oda:
+            payload["target_oda"] = target_oda
+        if target_path:
+            payload["target_path"] = target_path
+        if target_building_id:
+            payload["target_building_id"] = target_building_id
+        return self._post("/api/v1/travel/arrive", payload)
+
+    def travel_depart(
+        self,
+        *,
+        actor: str,
+        oda_id: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"actor": actor}
+        if oda_id:
+            payload["oda_id"] = oda_id
+        return self._post("/api/v1/travel/depart", payload)
 
     def ls(self, path: str = "/") -> list[dict[str, Any]]:
         encoded = urllib.parse.quote(path, safe="/")

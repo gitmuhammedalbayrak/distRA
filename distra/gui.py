@@ -22,8 +22,19 @@ from typing import Any
 
 from .kernel import DistraKernel, KernelError, PermissionDeniedError
 from .medicavet_team import MEDICAVET_ROLES, ensure_medicavet_building
+from .network import NetworkError
 from .ollama_agent import OllamaError, generate_with_provider, run_ollama_agent
 from .ontology import NodeType, OntologyError, Role
+from .travel import (
+    VEHICLE_TYPES,
+    add_route,
+    delete_route,
+    embark_travel,
+    get_travel_state,
+    list_routes_with_status,
+    remote_ls,
+    return_from_travel,
+)
 from .paper import (
     PaperError,
     add_page,
@@ -481,6 +492,28 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         raise ValueError("building_id gerekli")
                     self._send_json(200, {"building_id": building_id, "floorplan": get_building_floorplan(kernel, building_id)})
                 except (KernelError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if req_path == "/api/gui/travel/routes":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                probe = qs.get("probe", ["1"])[0] != "0"
+                self._send_json(200, {
+                    "routes": list_routes_with_status(kernel, check_status=probe),
+                    "vehicles": VEHICLE_TYPES,
+                    "state": get_travel_state(kernel),
+                })
+                return
+
+            if req_path == "/api/gui/travel/remote-ls":
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    target_path = qs.get("path", ["/"])[0]
+                    self._send_json(200, remote_ls(kernel, path=target_path))
+                except NetworkError as exc:
+                    code = exc.status_code if exc.status_code in (401, 403) else 502
+                    self._send_json(code, {"error": str(exc)})
+                except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
                 return
 
@@ -1131,9 +1164,48 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                     _, world_map = _build_world_map(kernel)
                     self._send_json(200, {"item": moved, "world_map": world_map})
                     return
+                if self.path == "/api/gui/travel/routes":
+                    if data.get("action") == "delete":
+                        deleted = delete_route(kernel, data["route_id"])
+                        self._send_json(200, {
+                            "deleted": deleted,
+                            "routes": list_routes_with_status(kernel, check_status=False),
+                        })
+                        return
+                    route = add_route(
+                        kernel,
+                        name=data["name"],
+                        endpoint=data["endpoint"],
+                        vehicle=data.get("vehicle", "otobus"),
+                        to_ulke=data.get("to_ulke", ""),
+                        to_arazi=data.get("to_arazi", ""),
+                        target_bina=data.get("target_bina", ""),
+                        target_oda=data.get("target_oda", ""),
+                        route_id=data.get("route_id"),
+                    )
+                    self._send_json(200, {"route": route, "routes": list_routes_with_status(kernel, check_status=False)})
+                    return
+                if self.path == "/api/gui/travel/embark":
+                    res = embark_travel(
+                        kernel,
+                        data["route_id"],
+                        actor=data.get("actor", "egemen"),
+                        vehicle=data.get("vehicle"),
+                        target_bina=data.get("target_bina", ""),
+                        target_oda=data.get("target_oda", ""),
+                    )
+                    self._send_json(200, res)
+                    return
+                if self.path == "/api/gui/travel/return":
+                    res = return_from_travel(kernel)
+                    self._send_json(200, res)
+                    return
                 self._send_json(404, {"error": "Not found"})
             except PermissionDeniedError as exc:
                 self._send_json(403, {"error": str(exc)})
+            except NetworkError as exc:
+                code = exc.status_code if exc.status_code in (401, 403) else 502
+                self._send_json(code, {"error": str(exc)})
             except (KernelError, OntologyError, OllamaError, KeyError, ValueError) as exc:
                 self._send_json(400, {"error": str(exc)})
             except Exception as exc:
