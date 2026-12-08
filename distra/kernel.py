@@ -605,6 +605,37 @@ class DistraKernel:
         finally:
             conn.close()
 
+    def list_nodes_by_type(
+        self, node_type: NodeType, *, ancestor_id: str | None = None
+    ) -> list[Node]:
+        """Return all nodes matching `node_type`, optionally scoped under `ancestor_id`."""
+        conn = self._connect_readonly()
+        try:
+            if ancestor_id is None:
+                rows = conn.execute(
+                    "SELECT * FROM nodes WHERE node_type = ? ORDER BY created_at, name",
+                    (node_type.value,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    WITH RECURSIVE sub(id) AS (
+                        SELECT id FROM nodes WHERE id = ?
+                        UNION ALL
+                        SELECT n.id FROM nodes n
+                        JOIN sub s ON n.parent_id = s.id
+                    )
+                    SELECT n.* FROM nodes n
+                    JOIN sub s ON n.id = s.id
+                    WHERE n.node_type = ?
+                    ORDER BY n.created_at, n.name
+                    """,
+                    (ancestor_id, node_type.value),
+                ).fetchall()
+            return [_row_to_node(r) for r in rows]
+        finally:
+            conn.close()
+
     def get_ancestors(self, node_id: str) -> list[Node]:
         """Return path from root (Ulke) down to `node_id`."""
         chain: list[Node] = []
@@ -724,6 +755,41 @@ class DistraKernel:
             assert updated is not None
             return _row_to_node(updated)
 
+    def update_node_metadata(
+        self,
+        node_id: str,
+        patch: dict[str, Any],
+        *,
+        actor: str | None = None,
+        merge: bool = True,
+    ) -> Node:
+        """Update or merge JSON metadata on a node while enforcing ACL."""
+        if self.strict_acl and actor is not None:
+            self.require_write_access(actor, node_id)
+
+        with self._tx() as conn:
+            row = conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
+            if row is None:
+                raise KernelError(f"Güncellenecek düğüm bulunamadı: {node_id}")
+            current_meta = json.loads(row["metadata"]) if merge else {}
+            if not isinstance(current_meta, dict):
+                current_meta = {}
+            new_meta = {**current_meta, **patch} if merge else dict(patch)
+            conn.execute(
+                "UPDATE nodes SET metadata = ? WHERE id = ?",
+                (json.dumps(new_meta, ensure_ascii=False), node_id),
+            )
+            self._audit(
+                conn,
+                actor or row["owner"],
+                "update_metadata",
+                node_id,
+                f"{row['node_type']}:{row['name']}",
+            )
+            updated = conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
+            assert updated is not None
+            return _row_to_node(updated)
+
     def move_node(self, node_id: str, new_parent_id: str) -> Node:
         """Move a node to a new parent while enforcing all spatial invariants."""
         with self._tx() as conn:
@@ -823,27 +889,33 @@ class DistraKernel:
         content: str,
         *,
         owner: str,
+        metadata: dict[str, Any] | None = None,
     ) -> Node:
         """Create or update an Evrak inside a Dosya or directly on a Masa."""
         parent = self.get_node(parent_id)
         validate_containment(NodeType.EVRAK, parent.node_type)
 
+        byte_len = len(content.encode("utf-8"))
         existing = self.get_child_by_name(parent_id, name, NodeType.EVRAK)
         if existing is None:
+            init_meta = {**(metadata or {}), "bytes": byte_len}
             evrak_node = self.create_node(
                 NodeType.EVRAK,
                 name,
                 owner=owner,
                 parent_id=parent_id,
-                metadata={"bytes": len(content.encode("utf-8"))},
+                metadata=init_meta,
             )
         else:
+            if self.strict_acl:
+                self.require_write_access(owner, existing.id)
             evrak_node = existing
+            merged_meta = {**existing.metadata, **(metadata or {}), "bytes": byte_len}
             with self._tx() as conn:
                 conn.execute(
                     "UPDATE nodes SET metadata = ? WHERE id = ?",
                     (
-                        json.dumps({"bytes": len(content.encode("utf-8"))}),
+                        json.dumps(merged_meta, ensure_ascii=False),
                         evrak_node.id,
                     ),
                 )

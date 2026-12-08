@@ -15,9 +15,10 @@ from typing import Any, TextIO
 
 from .kernel import DistraKernel, KernelError
 from .ontology import NodeType, OntologyError, Role
+from .paper import add_suggestion, parse_paper_doc, read_paper_doc
 
 SERVER_NAME = "distra-mcp"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.4.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS: list[dict[str, Any]] = [
@@ -108,6 +109,35 @@ TOOLS: list[dict[str, Any]] = [
                 "evrak_path": {"type": "string"},
             },
             "required": ["evrak_path"],
+        },
+    },
+    {
+        "name": "distra_paper_read",
+        "description": "Read a paper-native structured Evrak (Table Notebook, Notebook, Book, etc.) with totals and pending suggestions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "evrak_path": {"type": "string"},
+            },
+            "required": ["evrak_path"],
+        },
+    },
+    {
+        "name": "distra_paper_suggest",
+        "description": "Leave a non-destructive margin note or cell change suggestion on a paper document without modifying source cells.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "evrak_path": {"type": "string"},
+                "actor": {"type": "string"},
+                "page_no": {"type": "integer", "default": 1},
+                "note": {"type": "string"},
+                "row_id": {"type": "string"},
+                "col_key": {"type": "string"},
+                "proposed_value": {},
+                "kind": {"type": "string", "enum": ["cell_suggestion", "margin_note"], "default": "cell_suggestion"},
+            },
+            "required": ["evrak_path", "actor", "note"],
         },
     },
     {
@@ -224,6 +254,29 @@ class DistraMCPServer:
         if name == "distra_read_evrak":
             evrak = self.kernel.resolve_path(args["evrak_path"])
             return {"evrak": evrak.to_dict(), "content": self.kernel.read_evrak(evrak.id)}
+
+        if name == "distra_paper_read":
+            evrak = self.kernel.resolve_path(args["evrak_path"])
+            raw = self.kernel.read_evrak(evrak.id)
+            parsed = parse_paper_doc(raw)
+            if parsed is None:
+                return {"evrak": evrak.to_dict(), "paper": None, "content": raw}
+            return {"evrak": evrak.to_dict(), "paper": read_paper_doc(self.kernel, evrak.id)}
+
+        if name == "distra_paper_suggest":
+            evrak = self.kernel.resolve_path(args["evrak_path"])
+            doc = add_suggestion(
+                self.kernel,
+                evrak.id,
+                actor=args["actor"],
+                page_no=int(args.get("page_no", 1)),
+                note=args["note"],
+                row_id=args.get("row_id"),
+                col_key=args.get("col_key"),
+                proposed_value=args.get("proposed_value"),
+                kind=args.get("kind", "cell_suggestion"),
+            )
+            return {"evrak": evrak.to_dict(), "paper": doc}
 
         if name == "distra_post_board":
             oda = self.kernel.resolve_path(args["oda_path"])

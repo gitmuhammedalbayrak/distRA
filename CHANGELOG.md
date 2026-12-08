@@ -2,6 +2,16 @@
 
 All notable changes to **distRA** are documented in this file.
 
+## [0.4.0] - 2026-12-07
+
+### Added
+- **Interactive Shell Tab Completion (#4)**: Added `complete_gir`/`cd`, `complete_bak`/`ls`, `complete_harita`/`tree`, `complete_evrak_oku`, `complete_yeni`/`allowed`, `complete_sil`/`rm`, `complete_tasi`/`mv`, and `complete_evrak_yaz` with spatial hierarchy validation in `distra/shell.py`.
+- **Modular Web Desktop & Node Metadata API (#15)**: Extracted `distra/web/` (`index.html`, `app.css`, `js/desktop.js`, `js/world3d.js`, `js/staff.js`, `js/paper.js`) from `distra/gui.py` with path-traversal-guarded `/web/` asset serving and `list_nodes_by_type` / `update_node_metadata` APIs in `distra/kernel.py`.
+- **Table Notebook & AI Margin Suggestions (#5)**: Added `distra.paper.v1` structured `table_notebook` with page totals, non-destructive `add_suggestion`/`resolve_suggestion` review flow under `strict_acl`, MCP tools (`distra_paper_read`, `distra_paper_suggest`), Ollama tools, and Web GUI editor.
+- **Notebooks, Mixed Pages, Sheets & Book Reader (#6)**: Added spiral/bound notebooks (`A4`/`A5`/`A6`, `lined`/`blank`/`table` pages), standalone single sheets, and multi-chapter book reader (`create_notebook`, `create_sheet`, `create_book`, `update_page_content`).
+- **Correspondence: Letters, Sealed Envelopes, Postcards & Delivery (#7)**: Added structured `letter`, sealable/redacted `envelope` (HTTP 403 for unauthorized seal opening), two-sided `postcard`, and isolated `deliver_correspondence` copies.
+- **Official Documents & CSV/Excel Table Import-Export (#16)**: Added `petition` (Dilekçe), `minutes` (Tutanak), and `checklist` (Kontrol Föyü) alongside pure-stdlib CSV and OOXML `.xlsx` export/import endpoints (`GET /api/gui/paper/export`, `POST /api/gui/paper/import-csv`, `POST /api/gui/paper/import-xlsx`).
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

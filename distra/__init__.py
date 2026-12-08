@@ -24,4 +24,8 @@ __all__ = [
     "Role",
     "RoomMessage",
     "Session",
+    "__version__",
 ]
+
+__version__ = "0.4.0"
+

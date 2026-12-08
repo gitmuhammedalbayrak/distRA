@@ -63,7 +63,27 @@ class DistraShell(cmd.Cmd):
             if roots:
                 self.current_id = roots[0].id
 
+        self._old_completer_delims: str | None = None
         self._refresh_prompt()
+
+    def preloop(self) -> None:
+        try:
+            import readline
+
+            self._old_completer_delims = readline.get_completer_delims()
+            readline.set_completer_delims(" \t\n")
+        except ImportError:
+            pass
+
+    def postloop(self) -> None:
+        if self._old_completer_delims is not None:
+            try:
+                import readline
+
+                readline.set_completer_delims(self._old_completer_delims)
+            except ImportError:
+                pass
+            self._old_completer_delims = None
 
     def _refresh_prompt(self) -> None:
         if self.current_id is None:
@@ -79,6 +99,77 @@ class DistraShell(cmd.Cmd):
         except (KernelError, OntologyError) as exc:
             print(f"[HATA] {exc}")
             return None
+
+    def _extract_raw_token(self, line: str, endidx: int) -> str:
+        prefix = line[:endidx]
+        if not prefix or prefix[-1].isspace():
+            return ""
+        # Scan backwards to the last unquoted whitespace so paths with '/', '-', ':' stay intact.
+        idx = len(prefix)
+        while idx > 0 and not prefix[idx - 1].isspace():
+            idx -= 1
+        return prefix[idx:]
+
+    def _complete_spatial_path(
+        self,
+        text: str,
+        line: str,
+        _begidx: int,
+        endidx: int,
+        *,
+        allowed_types: set[NodeType] | None = None,
+        mark_containers_for_evrak: bool = False,
+        include_nav: bool = True,
+    ) -> list[str]:
+        raw_token = self._extract_raw_token(line, endidx)
+        consumed = max(0, len(raw_token) - len(text))
+
+        if "/" in raw_token:
+            dir_part, leaf_prefix = raw_token.rsplit("/", 1)
+            try:
+                if dir_part == "":
+                    parent_id: str | None = None
+                else:
+                    parent_id = self.kernel.resolve_path(dir_part, self.current_id).id
+            except (KernelError, OntologyError):
+                return []
+            prefix_base = f"{dir_part}/"
+        else:
+            leaf_prefix = raw_token
+            parent_id = self.current_id
+            prefix_base = ""
+
+        try:
+            children = self.kernel.list_children(parent_id)
+        except (KernelError, OntologyError):
+            return []
+
+        type_filter: str | None = None
+        name_prefix = leaf_prefix
+        if ":" in leaf_prefix:
+            type_filter, name_prefix = leaf_prefix.split(":", 1)
+
+        candidates: list[str] = []
+        for child in children:
+            if type_filter is not None and child.node_type.value != type_filter:
+                continue
+            if not child.name.startswith(name_prefix):
+                continue
+            if allowed_types is not None and child.node_type not in allowed_types:
+                continue
+
+            leaf_out = f"{type_filter}:{child.name}" if type_filter is not None else child.name
+            if mark_containers_for_evrak and child.node_type != NodeType.EVRAK:
+                leaf_out = f"{leaf_out}/"
+            full_candidate = f"{prefix_base}{leaf_out}"
+            candidates.append(full_candidate[consumed:])
+
+        if include_nav and not prefix_base and type_filter is None:
+            for special in ("..", "/"):
+                if special.startswith(leaf_prefix):
+                    candidates.append(special[consumed:])
+
+        return sorted(dict.fromkeys(candidates))
 
     # ------------------------------------------------------------------
     # Navigation & Inspection
@@ -436,6 +527,112 @@ class DistraShell(cmd.Cmd):
     do_exit = do_cikis
     do_quit = do_cikis
     do_EOF = do_cikis
+
+    # ------------------------------------------------------------------
+    # Readline Tab-Completion (#4)
+    # ------------------------------------------------------------------
+    def _arg_index(self, line: str, endidx: int) -> int:
+        """Return 0-based argument index being completed (0 = first arg after command)."""
+        prefix = line[:endidx]
+        if not prefix.strip():
+            return 0
+        parts = prefix.split()
+        if prefix[-1].isspace():
+            return max(0, len(parts) - 1)
+        return max(0, len(parts) - 2)
+
+    def complete_gir(
+        self, text: str, line: str, begidx: int, endidx: int
+    ) -> list[str]:
+        if self._arg_index(line, endidx) > 0:
+            return []
+        non_leaf = {t for t in NodeType if t != NodeType.EVRAK}
+        return self._complete_spatial_path(
+            text, line, begidx, endidx, allowed_types=non_leaf, include_nav=True
+        )
+
+    complete_cd = complete_gir
+
+    def complete_bak(
+        self, text: str, line: str, begidx: int, endidx: int
+    ) -> list[str]:
+        if self._arg_index(line, endidx) > 0:
+            return []
+        return self._complete_spatial_path(
+            text, line, begidx, endidx, allowed_types=None, include_nav=True
+        )
+
+    complete_ls = complete_bak
+
+    def complete_evrak_oku(
+        self, text: str, line: str, begidx: int, endidx: int
+    ) -> list[str]:
+        if self._arg_index(line, endidx) > 0:
+            return []
+        return self._complete_spatial_path(
+            text,
+            line,
+            begidx,
+            endidx,
+            allowed_types=None,
+            mark_containers_for_evrak=True,
+            include_nav=False,
+        )
+
+    def complete_harita(
+        self, text: str, line: str, begidx: int, endidx: int
+    ) -> list[str]:
+        if self._arg_index(line, endidx) > 0:
+            return []
+        return self._complete_spatial_path(
+            text, line, begidx, endidx, allowed_types=None, include_nav=True
+        )
+
+    complete_tree = complete_harita
+
+    def complete_yeni(
+        self, text: str, line: str, begidx: int, endidx: int
+    ) -> list[str]:
+        if self._arg_index(line, endidx) > 0:
+            return []
+        return self._complete_spatial_path(
+            text, line, begidx, endidx, allowed_types=None, include_nav=True
+        )
+
+    complete_allowed = complete_yeni
+
+    def complete_sil(
+        self, text: str, line: str, begidx: int, endidx: int
+    ) -> list[str]:
+        if self._arg_index(line, endidx) > 0:
+            return []
+        return self._complete_spatial_path(
+            text, line, begidx, endidx, allowed_types=None, include_nav=False
+        )
+
+    complete_rm = complete_sil
+
+    def complete_tasi(
+        self, text: str, line: str, begidx: int, endidx: int
+    ) -> list[str]:
+        if self._arg_index(line, endidx) > 1:
+            return []
+        return self._complete_spatial_path(
+            text, line, begidx, endidx, allowed_types=None, include_nav=False
+        )
+
+    complete_mv = complete_tasi
+
+    def complete_evrak_yaz(
+        self, text: str, line: str, begidx: int, endidx: int
+    ) -> list[str]:
+        if self._arg_index(line, endidx) != 0:
+            return []
+        non_leaf = {t for t in NodeType if t != NodeType.EVRAK}
+        return self._complete_spatial_path(
+            text, line, begidx, endidx, allowed_types=non_leaf, include_nav=False
+        )
+
 
 
 # ----------------------------------------------------------------------

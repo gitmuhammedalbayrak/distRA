@@ -137,6 +137,39 @@ OLLAMA_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "distra_paper_read",
+            "description": "Read a structured paper document (Table Notebook, Notebook, Book) with page totals and suggestions.",
+            "parameters": {
+                "type": "object",
+                "properties": {"evrak_path": {"type": "string"}},
+                "required": ["evrak_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "distra_paper_suggest",
+            "description": "Leave a non-destructive margin note or cell suggestion on a paper document without modifying source cells.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "evrak_path": {"type": "string"},
+                    "actor": {"type": "string"},
+                    "page_no": {"type": "integer"},
+                    "note": {"type": "string"},
+                    "row_id": {"type": "string"},
+                    "col_key": {"type": "string"},
+                    "proposed_value": {"type": "string"},
+                    "kind": {"type": "string", "enum": ["cell_suggestion", "margin_note"]},
+                },
+                "required": ["evrak_path", "actor", "note"],
+            },
+        },
+    },
 ]
 
 

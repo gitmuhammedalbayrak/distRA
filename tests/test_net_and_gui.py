@@ -217,8 +217,37 @@ class TestDistraNetworkAndGUI(unittest.TestCase):
             with urllib.request.urlopen(del_req) as resp:
                 deleted = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(deleted["deleted"], 1)
+
+            # Static modular web assets (#15)
+            for asset_path, expected_snippet in [
+                ("/web/app.css", ".desk-surface"),
+                ("/web/js/desktop.js", "function switchTab"),
+                ("/web/js/world3d.js", "async function render3DTwin"),
+                ("/web/js/staff.js", "async function loadStaffView"),
+            ]:
+                with urllib.request.urlopen(f"{base}{asset_path}") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn(expected_snippet, resp.read().decode("utf-8"))
+
+            # Path-traversal protection on /web/*
+            with self.assertRaises(urllib.error.HTTPError) as ctx_trav:
+                urllib.request.urlopen(f"{base}/web/../kernel.py")
+            self.assertEqual(ctx_trav.exception.code, 404)
         finally:
             gui.stop()
+
+    def test_kernel_update_metadata_and_list_nodes_by_type(self) -> None:
+        masa = self.tr_world["masa"]
+        updated = self.tr_kernel.update_node_metadata(
+            masa.id, {"paper_theme": "oak", "x": 1.5}, actor="hakan"
+        )
+        self.assertEqual(updated.metadata["paper_theme"], "oak")
+        self.assertEqual(updated.metadata["role"], "main")
+
+        saray_id = self.tr_world["saray"].id
+        desks = self.tr_kernel.list_nodes_by_type(NodeType.MASA, ancestor_id=saray_id)
+        self.assertEqual(len(desks), 1)
+        self.assertEqual(desks[0].id, masa.id)
 
 
 if __name__ == "__main__":
