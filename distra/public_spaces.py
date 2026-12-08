@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
 from .ontology import NodeType, Role
+from .paper import parse_paper_doc
 from .realtime import RoomRealtimeHub
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 PUBLIC_ACCESS_MODES = ("open", "invited", "closed")
 MODERATION_ACTIONS = ("mute", "unmute", "kick", "unban", "invite", "uninvite")
@@ -307,3 +313,292 @@ def moderate_visitor(
         "public_profile": (updated.metadata or {}).get("public_profile", {}),
         "kicked_rooms": kicked_rooms,
     }
+
+
+def _collect_evrak_under(kernel: DistraKernel, parent_id: str) -> list[Node]:
+    found: list[Node] = []
+    for child in kernel.list_children(parent_id):
+        if child.node_type == NodeType.EVRAK:
+            found.append(child)
+        elif child.node_type not in (NodeType.KAT, NodeType.ODA):
+            found.extend(_collect_evrak_under(kernel, child.id))
+        else:
+            if not kernel.is_staff_only_room(child.id):
+                found.extend(_collect_evrak_under(kernel, child.id))
+    return found
+
+
+def create_library_venue(
+    kernel: DistraKernel,
+    *,
+    parent_id: str | None = None,
+    name: str = "kutuphane",
+    title: str = "Halk Kütüphanesi",
+    access: str = "open",
+    owner: str = "egemen",
+    invited_actors: list[str] | None = None,
+    description: str = "",
+) -> dict[str, Any]:
+    clean_access = (access or "open").strip().lower()
+    if clean_access not in PUBLIC_ACCESS_MODES:
+        raise ValueError(f"Geçersiz erişim modu: {access}")
+    parent = kernel.get_node(parent_id) if parent_id else _default_beylik(kernel)
+    if parent.node_type != NodeType.BEYLIK:
+        raise KernelError("Kütüphane binası yalnızca bir beylik içinde oluşturulabilir.")
+
+    bldg = kernel.ensure_node(NodeType.BINA, name.strip() or "kutuphane", owner=owner, parent_id=parent.id)
+    prof = {
+        "kind": "library",
+        "title": (title or name).strip(),
+        "access": clean_access,
+        "single_floor": False,
+        "invited_actors": [str(a).strip() for a in (invited_actors or []) if str(a).strip()],
+        "banned_actors": [],
+        "muted_actors": [],
+        "staff_actors": [owner],
+        "description": description or "Ülkeler arası salt-okunur yayın raflı halk kütüphanesi",
+    }
+    bldg = kernel.update_node_metadata(bldg.id, {"public_profile": prof}, actor=owner)
+
+    kat = kernel.ensure_node(NodeType.KAT, "kat-1", owner=owner, parent_id=bldg.id)
+    read_room = kernel.ensure_node(NodeType.ODA, "okuma-salonu", owner=owner, parent_id=kat.id)
+    shelf = kernel.ensure_node(NodeType.DOLAP, "yayin-raflari", owner=owner, parent_id=read_room.id)
+    shelf = kernel.update_node_metadata(shelf.id, {"published_shelf": True}, actor=owner)
+    folder = kernel.ensure_node(NodeType.DOSYA, "yayinlar", owner=owner, parent_id=shelf.id)
+
+    archive_room = kernel.ensure_node(NodeType.ODA, "ozel-arsiv", owner=owner, parent_id=kat.id)
+    archive_room = kernel.update_node_metadata(
+        archive_room.id,
+        {"staff_only": True, "private_archive": True},
+        actor=owner,
+    )
+
+    return {
+        "bina": bldg.to_dict(),
+        "kat": kat.to_dict(),
+        "okuma_salonu": read_room.to_dict(),
+        "yayin_raflari": shelf.to_dict(),
+        "yayinlar": folder.to_dict(),
+        "ozel_arsiv": archive_room.to_dict(),
+        "path": kernel.format_path(bldg.id),
+    }
+
+
+def _ensure_library_shelf_folder(kernel: DistraKernel, bldg: Node, *, actor: str) -> Node:
+    kat = kernel.ensure_node(NodeType.KAT, "kat-1", owner=bldg.owner, parent_id=bldg.id)
+    read_room = kernel.get_child_by_name(kat.id, "okuma-salonu", NodeType.ODA)
+    if read_room is None:
+        read_room = kernel.ensure_node(NodeType.ODA, "okuma-salonu", owner=actor, parent_id=kat.id)
+    shelf = kernel.get_child_by_name(read_room.id, "yayin-raflari", NodeType.DOLAP)
+    if shelf is None:
+        shelf = kernel.ensure_node(NodeType.DOLAP, "yayin-raflari", owner=actor, parent_id=read_room.id)
+        shelf = kernel.update_node_metadata(shelf.id, {"published_shelf": True}, actor=actor)
+    folder = kernel.get_child_by_name(shelf.id, "yayinlar", NodeType.DOSYA)
+    if folder is None:
+        folder = kernel.ensure_node(NodeType.DOSYA, "yayinlar", owner=actor, parent_id=shelf.id)
+    return folder
+
+
+def _book_summary(kernel: DistraKernel, ev: Node, bldg: Node, *, include_source: bool = False) -> dict[str, Any]:
+    meta = ev.metadata or {}
+    prof = (bldg.metadata or {}).get("public_profile") or {}
+    out: dict[str, Any] = {
+        "id": ev.id,
+        "name": ev.name,
+        "path": kernel.format_path(ev.id),
+        "building_id": bldg.id,
+        "building_name": bldg.name,
+        "building_title": prof.get("title", bldg.name),
+        "title": meta.get("title") or ev.name,
+        "author": meta.get("author") or ev.owner,
+        "subject": meta.get("subject") or "",
+        "published": bool(meta.get("published")),
+        "read_only": True,
+        "published_by": meta.get("published_by") or ev.owner,
+        "published_at": meta.get("published_at") or ev.created_at,
+    }
+    if include_source:
+        out["source_evrak_id"] = meta.get("source_evrak_id")
+    return out
+
+
+def publish_book(
+    kernel: DistraKernel,
+    library_building_id: str,
+    source_evrak_id: str,
+    *,
+    actor: str,
+    title: str | None = None,
+    author: str | None = None,
+    subject: str = "",
+    copy_name: str | None = None,
+) -> dict[str, Any]:
+    bldg = kernel.get_node(library_building_id)
+    _require_venue_manager(kernel, bldg, actor)
+    source = kernel.get_node(source_evrak_id)
+    if source.node_type != NodeType.EVRAK:
+        raise KernelError("Yalnızca bir 'evrak' kütüphane rafında yayımlanabilir.")
+    if kernel.strict_acl:
+        kernel.require_read_access(actor, source.id)
+
+    content = kernel.read_evrak(source.id)
+    parsed = parse_paper_doc(content)
+    parsed_title = parsed.get("title") if isinstance(parsed, dict) else ""
+    parsed_author = parsed.get("author") if isinstance(parsed, dict) else ""
+    parsed_subject = parsed.get("subject") if isinstance(parsed, dict) else ""
+
+    clean_title = (title or "").strip() or str(parsed_title or "").strip() or source.name.rsplit(".", 1)[0]
+    clean_author = (author or "").strip() or str(parsed_author or "").strip() or source.owner
+    clean_subject = (subject or "").strip() or str(parsed_subject or "").strip()
+
+    folder = _ensure_library_shelf_folder(kernel, bldg, actor=actor)
+    desired_name = (copy_name or source.name).strip()
+    existing_children = {c.name: c for c in kernel.list_children(folder.id, NodeType.EVRAK)}
+    final_name = desired_name
+    if final_name in existing_children and (existing_children[final_name].metadata or {}).get("source_evrak_id") != source.id:
+        stem, dot, ext = desired_name.partition(".")
+        idx = 2
+        while True:
+            cand = f"{stem}-{idx}.{ext}" if dot else f"{stem}-{idx}"
+            if cand not in existing_children:
+                final_name = cand
+                break
+            idx += 1
+
+    pub_meta = {
+        "published": True,
+        "read_only": True,
+        "source_evrak_id": source.id,
+        "library_building_id": bldg.id,
+        "title": clean_title,
+        "author": clean_author,
+        "subject": clean_subject,
+        "published_by": actor,
+        "published_at": _now_iso(),
+    }
+    pub_node = kernel.write_evrak(folder.id, final_name, content, owner=actor, metadata=pub_meta)
+    return {
+        "published": True,
+        "book": _book_summary(kernel, pub_node, bldg, include_source=True),
+        "source_evrak_id": source.id,
+    }
+
+
+def unpublish_book(
+    kernel: DistraKernel,
+    library_building_id: str,
+    published_evrak_id: str,
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    bldg = kernel.get_node(library_building_id)
+    _require_venue_manager(kernel, bldg, actor)
+    pub = kernel.get_node(published_evrak_id)
+    if pub.node_type != NodeType.EVRAK or not (pub.metadata or {}).get("published"):
+        raise KernelError("Belirtilen düğüm yayımlanmış bir kütüphane kopyası değil.")
+    parent_bldg = kernel.find_parent_building(pub.id)
+    if parent_bldg is None or parent_bldg.id != bldg.id:
+        raise KernelError("Bu yayımlanmış kopya belirtilen kütüphane binasına ait değil.")
+
+    source_id = (pub.metadata or {}).get("source_evrak_id")
+    deleted = kernel.delete_node(pub.id, actor=actor)
+    return {
+        "unpublished": True,
+        "published_evrak_id": published_evrak_id,
+        "source_evrak_id": source_id,
+        "deleted": deleted,
+    }
+
+
+def search_library_books(
+    kernel: DistraKernel,
+    *,
+    building_id: str | None = None,
+    query: str = "",
+    title: str = "",
+    author: str = "",
+    subject: str = "",
+    actor: str = "",
+) -> list[dict[str, Any]]:
+    visible_places = list_public_places(kernel, actor=actor, include_closed=False)
+    allowed_ids = [p["id"] for p in visible_places if p.get("kind") == "library"]
+    if building_id:
+        if building_id not in allowed_ids:
+            bldg = kernel.get_node(building_id)
+            prof = (bldg.metadata or {}).get("public_profile") or {}
+            if prof.get("kind") != "library" or (actor != bldg.owner):
+                return []
+            target_bldgs = [bldg]
+        else:
+            target_bldgs = [kernel.get_node(building_id)]
+    else:
+        target_bldgs = [kernel.get_node(bid) for bid in allowed_ids]
+
+    q_low = (query or "").strip().lower()
+    t_low = (title or "").strip().lower()
+    a_low = (author or "").strip().lower()
+    s_low = (subject or "").strip().lower()
+
+    results: list[dict[str, Any]] = []
+    for bldg in target_bldgs:
+        for rm in _all_rooms_in_building(kernel, bldg.id):
+            if kernel.is_staff_only_room(rm.id):
+                continue
+            for ev in _collect_evrak_under(kernel, rm.id):
+                meta = ev.metadata or {}
+                if not meta.get("published"):
+                    continue
+                summary = _book_summary(kernel, ev, bldg, include_source=(actor == bldg.owner))
+                b_title = str(summary["title"]).lower()
+                b_author = str(summary["author"]).lower()
+                b_subject = str(summary["subject"]).lower()
+                b_name = str(summary["name"]).lower()
+                if t_low and t_low not in b_title:
+                    continue
+                if a_low and a_low not in b_author:
+                    continue
+                if s_low and s_low not in b_subject:
+                    continue
+                if q_low and not (
+                    q_low in b_title or q_low in b_author or q_low in b_subject or q_low in b_name
+                ):
+                    continue
+                results.append(summary)
+    return results
+
+
+def read_published_book(
+    kernel: DistraKernel,
+    evrak_id: str,
+    *,
+    actor: str = "",
+) -> dict[str, Any]:
+    ev = kernel.get_node(evrak_id)
+    if ev.node_type != NodeType.EVRAK:
+        raise KernelError("Yalnızca evrak okunabilir.")
+    if not (ev.metadata or {}).get("published") or kernel.is_staff_only_room(ev.id):
+        raise PermissionDeniedError("Bu evrak yalnızca kütüphanede yayımlanmış eserler arasından okunabilir.")
+
+    bldg = kernel.find_parent_building(ev.id)
+    if bldg is None:
+        raise PermissionDeniedError("Eser kamusal bir kütüphaneye ait değil.")
+    prof = (bldg.metadata or {}).get("public_profile") or {}
+    access = str(prof.get("access", "closed"))
+    if actor != bldg.owner:
+        if actor and actor in (prof.get("banned_actors") or []):
+            raise PermissionDeniedError(f"'{actor}' bu kütüphaneden yasaklı.")
+        if access == "closed":
+            raise PermissionDeniedError("Bu kütüphane şu anda ziyarete kapalı.")
+        if access == "invited" and actor not in (prof.get("invited_actors") or []):
+            raise PermissionDeniedError("Bu kütüphane yalnızca davetli ziyaretçilere açık.")
+    if kernel.strict_acl:
+        kernel.require_read_access(actor, ev.id)
+
+    content = kernel.read_evrak(ev.id)
+    return {
+        "book": _book_summary(kernel, ev, bldg, include_source=(actor == bldg.owner)),
+        "content": content,
+        "paper": parse_paper_doc(content),
+        "read_only": True,
+    }
+

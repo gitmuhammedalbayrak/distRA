@@ -24,7 +24,11 @@ from typing import Any
 
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
 from .ontology import NodeType, OntologyError
-from .public_spaces import list_public_places as _list_public_places
+from .public_spaces import (
+    list_public_places as _list_public_places,
+    read_published_book,
+    search_library_books,
+)
 from .realtime import RoomRealtimeHub
 
 
@@ -373,6 +377,30 @@ def _make_handler(
                         "actor": actor,
                         "signals": hub.poll_signals(room_id, actor),
                     })
+                    return
+
+                if req_path == "/api/v1/library/books":
+                    claims = self._authenticate(required_if_strict=False)
+                    actor = (claims or {}).get("actor") or qs.get("actor", [""])[0]
+                    books = search_library_books(
+                        kernel,
+                        building_id=qs.get("building_id", [None])[0],
+                        query=qs.get("q", [""])[0],
+                        title=qs.get("title", [""])[0],
+                        author=qs.get("author", [""])[0],
+                        subject=qs.get("subject", [""])[0],
+                        actor=actor,
+                    )
+                    self._send_json(200, {"books": books})
+                    return
+
+                if req_path == "/api/v1/library/book":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or qs.get("actor", [""])[0]
+                    evrak_id = qs.get("evrak_id", [""])[0].strip()
+                    if not evrak_id:
+                        raise ValueError("evrak_id parametresi gerekli")
+                    self._send_json(200, read_published_book(kernel, evrak_id, actor=actor))
                     return
 
                 self._send_json(404, {"error": "Endpoint not found"})
@@ -761,4 +789,35 @@ class DistraNetClient:
         if actor:
             q += f"&actor={urllib.parse.quote(actor)}"
         return self._get(f"/api/v1/voice/signals?{q}")["signals"]
+
+    def library_books(
+        self,
+        *,
+        building_id: str | None = None,
+        query: str = "",
+        title: str = "",
+        author: str = "",
+        subject: str = "",
+        actor: str | None = None,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {}
+        if building_id:
+            params["building_id"] = building_id
+        if query:
+            params["q"] = query
+        if title:
+            params["title"] = title
+        if author:
+            params["author"] = author
+        if subject:
+            params["subject"] = subject
+        if actor:
+            params["actor"] = actor
+        q = urllib.parse.urlencode(params)
+        suffix = f"?{q}" if q else ""
+        return self._get(f"/api/v1/library/books{suffix}")["books"]
+
+    def library_book(self, evrak_id: str) -> dict[str, Any]:
+        return self._get(f"/api/v1/library/book?evrak_id={urllib.parse.quote(evrak_id)}")
+
 

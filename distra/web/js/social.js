@@ -694,11 +694,201 @@ function _mountVenuesPanel() {
   });
 }
 
+let libraryUiState = {
+  books: [],
+  selectedBook: null,
+  query: "",
+  author: "",
+  subject: "",
+  remote: false,
+};
+
+async function _refreshLibraryBooks() {
+  const params = new URLSearchParams();
+  if (libraryUiState.query) params.set("q", libraryUiState.query);
+  if (libraryUiState.author) params.set("author", libraryUiState.author);
+  if (libraryUiState.subject) params.set("subject", libraryUiState.subject);
+  params.set("actor", state.actor);
+  if (libraryUiState.remote) params.set("remote", "1");
+  try {
+    const res = await api(`/api/gui/library/books?${params.toString()}`);
+    libraryUiState.books = res.books || [];
+  } catch (err) {
+    libraryUiState.books = [];
+  }
+  _renderLibraryBooksList();
+}
+
+function _renderLibraryBooksList() {
+  const listEl = document.getElementById("lib-books-list");
+  if (!listEl) return;
+  listEl.innerHTML = (libraryUiState.books || []).length
+    ? libraryUiState.books.map(b => `
+      <div class="chat-bubble-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div>
+          <strong>📖 ${_escapeHtml(b.title || b.name)}</strong>
+          <span class="status-pill home">Salt Okunur</span>
+          <div class="hint">Yazar: ${_escapeHtml(b.author || "-")} &bull; Konu: ${_escapeHtml(b.subject || "-")} &bull; Kütüphane: ${_escapeHtml(b.building_title || b.building_name)}</div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="crumb lib-read-btn" data-id="${_escapeHtml(b.id)}">Oku</button>
+          ${libraryUiState.remote ? "" : `<button class="crumb lib-unpub-btn" data-bldg="${_escapeHtml(b.building_id)}" data-id="${_escapeHtml(b.id)}" style="color:var(--danger);border-color:var(--danger);">Yayından Kaldır</button>`}
+        </div>
+      </div>
+    `).join("")
+    : `<div class="hint">Yayımlanmış eser bulunamadı.</div>`;
+
+  listEl.querySelectorAll(".lib-read-btn").forEach(btn => {
+    btn.onclick = async () => {
+      try {
+        const q = `evrak_id=${encodeURIComponent(btn.dataset.id)}&actor=${encodeURIComponent(state.actor)}${libraryUiState.remote ? "&remote=1" : ""}`;
+        const res = await api(`/api/gui/library/book?${q}`);
+        libraryUiState.selectedBook = res;
+        const reader = document.getElementById("lib-reader-box");
+        if (reader) {
+          reader.style.display = "block";
+          reader.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <strong>📖 ${_escapeHtml((res.book && res.book.title) || "Eser")} (Salt Okunur Kopya)</strong>
+              <button class="crumb" onclick="document.getElementById('lib-reader-box').style.display='none'">Kapat</button>
+            </div>
+            <pre style="white-space:pre-wrap;font-family:Georgia,serif;background:#090d14;padding:10px;border-radius:8px;max-height:240px;overflow:auto;">${_escapeHtml(res.content || "")}</pre>
+          `;
+        }
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+
+  listEl.querySelectorAll(".lib-unpub-btn").forEach(btn => {
+    btn.onclick = async () => {
+      try {
+        await api("/api/gui/venues/library/unpublish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            building_id: btn.dataset.bldg,
+            published_evrak_id: btn.dataset.id,
+            actor: state.actor,
+          }),
+        });
+        await _refreshLibraryBooks();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+}
+
+function _mountLibraryPanel() {
+  const slot = document.getElementById("social-library-slot");
+  if (!slot) return;
+  const libs = (socialState.places || []).filter(p => p.kind === "library");
+  const libOptions = libs.map(l => `<option value="${_escapeHtml(l.id)}">${_escapeHtml(l.title || l.name)}</option>`).join("");
+  const t = socialState.travel || {};
+  const canRemote = Boolean(t.active);
+
+  slot.innerHTML = `
+    <div class="social-card" style="margin-bottom:14px;">
+      <h3 style="margin-bottom:8px;">Halk Kütüphanesi &amp; Ülkeler Arası Yayın Rafları</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:8px;">
+        <input id="lib-name" class="social-input" value="kutuphane" placeholder="Kütüphane düğüm adı" />
+        <input id="lib-title" class="social-input" value="Merkez Halk Kütüphanesi" placeholder="Kütüphane başlığı" />
+        <select id="lib-access" class="social-input">
+          <option value="open">Herkese Açık (open)</option>
+          <option value="invited">Davetli (invited)</option>
+          <option value="closed">Kapalı (closed)</option>
+        </select>
+      </div>
+      <button class="new-btn" id="create-lib-btn" style="margin-bottom:12px;">Halk Kütüphanesi Kur (Okuma Salonu + Özel Arşiv)</button>
+
+      <div style="border-top:1px solid var(--border);padding-top:10px;margin-bottom:12px;">
+        <strong style="font-size:12px;">Taslak Kitap/Evrak Yayımla (Yayın Raflarına Salt-Okunur Kopya)</strong>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:6px 0;">
+          <select id="pub-lib-id" class="social-input">${libOptions || '<option value="">(Önce kütüphane kurun)</option>'}</select>
+          <input id="pub-src-id" class="social-input" placeholder="Kaynak Evrak ID" />
+          <input id="pub-title" class="social-input" placeholder="Kitap Başlığı" />
+          <input id="pub-author" class="social-input" placeholder="Yazar" />
+          <input id="pub-subject" class="social-input" placeholder="Konu (ör. tarih, mimari)" />
+        </div>
+        <button class="crumb" id="pub-book-btn">Kütüphanede Yayımla</button>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:10px;">
+        <strong style="font-size:12px;">Yayın Raflarında Ara</strong>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0;">
+          <input id="lib-q" class="social-input" style="flex:1;min-width:140px;" value="${_escapeHtml(libraryUiState.query)}" placeholder="Başlık / konu / içerik ara..." />
+          <input id="lib-author" class="social-input" style="width:140px;" value="${_escapeHtml(libraryUiState.author)}" placeholder="Yazar" />
+          <input id="lib-subject" class="social-input" style="width:140px;" value="${_escapeHtml(libraryUiState.subject)}" placeholder="Konu" />
+          ${canRemote ? `<label class="hint" style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="lib-remote-chk" ${libraryUiState.remote ? "checked" : ""} /> Uzak Arazi Kütüphanesi</label>` : ""}
+          <button class="new-btn" id="lib-search-btn">Raflarda Ara</button>
+        </div>
+        <div id="lib-books-list"></div>
+        <div id="lib-reader-box" class="social-card" style="display:none;margin-top:10px;border-color:var(--gold);"></div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("create-lib-btn").onclick = async () => {
+    try {
+      await api("/api/gui/venues/library/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("lib-name").value.trim() || "kutuphane",
+          title: document.getElementById("lib-title").value.trim() || "Halk Kütüphanesi",
+          access: document.getElementById("lib-access").value,
+          owner: state.actor,
+        }),
+      });
+      await loadSocialView();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  document.getElementById("pub-book-btn").onclick = async () => {
+    const bldgId = document.getElementById("pub-lib-id").value;
+    const srcId = document.getElementById("pub-src-id").value.trim();
+    if (!bldgId || !srcId) { alert("Kütüphane ve kaynak Evrak ID gerekli."); return; }
+    try {
+      await api("/api/gui/venues/library/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          building_id: bldgId,
+          source_evrak_id: srcId,
+          title: document.getElementById("pub-title").value.trim(),
+          author: document.getElementById("pub-author").value.trim(),
+          subject: document.getElementById("pub-subject").value.trim(),
+          actor: state.actor,
+        }),
+      });
+      await _refreshLibraryBooks();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  document.getElementById("lib-search-btn").onclick = async () => {
+    libraryUiState.query = document.getElementById("lib-q").value.trim();
+    libraryUiState.author = document.getElementById("lib-author").value.trim();
+    libraryUiState.subject = document.getElementById("lib-subject").value.trim();
+    const rc = document.getElementById("lib-remote-chk");
+    libraryUiState.remote = rc ? Boolean(rc.checked) : false;
+    await _refreshLibraryBooks();
+  };
+
+  _refreshLibraryBooks();
+}
+
 const _origRenderSocialView = renderSocialView;
 renderSocialView = function () {
   _origRenderSocialView();
   _mountChatVoicePanel();
   _mountVenuesPanel();
+  _mountLibraryPanel();
 };
 
 window.loadSocialView = loadSocialView;
