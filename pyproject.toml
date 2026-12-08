@@ -30,3 +30,6 @@ distra-mcp = "distra.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["distra*"]
+
+[tool.setuptools.package-data]
+distra = ["three.min.js", "web/*.html", "web/*.css", "web/js/*.js"]

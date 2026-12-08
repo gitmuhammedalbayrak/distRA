@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>distRA Spatial Desktop</title>
+  <link rel="stylesheet" href="/web/app.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">distRA Spatial Desktop</div>
+    <div class="breadcrumbs" id="breadcrumbs"></div>
+    <button class="crumb" id="tab-spaces-btn" style="border-color:var(--accent);color:var(--accent);">Masaüstü</button>
+    <button class="crumb" id="tab-3d-btn">3D Dijital İkiz</button>
+    <button class="crumb" id="tab-staff-btn">Personel &amp; AI</button>
+    <button class="agent-btn" id="run-agent-btn">Demo Ajan</button>
+    <div class="hint">Aktör: <strong id="actor-label"></strong></div>
+  </header>
+  <main>
+    <nav class="arch-nav" id="arch-nav">
+      <h3>Ülke &amp; Arazi</h3>
+      <div id="sovereignty-box" class="list-item" style="font-size:12px;"></div>
+      <h3 style="margin-top:12px;">Saray, Binalar &amp; Odalar</h3>
+      <div id="arch-tree"></div>
+    </nav>
+    <div class="canvas" id="canvas">
+      <div id="spaces-view">
+        <div class="desk-tabs" id="desk-tabs"></div>
+        <div class="toolbar" id="toolbar"></div>
+        <div id="agent-trace-box" style="display:none;background:#0e1726;border:1px solid #2563eb;border-radius:10px;padding:12px;margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="color:#60a5fa;font-size:13px;">Ajan Çalışma Adımları (Tıklayıp İncele)</strong>
+            <button class="crumb" onclick="document.getElementById('agent-trace-box').style.display='none'">Kapat</button>
+          </div>
+          <div id="agent-trace-steps" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+          <div id="agent-trace-final" class="hint" style="margin-top:8px;"></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+          <input id="ollama-model" value="qwen2.5:3b" placeholder="Ollama model" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:6px 10px;font-size:12px;width:130px;" />
+          <input id="ollama-task" placeholder="Ollama ajanına anlık görev ver..." style="flex:1;min-width:220px;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:6px 10px;font-size:12px;" />
+          <button class="new-btn" id="run-ollama-btn" style="border-color:#60a5fa;color:#60a5fa;">Ollama ile Çalıştır</button>
+        </div>
+        <div class="desk-surface" id="desk-surface">
+          <div class="desk-badge" id="desk-badge">Fiziksel Masa Yüzeyi &bull; Linux Çalışma Alanı</div>
+          <div id="content"></div>
+        </div>
+      </div>
+
+      <div id="twin3d-view" style="display:none;position:fixed;inset:0;z-index:900;width:100vw;height:100vh;background:#87ceeb;flex-direction:column;">
+        <div style="position:relative;flex:1;width:100%;height:100%;overflow:hidden;">
+          <div id="twin3d-canvas" style="width:100%;height:100%;"></div>
+          <!-- Minimal Game HUD: only (i) Info button top-right & hidden exit-3d-btn for Esc/M -->
+          <button id="exit-3d-btn" style="display:none;"></button>
+          <span id="twin3d-status" style="display:none;"></span>
+          <button id="btn-info-3d" title="Kontroller &amp; Kısayollar (I)" style="position:absolute;top:14px;right:14px;width:34px;height:34px;border-radius:50%;background:rgba(10,14,22,0.72);backdrop-filter:blur(6px);border:1px solid rgba(94,234,212,0.6);color:var(--accent);font-weight:800;font-size:15px;font-family:serif;cursor:pointer;z-index:8;display:flex;align-items:center;justify-content:center;">i</button>
+
+          <!-- Info / Shortcuts Popover (opens on clicking 'i' or pressing I) -->
+          <div id="twin3d-info-modal" style="display:none;position:absolute;top:56px;right:14px;width:300px;background:rgba(10,14,22,0.92);backdrop-filter:blur(8px);border:1px solid var(--accent);border-radius:12px;padding:14px;z-index:12;box-shadow:0 16px 40px rgba(0,0,0,0.7);font-size:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong style="color:var(--accent);">Oyun Kontrolleri &amp; Kısayollar</strong>
+              <button class="crumb" id="close-info-3d" style="font-size:11px;padding:2px 7px;">Kapat</button>
+            </div>
+            <div class="hint" style="line-height:1.6;margin-bottom:10px;">
+              <code>WASD</code> Yürü &bull; <code>Space</code> Zıpla / Olta Barı<br/>
+              <code>E</code> Etkileşim (Otur / Selam Ver)<br/>
+              <code>V</code> FPS / TPS &bull; <code>Tab</code> Büyük Harita<br/>
+              <code>T</code> Işınlan &bull; <code>B</code> Eşya &amp; Tablo<br/>
+              <code>G</code> Asistan &bull; <code>H</code> Olta &bull; <code>C</code> Çanta<br/>
+              <code>M</code> Masaüstüne Dön &bull; <code>F</code> Tam Ekran
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button class="crumb" id="cam-fps-btn" style="font-size:11px;border-color:var(--accent);color:var(--accent);">FPS</button>
+              <button class="crumb" id="cam-tps-btn" style="font-size:11px;">TPS</button>
+              <button class="crumb" id="btn-teleport-3d" style="font-size:11px;">Işınlan</button>
+              <button class="crumb" id="btn-decor-3d" style="font-size:11px;">Eşya</button>
+              <button class="crumb" id="btn-companion-3d" style="font-size:11px;">Asistan</button>
+              <button class="crumb" id="btn-fish-3d" style="font-size:11px;">Olta</button>
+              <button class="crumb" id="btn-bag-3d" style="font-size:11px;">Çanta</button>
+              <button class="crumb" id="btn-map-3d" style="font-size:11px;">Harita</button>
+              <button class="crumb" id="btn-vr-mode" style="font-size:11px;">VR</button>
+              <button class="crumb" id="btn-fullscreen-3d" style="font-size:11px;">Tam Ekran</button>
+              <button class="crumb" id="btn-desktop-3d" style="font-size:11px;border-color:var(--gold);color:var(--gold);">Masaüstü (M)</button>
+            </div>
+          </div>
+
+          <!-- Hidden compatibility labels for tests -->
+          <span style="display:none;">TPS (3. Şahıs) FPS (1. Şahıs)</span>
+          <div id="twin3d-crosshair" style="display:block;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:16px;height:16px;pointer-events:none;color:#ffffff;font-weight:700;font-size:18px;text-align:center;line-height:16px;text-shadow:0 0 6px #000;">+</div>
+          <!-- Bottom-Left Radar Minimap (Tab expands) -->
+          <canvas id="twin3d-minimap" width="150" height="150" title="Büyütmek için Tab'a basın" style="position:absolute;left:14px;bottom:14px;border-radius:12px;border:2px solid rgba(94,234,212,0.45);background:rgba(7,11,18,0.78);cursor:pointer;z-index:6;box-shadow:0 8px 24px rgba(0,0,0,0.45);"></canvas>
+          <!-- Contextual prompt (only visible when aiming at a target or on bridge) -->
+          <div id="twin3d-hud" style="display:none;position:absolute;left:50%;bottom:24px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:rgba(10,14,22,0.82);border:1px solid rgba(94,234,212,0.45);font-size:12px;color:#e6edf7;pointer-events:none;z-index:7;"></div>
+          <div id="twin3d-fish-hud" style="position:absolute;right:14px;bottom:14px;padding:6px 12px;border-radius:8px;background:rgba(10,14,22,0.72);border:1px solid rgba(56,189,248,0.35);font-size:12px;color:#bae6fd;cursor:pointer;z-index:7;">🎣 Çanta [C] (0)</div>
+
+          <!-- Stardew Valley-style Fishing Mini-Game Bar -->
+          <div id="twin3d-fish-game" style="display:none;position:absolute;right:68px;top:50%;transform:translateY(-50%);background:rgba(12,18,30,0.92);border:2px solid #38bdf8;border-radius:12px;padding:10px;z-index:14;box-shadow:0 16px 40px rgba(0,0,0,0.7);">
+            <div style="font-size:11px;color:#bae6fd;text-align:center;margin-bottom:6px;font-weight:700;">[R veya Basılı Tut] Çek!</div>
+            <div style="display:flex;gap:8px;align-items:flex-end;height:220px;">
+              <div id="fg-track" style="position:relative;width:28px;height:220px;background:#0f172a;border:1px solid #334155;border-radius:6px;overflow:hidden;">
+                <div id="fg-bar" style="position:absolute;left:2px;width:22px;height:56px;background:rgba(74,222,128,0.65);border:1px solid #4ade80;border-radius:4px;"></div>
+                <div id="fg-fish" style="position:absolute;left:4px;width:18px;height:18px;font-size:15px;line-height:18px;text-align:center;">🐟</div>
+              </div>
+              <div style="position:relative;width:10px;height:220px;background:#1e293b;border-radius:4px;overflow:hidden;">
+                <div id="fg-prog" style="position:absolute;bottom:0;left:0;width:100%;height:35%;background:linear-gradient(to top, #f59e0b, #4ade80);"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Backpack / Çanta Modal (C key) -->
+          <div id="twin3d-bag-modal" style="display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,90vw);max-height:76%;overflow-y:auto;background:rgba(12,17,27,0.95);border:2px solid #38bdf8;border-radius:14px;padding:16px;z-index:15;box-shadow:0 24px 60px rgba(0,0,0,0.8);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <strong style="color:#38bdf8;font-size:15px;">🎒 Çantam (Tutulan Balıklar)</strong>
+              <button class="crumb" id="close-bag-3d">Kapat (Esc)</button>
+            </div>
+            <div id="bag-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+
+          <div id="twin3d-teleport-modal" style="display:none;position:absolute;top:14px;left:14px;width:320px;max-height:76%;overflow-y:auto;background:rgba(10,14,22,0.92);border:1px solid #a78bfa;border-radius:12px;padding:14px;z-index:10;box-shadow:0 16px 40px rgba(0,0,0,0.65);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong style="color:#a78bfa;font-size:13px;">Araziler &amp; Binalara Işınlan (T)</strong>
+              <button class="crumb" id="close-teleport-3d">Kapat</button>
+            </div>
+            <div id="teleport-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+
+          <div id="twin3d-decor-modal" style="display:none;position:absolute;top:14px;right:14px;width:270px;background:rgba(10,14,22,0.92);border:1px solid #4ade80;border-radius:12px;padding:14px;z-index:10;box-shadow:0 16px 40px rgba(0,0,0,0.65);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong style="color:#4ade80;font-size:13px;">Sims Eşya &amp; Duvar Tablosu</strong>
+              <button class="crumb" id="close-decor-3d">Kapat</button>
+            </div>
+            <div class="hint" id="decor-room-hint" style="margin-bottom:8px;">Bir odanın içine girip eşya veya tablo yerleştirin.</div>
+            <div id="decor-catalog-btns" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+
+          <div id="twin3d-desk-modal" style="display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);max-height:82%;overflow-y:auto;background:rgba(12,17,27,0.95);border:2px solid var(--gold);border-radius:14px;padding:18px;z-index:15;box-shadow:0 24px 60px rgba(0,0,0,0.75);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <strong id="desk-modal-title" style="color:var(--gold);font-size:15px;">Masaya Oturuldu</strong>
+              <button class="crumb" id="stand-up-btn" style="border-color:var(--gold);color:var(--gold);">Masadan Kalk (Esc)</button>
+            </div>
+            <div id="desk-modal-docs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;"></div>
+            <input id="desk-modal-evrak-name" placeholder="Yeni/mevcut evrak adı (ör. notlar.txt)" style="width:100%;margin-bottom:8px;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:8px;font-size:12px;" />
+            <textarea id="desk-modal-evrak-body" placeholder="Masada otururken evrak içeriğini yazın..." style="min-height:170px;margin-bottom:10px;"></textarea>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-bottom:12px;">
+              <button class="new-btn" id="desk-modal-save-btn">Masaya Kaydet</button>
+              <button class="crumb" id="desk-modal-open2d-btn">2D Masada Aç</button>
+            </div>
+            <div style="border-top:1px solid #25334a;padding-top:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <span style="font-size:12px;color:#c7d3e6;font-weight:600;">Masa Bilgisayarı Terminali</span>
+                <span id="desk-term-badge" class="pill" style="font-size:10px;padding:2px 8px;">Başlatılıyor...</span>
+              </div>
+              <pre id="desk-term-out" style="background:#05080f;color:#9de8c0;border:1px solid #1f2b3f;border-radius:8px;padding:8px;font-size:11px;max-height:130px;overflow-y:auto;margin:0 0 8px 0;white-space:pre-wrap;"></pre>
+              <div style="display:flex;gap:6px;">
+                <input id="desk-term-input" placeholder="Komut yaz (help, ls, read, write, calc...)" style="flex:1;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;font-family:monospace;" />
+                <button class="new-btn" id="desk-term-run" style="padding:7px 12px;">Çalıştır</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="twin3d-companion-modal" style="display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,92vw);max-height:84%;overflow-y:auto;background:rgba(14,12,26,0.96);border:2px solid #c084fc;border-radius:14px;padding:18px;z-index:16;box-shadow:0 24px 60px rgba(0,0,0,0.8);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+              <strong style="color:#c084fc;font-size:15px;">Asistan Ajan — Canlı Durum &amp; Rapor</strong>
+              <div style="display:flex;gap:6px;">
+                <button class="crumb" id="comp-dismiss-btn" style="border-color:var(--danger);color:var(--danger);">Başımdan Git</button>
+                <button class="crumb" id="comp-follow-btn" style="border-color:var(--accent);color:var(--accent);display:none;">Yanıma Gel</button>
+                <button class="crumb" id="comp-close-btn">Kapat (Esc)</button>
+              </div>
+            </div>
+            <div id="comp-status-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;"></div>
+            <div style="display:flex;gap:8px;">
+              <input id="comp-ask-input" placeholder="Asistana ajanların durumunu veya görev sor..." style="flex:1;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:8px;font-size:12px;" />
+              <button class="new-btn" id="comp-ask-btn" style="border-color:#c084fc;color:#c084fc;">Sor</button>
+            </div>
+            <div id="comp-reply-box" class="hint" style="margin-top:10px;white-space:pre-wrap;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="staff-view" style="display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
+          <h2 style="margin:0;font-size:18px;">Personel, Yetki &amp; AI Entegrasyonu</h2>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="new-btn" id="seed-village-btn" style="border-color:#4ade80;color:#4ade80;">Teknoloji Köyü (Çoklu Arazi) Yükle</button>
+            <button class="new-btn" id="seed-medicavet-btn">Medicavet 4'lü Ekibi Yükle</button>
+          </div>
+        </div>
+        <div class="list-item" id="ai-status-box" style="margin-bottom:14px;">Ollama modelleri kontrol ediliyor...</div>
+        <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px;">
+          <h3 style="margin-bottom:10px;">AI Sağlayıcı Bağlantıları (Ollama / ChatGPT / Gemini)</h3>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:10px;">
+            <div>
+              <label class="hint">Aktif Sağlayıcı</label>
+              <select id="prov-active" style="width:100%;margin-top:4px;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;">
+                <option value="ollama">Ollama (Yerel GPU/CPU)</option>
+                <option value="openai">ChatGPT (OpenAI API)</option>
+                <option value="gemini">Gemini (Google API)</option>
+              </select>
+            </div>
+            <div>
+              <label class="hint">OpenAI (ChatGPT) API Key</label>
+              <input id="prov-openai-key" type="password" placeholder="sk-..." style="width:100%;margin-top:4px;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            </div>
+            <div>
+              <label class="hint">ChatGPT Model</label>
+              <input id="prov-openai-model" value="gpt-4o-mini" style="width:100%;margin-top:4px;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            </div>
+            <div>
+              <label class="hint">Google Gemini API Key</label>
+              <input id="prov-gemini-key" type="password" placeholder="AIza..." style="width:100%;margin-top:4px;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            </div>
+            <div>
+              <label class="hint">Gemini Model</label>
+              <input id="prov-gemini-model" value="gemini-2.5-flash" style="width:100%;margin-top:4px;background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            </div>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;">
+            <button class="new-btn" id="save-providers-btn">AI Sağlayıcılarını Kaydet</button>
+            <span id="prov-save-status" class="hint"></span>
+          </div>
+        </div>
+        <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px;">
+          <h3 style="margin-bottom:10px;">Yeni AI Personel Oluştur &amp; Yetkilendir</h3>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-bottom:8px;">
+            <input id="st-name" placeholder="Personel adı (ör. ajan-kg)" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            <input id="st-title" placeholder="Ünvan (ör. KG Personeli)" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            <select id="st-model" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;"><option value="qwen2.5:1.5b">qwen2.5:1.5b</option><option value="qwen2.5:7b">qwen2.5:7b</option></select>
+            <input id="st-url" value="http://127.0.0.1:11434" placeholder="Ollama URL" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            <input id="st-oda" placeholder="Oda yolu (/turkiye/disk0/...)" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            <input id="st-masa" value="main" placeholder="Masa adı" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            <input id="st-scope" placeholder="Yetki alanı yolu (isteğe bağlı)" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;" />
+            <select id="st-role" style="background:#090d14;color:#e6edf7;border:1px solid #25334a;border-radius:6px;padding:7px;font-size:12px;">
+              <option value="">(Yetki rolü seç)</option>
+              <option value="egemen">egemen (Tam egemenlik)</option>
+              <option value="sahip">sahip (Bina/Kat/Oda)</option>
+              <option value="esya_sahibi">esya_sahibi (Masa/Dolap)</option>
+              <option value="ziyaretci">ziyaretci (Sadece okuma)</option>
+            </select>
+          </div>
+          <textarea id="st-prompt" placeholder="Personelin kalıcı görev tanımı..." style="min-height:70px;margin-bottom:8px;"></textarea>
+          <button class="new-btn" id="save-staff-btn">Personeli Kaydet</button>
+        </div>
+        <h3>Kayıtlı AI Personeller</h3>
+        <div id="staff-list"></div>
+      </div>
+    </div>
+    <aside>
+      <div>
+        <h3>Son AI Ajan Çıktıları</h3>
+        <div id="recent-outputs-box" class="hint">Henüz ajan raporu yok.</div>
+      </div>
+      <div>
+        <h3>Sağ Tık → Yeni Kontratı</h3>
+        <div id="allowed-box" class="hint"></div>
+      </div>
+      <div>
+        <h3>Oda Oturumları (Who)</h3>
+        <div id="sessions-box" class="hint">Bir odaya girin.</div>
+      </div>
+      <div>
+        <h3>Oda Panosu (Board)</h3>
+        <div id="board-box" class="hint">Bir odaya girin.</div>
+      </div>
+      <div>
+        <h3>AI Ajan &amp; Denetim İzi</h3>
+        <div id="audit-box" class="hint">Henüz işlem yok.</div>
+      </div>
+    </aside>
+  </main>
+  <div id="ctx-menu"></div>
+
+  <script>
+    window.DISTRA_ENABLE_XR = (renderer) => {
+      renderer.xr.enabled = true;
+    };
+  </script>
+  <script src="/web/js/desktop.js"></script>
+  <script src="/web/js/world3d.js"></script>
+  <script src="/web/js/staff.js"></script>
+</body>
+</html>

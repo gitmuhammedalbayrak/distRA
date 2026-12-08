@@ -1,0 +1,155 @@
+async function loadStaffView() {
+  try {
+    const st = await api("/api/gui/state");
+    const prov = st.ai_providers || {};
+    if (prov.active_provider) document.getElementById("prov-active").value = prov.active_provider;
+    if (prov.openai) {
+      document.getElementById("prov-openai-model").value = prov.openai.model || "gpt-4o-mini";
+      if (prov.openai.configured) document.getElementById("prov-openai-key").placeholder = "Kayıtlı: " + prov.openai.api_key;
+    }
+    if (prov.gemini) {
+      document.getElementById("prov-gemini-model").value = prov.gemini.model || "gemini-2.5-flash";
+      if (prov.gemini.configured) document.getElementById("prov-gemini-key").placeholder = "Kayıtlı: " + prov.gemini.api_key;
+    }
+  } catch (e) {}
+
+  try {
+    const m = await api("/api/gui/models");
+    const box = document.getElementById("ai-status-box");
+    const sel = document.getElementById("st-model");
+    if (m.models && m.models.length) {
+      box.innerHTML = `<strong style="color:var(--accent)">Ollama Bağlı:</strong> ${m.models.join(", ")}`;
+      sel.innerHTML = m.models.map(x => `<option value="${x}">${x}</option>`).join("");
+    } else {
+      box.innerHTML = `<strong style="color:var(--gold)">Ollama yanıt vermedi:</strong> ${m.error || "Model bulunamadı"}`;
+    }
+  } catch (e) {}
+
+  const data = await api("/api/gui/staff");
+  const list = document.getElementById("staff-list");
+  if (!data.staff.length) {
+    list.innerHTML = `<div class="hint">Henüz kayıtlı personel yok. Yukarıdan oluşturabilir veya "Medicavet 4'lü Ekibi Yükle"ye basabilirsiniz.</div>`;
+    return;
+  }
+  list.innerHTML = "";
+  data.staff.forEach(s => {
+    const div = document.createElement("div");
+    div.className = "list-item";
+    div.style.display = "flex";
+    div.style.justifyContent = "space-between";
+    div.style.alignItems = "center";
+    div.style.gap = "10px";
+    div.innerHTML = `
+      <div>
+        <strong>${s.title}</strong> (<code>${s.name}</code>) &bull; <span style="color:var(--accent)">${s.model}</span><br/>
+        <span class="hint">Oda: ${s.oda_path} | Masa: ${s.masa_name}</span><br/>
+        <span class="hint">${s.task_prompt}</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button class="new-btn" data-run="${s.name}">Çalıştır</button>
+        <button class="crumb" style="color:var(--danger)" data-del="${s.name}">Sil</button>
+      </div>`;
+    div.querySelector(`[data-run="${s.name}"]`).onclick = async (ev) => {
+      const b = ev.target;
+      b.textContent = "Çalışıyor..."; b.disabled = true;
+      try {
+        const res = await api("/api/gui/staff/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: s.name })
+        });
+        switchTab("spaces");
+        const box = document.getElementById("agent-trace-box");
+        document.getElementById("agent-trace-steps").innerHTML = (res.trace || []).map(t =>
+          t.type === "tool" ? `<span class="crumb">${t.step}. ${t.tool} (${t.ok ? "OK" : "HATA"})</span>` : `<span class="crumb">${t.step}. Bitti</span>`
+        ).join("");
+        document.getElementById("agent-trace-final").textContent = res.final || "";
+        box.style.display = "block";
+        load(state.current_id);
+      } catch (err) { alert(err.message); }
+      finally { b.textContent = "Çalıştır"; b.disabled = false; }
+    };
+    div.querySelector(`[data-del="${s.name}"]`).onclick = async () => {
+      await api("/api/gui/staff/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: s.name })
+      });
+      loadStaffView();
+    };
+    list.appendChild(div);
+  });
+}
+
+document.getElementById("save-staff-btn").onclick = async () => {
+  try {
+    await api("/api/gui/staff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: document.getElementById("st-name").value,
+        title: document.getElementById("st-title").value,
+        model: document.getElementById("st-model").value,
+        ollama_url: document.getElementById("st-url").value,
+        oda_path: document.getElementById("st-oda").value,
+        masa_name: document.getElementById("st-masa").value,
+        scope_path: document.getElementById("st-scope").value,
+        role: document.getElementById("st-role").value,
+        task_prompt: document.getElementById("st-prompt").value
+      })
+    });
+    loadStaffView();
+  } catch (err) { alert(err.message); }
+};
+
+document.getElementById("seed-medicavet-btn").onclick = async () => {
+  try {
+    await api("/api/gui/staff/seed-medicavet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: document.getElementById("st-model").value || "qwen2.5:3b" })
+    });
+    loadStaffView();
+  } catch (err) { alert(err.message); }
+};
+
+document.getElementById("seed-village-btn").onclick = async () => {
+  try {
+    const res = await api("/api/gui/village/seed", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    alert("Teknoloji Köyü yüklendi: " + (res.lands || []).join(", "));
+    load(state.current_id);
+    loadStaffView();
+  } catch (err) { alert(err.message); }
+};
+
+document.getElementById("save-providers-btn").onclick = async () => {
+  const status = document.getElementById("prov-save-status");
+  status.textContent = "Kaydediliyor...";
+  try {
+    const payload = {
+      active_provider: document.getElementById("prov-active").value,
+      openai: {
+        model: document.getElementById("prov-openai-model").value.trim() || "gpt-4o-mini",
+        api_key: document.getElementById("prov-openai-key").value.trim()
+      },
+      gemini: {
+        model: document.getElementById("prov-gemini-model").value.trim() || "gemini-2.5-flash",
+        api_key: document.getElementById("prov-gemini-key").value.trim()
+      }
+    };
+    const res = await api("/api/gui/ai-providers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    status.textContent = "Kaydedildi! Aktif: " + res.active_provider;
+  } catch (err) {
+    status.textContent = "Hata: " + err.message;
+  }
+};
+
+load(null).then(() => {
+  if (new URLSearchParams(window.location.search).get("mode") === "3d") {
+    switchTab("3d");
+  }
+});
