@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+import uuid
 from typing import Any
 
+from .furniture_catalog import FURNITURE_CATALOG, MATERIAL_PALETTE, get_furniture_spec
 from .kernel import DistraKernel, KernelError, Node
 from .ontology import NodeType, Role
-from .village import _decor_path, load_decor
+from .village import _decor_path, add_room_decor, load_decor
 
 DEFAULT_WALL_HEIGHT = 3.6
 MIN_BUILDING_WIDTH = 6.0
@@ -132,6 +134,8 @@ class SpatialSurfaceError(SpatialLayoutError):
 def resolve_geometry_spec(item_kind: str, model_id: str | None = None) -> dict[str, Any]:
     """Resolve geometry dimensions and surface rules for a node or catalog model."""
     key = model_id or item_kind
+    if key in FURNITURE_CATALOG:
+        return get_furniture_spec(key)
     spec = DEFAULT_PRIMITIVE_SPECS.get(key) or DEFAULT_PRIMITIVE_SPECS.get(item_kind)
     if spec is None:
         return {
@@ -985,3 +989,224 @@ def move_item(
             f"kind=decor id={item_id} room={target_room_id} x={validated['x']} z={validated['z']}",
         )
     return {**updated_entry, "kind": "decor", "room_id": target_room_id}
+
+
+def _unique_child_name(kernel: DistraKernel, parent_id: str, node_type: NodeType, base_name: str) -> str:
+    clean = base_name.strip() or node_type.value
+    if kernel.get_child_by_name(parent_id, clean, node_type) is None:
+        return clean
+    idx = 2
+    while kernel.get_child_by_name(parent_id, f"{clean}-{idx}", node_type) is not None:
+        idx += 1
+    return f"{clean}-{idx}"
+
+
+def place_catalog_item(
+    kernel: DistraKernel,
+    *,
+    room_id: str,
+    model_id: str,
+    x: float,
+    y: float = 0.0,
+    z: float = 0.0,
+    rot_y: float = 0.0,
+    material: str | None = None,
+    support_id: str | None = None,
+    auto_support: bool = False,
+    name: str | None = None,
+    create_node: bool = True,
+    actor: str = "egemen",
+) -> dict[str, Any]:
+    """Place a catalog furniture item into `room_id`, creating a node or decor entry after validation."""
+    if kernel.strict_acl:
+        kernel.require_write_access(actor, room_id)
+
+    try:
+        spec = get_furniture_spec(model_id)
+    except ValueError as exc:
+        raise SpatialLayoutError(str(exc)) from exc
+
+    chosen_material = material or spec["default_material"]
+    if chosen_material not in MATERIAL_PALETTE:
+        raise SpatialLayoutError(f"Geçersiz malzeme: {chosen_material}")
+
+    item_kind = spec["node_type"] or "decor"
+    validated = validate_item_placement(
+        kernel,
+        item_kind=item_kind,
+        target_room_id=room_id,
+        x=x,
+        y=y,
+        z=z,
+        rot_y=rot_y,
+        model_id=model_id,
+        support_id=support_id,
+        auto_support=auto_support,
+    )
+
+    if spec["node_type"] in ("masa", "dolap") and create_node:
+        nt = NodeType(spec["node_type"])
+        node_name = _unique_child_name(kernel, room_id, nt, name or model_id)
+        node = kernel.create_node(nt, node_name, owner=actor, parent_id=room_id)
+        placement = {
+            "model_id": model_id,
+            "material": chosen_material,
+            "surface": validated["surface"],
+            "x": validated["x"],
+            "y": validated["y"],
+            "z": validated["z"],
+            "rot_y": validated["rot_y"],
+            "support_id": None,
+        }
+        kernel.update_node_metadata(node.id, {"placement": placement}, actor=actor, merge=True)
+        with kernel._tx() as conn:  # noqa: SLF001
+            kernel._audit(conn, actor, "layout_place_item", node.id, f"model={model_id} material={chosen_material}")  # noqa: SLF001
+        return {
+            **placement,
+            "id": node.id,
+            "kind": spec["node_type"],
+            "name": node.name,
+            "room_id": room_id,
+            "width": spec["width"],
+            "depth": spec["depth"],
+            "height": spec["height"],
+        }
+
+    items = add_room_decor(
+        kernel.root_dir,
+        room_id,
+        model_id,
+        x=validated["x"],
+        y=validated["y"],
+        z=validated["z"],
+        material=chosen_material,
+        rot_y=validated["rot_y"],
+        support_id=validated["support_id"],
+        model_id=model_id,
+    )
+    created = items[-1]
+    with kernel._tx() as conn:  # noqa: SLF001
+        kernel._audit(conn, actor, "layout_place_item", room_id, f"decor={model_id} material={chosen_material}")  # noqa: SLF001
+    return {
+        **created,
+        "kind": "decor",
+        "room_id": room_id,
+        "width": spec["width"],
+        "depth": spec["depth"],
+        "height": spec["height"],
+    }
+
+
+def update_item_style(
+    kernel: DistraKernel,
+    *,
+    item_kind: str,
+    item_id: str,
+    model_id: str | None = None,
+    material: str | None = None,
+    room_id: str | None = None,
+    actor: str = "egemen",
+) -> dict[str, Any]:
+    """Update model_id and/or material on an existing furniture item with collision re-validation."""
+    if material is not None and material not in MATERIAL_PALETTE:
+        raise SpatialLayoutError(f"Geçersiz malzeme: {material}")
+
+    if item_kind in ("masa", "dolap", "evrak"):
+        if kernel.strict_acl:
+            kernel.require_write_access(actor, item_id)
+        node = kernel.get_node(item_id)
+        if item_kind == "evrak":
+            parent_desk = kernel.get_node(node.parent_id) if node.parent_id else None
+            target_room_id = room_id or (parent_desk.parent_id if parent_desk else None)
+        else:
+            target_room_id = room_id or node.parent_id
+        if not target_room_id:
+            raise SpatialLayoutError("Oda belirlenemedi.")
+
+        layout = get_room_layout(kernel, target_room_id)
+        cur = next((it for it in layout["items"] if it["id"] == item_id), None)
+        if cur is None:
+            raise SpatialLayoutError(f"Öğe oda yerleşiminde bulunamadı: {item_id}")
+
+        new_model = model_id or cur["model_id"]
+        if model_id is not None and new_model in FURNITURE_CATALOG:
+            spec = get_furniture_spec(new_model)
+            if item_kind in ("masa", "dolap") and spec.get("node_type") != item_kind:
+                raise SpatialLayoutError(f"'{new_model}' modeli '{item_kind}' düğümüyle uyumlu değil.")
+        else:
+            spec = resolve_geometry_spec(item_kind, new_model)
+
+        new_material = material or cur["material"] or spec["default_material"]
+        if model_id is not None:
+            validate_item_placement(
+                kernel,
+                item_kind=item_kind,
+                target_room_id=target_room_id,
+                x=cur["x"],
+                y=cur["y"],
+                z=cur["z"],
+                rot_y=cur["rot_y"],
+                model_id=new_model,
+                item_id=item_id,
+                support_id=cur.get("support_id"),
+            )
+
+        placement = {
+            "model_id": new_model,
+            "material": new_material,
+            "surface": cur["surface"],
+            "x": cur["x"],
+            "y": cur["y"],
+            "z": cur["z"],
+            "rot_y": cur["rot_y"],
+            "support_id": cur.get("support_id"),
+        }
+        kernel.update_node_metadata(item_id, {"placement": placement}, actor=actor, merge=True)
+        return {**placement, "id": item_id, "kind": item_kind, "room_id": target_room_id}
+
+    if item_kind == "decor":
+        src_room_id, entry = _find_decor_item(kernel.root_dir, item_id)
+        if src_room_id is None or entry is None:
+            raise SpatialLayoutError(f"Eşya bulunamadı: {item_id}")
+        target_room_id = room_id or src_room_id
+        if kernel.strict_acl:
+            kernel.require_write_access(actor, target_room_id)
+
+        cur_model = str(entry.get("model_id") or entry.get("type") or "bitki")
+        new_model = model_id or cur_model
+        spec = resolve_geometry_spec("decor", new_model)
+        new_material = material or entry.get("material") or spec["default_material"]
+
+        if model_id is not None:
+            validate_item_placement(
+                kernel,
+                item_kind="decor",
+                target_room_id=target_room_id,
+                x=float(entry.get("x", 0.0)),
+                y=float(entry.get("y", 0.0)),
+                z=float(entry.get("z", 0.0)),
+                rot_y=float(entry.get("rot_y", 0.0)),
+                model_id=new_model,
+                item_id=item_id,
+                support_id=entry.get("support_id"),
+            )
+
+        all_decor = load_decor(kernel.root_dir)
+        for it in all_decor.get(src_room_id, []):
+            if it.get("id") == item_id:
+                it["model_id"] = new_model
+                it["type"] = new_model
+                it["label"] = spec.get("label", it.get("label", new_model))
+                it["material"] = new_material
+                break
+        _decor_path(kernel.root_dir).write_text(json.dumps(all_decor, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {
+            "id": item_id,
+            "kind": "decor",
+            "room_id": target_room_id,
+            "model_id": new_model,
+            "material": new_material,
+        }
+
+    raise SpatialLayoutError(f"Desteklenmeyen eşya türü: {item_kind}")
+

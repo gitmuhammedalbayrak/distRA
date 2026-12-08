@@ -55,6 +55,18 @@ from .paper import (
     update_paper_fields,
     upsert_table_row,
 )
+from .furniture_catalog import list_catalog_payload
+from .spatial_layout import (
+    SpatialLayoutError,
+    get_building_floorplan,
+    get_room_layout,
+    move_item,
+    place_catalog_item,
+    update_building_floorplan,
+    update_item_style,
+    validate_floorplan_resize,
+    validate_item_placement,
+)
 from .village import (
     DECOR_CATALOG,
     add_room_decor,
@@ -452,6 +464,10 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
 
             if self.path == "/api/gui/staff":
                 self._send_json(200, {"staff": [s.to_dict() for s in kernel.list_staff_agents()]})
+                return
+
+            if req_path == "/api/gui/catalog":
+                self._send_json(200, list_catalog_payload())
                 return
 
             self._send_json(404, {"error": "Not found"})
@@ -1010,6 +1026,36 @@ def _make_gui_handler(kernel: DistraKernel) -> type[BaseHTTPRequestHandler]:
                         replace=bool(data.get("replace", False)),
                     )
                     self._send_json(200, {"paper": doc})
+                    return
+                if self.path == "/api/gui/layout/item/place":
+                    placed = place_catalog_item(
+                        kernel,
+                        room_id=data["room_id"],
+                        model_id=data["model_id"],
+                        x=float(data.get("x", 0.0)),
+                        y=float(data.get("y", 0.0)),
+                        z=float(data.get("z", 0.0)),
+                        rot_y=float(data.get("rot_y", 0.0)),
+                        material=data.get("material"),
+                        support_id=data.get("support_id"),
+                        auto_support=bool(data.get("auto_support", False)),
+                        name=data.get("name"),
+                        create_node=bool(data.get("create_node", True)),
+                        actor=data.get("actor", "egemen"),
+                    )
+                    self._send_json(200, {"item": placed})
+                    return
+                if self.path == "/api/gui/layout/item/style":
+                    updated = update_item_style(
+                        kernel,
+                        item_kind=data["item_kind"],
+                        item_id=data["item_id"],
+                        model_id=data.get("model_id"),
+                        material=data.get("material"),
+                        room_id=data.get("room_id"),
+                        actor=data.get("actor", "egemen"),
+                    )
+                    self._send_json(200, {"item": updated})
                     return
                 self._send_json(404, {"error": "Not found"})
             except PermissionDeniedError as exc:

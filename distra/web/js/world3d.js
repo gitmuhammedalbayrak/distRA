@@ -466,39 +466,20 @@ async function render3DTwin() {
   }
 
   function addDecorMesh(rx, ry, rz, dec) {
-    const g = new THREE.Group();
-    const t = dec.type || "bitki";
-    if (t === "bitki") {
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.35, 8), new THREE.MeshStandardMaterial({ color: 0x9a3412 }));
-      pot.position.y = 0.18;
-      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), new THREE.MeshStandardMaterial({ color: 0x16a34a }));
-      leaf.position.y = 0.55;
-      g.add(pot, leaf);
-    } else if (t === "lamba") {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 1.6, 8), new THREE.MeshStandardMaterial({ color: 0x334155 }));
-      pole.position.y = 0.8;
-      const shade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.32, 10), new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfacc15, emissiveIntensity: 0.6 }));
-      shade.position.y = 1.65;
-      g.add(pole, shade);
-    } else if (t === "kahve") {
-      const tbl = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.75, 0.45), new THREE.MeshStandardMaterial({ color: 0x475569 }));
-      tbl.position.y = 0.38;
-      const mach = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.3), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
-      mach.position.y = 0.96;
-      g.add(tbl, mach);
-    } else if (t === "raf") {
-      const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.8, 0.35), new THREE.MeshStandardMaterial({ color: 0x78350f }));
-      shelf.position.y = 0.9;
-      g.add(shelf);
+    const modelId = dec.model_id || dec.type || "bitki";
+    let g;
+    if (window.buildFurnitureMesh) {
+      g = window.buildFurnitureMesh(modelId, dec.material, dec, {});
     } else {
-      // Wall painting (tablo-*)
-      const artColor = t === "tablo-manzara" ? 0x38bdf8 : (t === "tablo-teknoloji" ? 0x8b5cf6 : 0x14b8a6);
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 0.07), new THREE.MeshStandardMaterial({ color: 0x78350f }));
-      const art = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.7, 0.08), new THREE.MeshStandardMaterial({ color: artColor, emissive: artColor, emissiveIntensity: 0.25 }));
-      g.add(frame, art);
+      g = new THREE.Group();
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.8, 0.6), new THREE.MeshStandardMaterial({ color: 0x475569 }));
+      box.position.y = 0.4;
+      g.add(box);
     }
     g.position.set(rx + (dec.x || 0), ry + (dec.y || 0), rz + (dec.z || 0));
+    if (dec.rot_y) g.rotation.y = (dec.rot_y * Math.PI) / 180;
     scene.add(g);
+    return g;
   }
 
   const clickTargets = [];
@@ -816,36 +797,137 @@ async function render3DTwin() {
     return bestD < 8 ? best : null;
   }
 
-  const catalog = data.decor_catalog || {};
-  decBtns.innerHTML = "";
-  Object.entries(catalog).forEach(([key, meta]) => {
-    const b = document.createElement("button");
-    b.className = "crumb";
-    b.style.textAlign = "left";
-    b.textContent = `+ ${meta.label}`;
-    b.onclick = async () => {
-      const rm = findNearestRoom();
-      if (!rm) { alert("Lütfen önce bir odanın içine yürüyün."); return; }
-      const isWall = meta.kind === "wall";
-      const dx = isWall ? 0 : (Math.random() - 0.5) * 2.4;
-      const dy = isWall ? 2.1 : 0;
-      const dz = isWall ? -3.95 : (Math.random() - 0.5) * 2.0 + 0.5;
-      try {
-        await api("/api/gui/decor", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ room_id: rm.id, type: key, x: dx, y: dy, z: dz })
-        });
-        addDecorMesh(rm.x, rm.y, rm.z, { type: key, x: dx, y: dy, z: dz });
-      } catch (err) { alert(err.message); }
-    };
-    decBtns.appendChild(b);
-  });
+  const catTabsEl = document.getElementById("catalog-cat-tabs");
+  let activeCatalogCategory = "all";
+  let selectedMaterials = {};
+  let catalogPayload = null;
+
+  async function ensureCatalogLoaded() {
+    if (catalogPayload) return catalogPayload;
+    try {
+      catalogPayload = await api("/api/gui/catalog");
+    } catch (_) {
+      const legacy = Object.entries(data.decor_catalog || {}).map(([key, meta]) => ({
+        model_id: key,
+        label: meta.label,
+        category: "aydinlatma",
+        surface: meta.kind || "floor",
+        footprint_label: "Standart",
+        default_material: "ceviz",
+        materials: ["ceviz", "mese", "antrasit"],
+        description: ""
+      }));
+      catalogPayload = {
+        categories: [{ id: "aydinlatma", label: "Dekor" }],
+        materials: { ceviz: { label: "Ceviz", hex: "#6b4423" }, mese: { label: "Meşe", hex: "#b6895b" }, antrasit: { label: "Antrasit", hex: "#334155" } },
+        items: legacy
+      };
+    }
+    return catalogPayload;
+  }
+
+  function startPendingCatalogPlacement(spec, matKey) {
+    if (typeof window.__distraStartCatalogPreview === "function") {
+      window.__distraStartCatalogPreview(spec, matKey);
+      return true;
+    }
+    return false;
+  }
+
+  async function renderCatalogDrawer() {
+    const cat = await ensureCatalogLoaded();
+    const cats = [{ id: "all", label: "Tümü" }].concat(cat.categories || []);
+    catTabsEl.innerHTML = "";
+    cats.forEach(c => {
+      const tab = document.createElement("button");
+      tab.className = "catalog-tab" + (activeCatalogCategory === c.id ? " active" : "");
+      tab.textContent = c.label;
+      tab.onclick = () => {
+        activeCatalogCategory = c.id;
+        renderCatalogDrawer();
+      };
+      catTabsEl.appendChild(tab);
+    });
+
+    decBtns.innerHTML = "";
+    const filtered = (cat.items || []).filter(it => activeCatalogCategory === "all" || it.category === activeCatalogCategory);
+    filtered.forEach(spec => {
+      const matKey = selectedMaterials[spec.model_id] || spec.default_material;
+      const matHex = (cat.materials[matKey] && cat.materials[matKey].hex) || "#6b4423";
+      const card = document.createElement("div");
+      card.className = "catalog-card";
+
+      const thumbWrap = document.createElement("div");
+      thumbWrap.innerHTML = window.renderCatalogThumbnailSvg ? window.renderCatalogThumbnailSvg(spec, matHex) : "";
+      card.appendChild(thumbWrap);
+
+      const info = document.createElement("div");
+      info.style.flex = "1";
+      const surfLabel = spec.surface === "wall" ? "Duvar" : (spec.surface === "tabletop" ? "Masaüstü" : "Zemin");
+      info.innerHTML = `<div style="font-size:12px;font-weight:700;color:#f8fafc;">${spec.label}</div>` +
+        `<div class="hint" style="font-size:10px;">Alan: ${spec.footprint_label || "-"} &bull; ${surfLabel}</div>`;
+
+      const swRow = document.createElement("div");
+      swRow.className = "catalog-swatches";
+      (spec.materials || [spec.default_material]).forEach(mk => {
+        const sw = document.createElement("button");
+        sw.className = "catalog-swatch" + (mk === matKey ? " active" : "");
+        sw.title = (cat.materials[mk] && cat.materials[mk].label) || mk;
+        sw.style.background = (cat.materials[mk] && cat.materials[mk].hex) || "#6b4423";
+        sw.onclick = () => {
+          selectedMaterials[spec.model_id] = mk;
+          renderCatalogDrawer();
+        };
+        swRow.appendChild(sw);
+      });
+      info.appendChild(swRow);
+
+      const placeBtn = document.createElement("button");
+      placeBtn.className = "crumb";
+      placeBtn.style.fontSize = "11px";
+      placeBtn.textContent = "Odaya Yerleştir";
+      placeBtn.onclick = async () => {
+        if (startPendingCatalogPlacement(spec, matKey)) {
+          decModal.style.display = "none";
+          return;
+        }
+        const rm = findNearestRoom();
+        if (!rm) { alert("Lütfen önce bir odanın içine yürüyün."); return; }
+        const isWall = spec.surface === "wall";
+        const px = isWall ? 0 : 0.4;
+        const py = isWall ? 2.0 : 0;
+        const pz = isWall ? -4.1 : 0.8;
+        try {
+          await api("/api/gui/layout/item/place", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              room_id: rm.id,
+              model_id: spec.model_id,
+              material: matKey,
+              x: px,
+              y: py,
+              z: pz,
+              auto_support: spec.surface === "tabletop",
+              actor: state.actor
+            })
+          });
+          decModal.style.display = "none";
+          render3DTwin();
+        } catch (err) { alert(err.message); }
+      };
+      info.appendChild(placeBtn);
+      card.appendChild(info);
+      decBtns.appendChild(card);
+    });
+  }
+  renderCatalogDrawer();
 
   document.getElementById("btn-decor-3d").onclick = () => {
     if (document.pointerLockElement === dom) document.exitPointerLock();
     const rm = findNearestRoom();
-    document.getElementById("decor-room-hint").textContent = rm ? `Aktif Oda: ${rm.label}` : "Bir odanın içine yürüyün.";
+    document.getElementById("decor-room-hint").textContent = rm ? `Aktif Oda: ${rm.label}` : "Bir odanın içine yürüyün veya Üstten Modu seçin.";
+    renderCatalogDrawer();
     decModal.style.display = decModal.style.display === "none" ? "block" : "none";
   };
   document.getElementById("close-decor-3d").onclick = () => { decModal.style.display = "none"; };

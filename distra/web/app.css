@@ -141,3 +141,13 @@ textarea { width: 100%; min-height: 240px; background: #090d14; color: var(--tex
 .paper-badge-fail { background: #fee2e2; color: #991b1b; }
 .paper-badge-na { background: #e5e7eb; color: #374151; }
 .paper-checklist-summary { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 12px; }
+.catalog-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 10px; }
+.catalog-tab { background: #141c2b; border: 1px solid #26334a; color: var(--muted); padding: 4px 8px; border-radius: 6px; font-size: 11px; cursor: pointer; }
+.catalog-tab.active { background: rgba(74,222,128,0.16); color: #4ade80; border-color: #4ade80; }
+.catalog-card { display: flex; gap: 10px; align-items: flex-start; background: #121a28; border: 1px solid #25334a; border-radius: 8px; padding: 8px; }
+.catalog-swatches { display: flex; gap: 5px; flex-wrap: wrap; margin: 5px 0; }
+.catalog-swatch { width: 16px; height: 16px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.catalog-swatch.active { border-color: #ffffff; box-shadow: 0 0 0 1px #4ade80; }
+.sims-hud-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; background: rgba(10,14,22,0.86); backdrop-filter: blur(8px); border: 1px solid rgba(94,234,212,0.4); border-radius: 12px; padding: 6px 10px; z-index: 9; box-shadow: 0 10px 28px rgba(0,0,0,0.55); max-width: 82vw; }
+.sims-hud-bar .crumb { font-size: 11px; padding: 3px 8px; }
+.sims-hud-bar .crumb.active { border-color: var(--accent); color: var(--accent); background: rgba(94,234,212,0.14); }
