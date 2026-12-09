@@ -390,3 +390,11 @@ def remote_ls(kernel: DistraKernel, path: str = "/", *, timeout: float = 3.0) ->
     clean_path = path or "/"
     items = client.ls(clean_path)
     return {"path": clean_path, "items": items}
+
+
+def remote_world_map(kernel: DistraKernel, *, timeout: float = 3.0) -> dict[str, Any]:
+    state = get_travel_state(kernel)
+    if not state.get("active") or not state.get("endpoint"):
+        raise ValueError("Aktif bir uzak ziyaret yolculuğu yok.")
+    client = DistraNetClient(state["endpoint"], token=state.get("token"), timeout=timeout)
+    return client.world_map()
