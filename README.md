@@ -167,6 +167,7 @@ Build a minimal Debian Bookworm kernel + `initramfs` image that boots straight i
 - [x] Paper-native documents: table notebooks with AI suggestions, notebooks, sheets, books, correspondence (letters/envelopes/postcards), CSV/XLSX (`distra/paper.py`)
 - [x] Inter-computer bus/ship travel, HMAC visitor auth, single-floor social cafes & host moderation (`distra/travel.py`, `distra/public_spaces.py`)
 - [x] Room-scoped SSE speech bubbles, opt-in WebRTC voice, and cross-land read-only public libraries (`distra/realtime.py`)
+- [x] Thread-local SQLite connection pool, two-node stabilization suite & benchmarks (`docs/BENCHMARKS_v0.7.0.md`), 3D remote-world travel, and asymmetric wall resize
 
 ---
 

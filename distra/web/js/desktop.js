@@ -43,6 +43,8 @@ async function load(nodeId = null) {
 }
 
 function render(data) {
+  // The server knows who sits at this computer (or who is visiting); never act as a generic "egemen".
+  if (data.viewer_actor) state.actor = data.viewer_actor;
   const bc = document.getElementById("breadcrumbs");
   bc.innerHTML = "";
   const rootBtn = document.createElement("button");

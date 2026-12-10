@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import uuid
+import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -197,6 +199,43 @@ def _row_to_session(row: sqlite3.Row) -> Session:
     )
 
 
+class _BorrowedConnection:
+    """Proxy delegating to a pooled thread-local connection while ignoring .close()."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+    def close(self) -> None:
+        return None
+
+
+class _ThreadConnection:
+    """Owns one thread's SQLite connection and closes it when that thread's locals are released.
+
+    HTTP servers handle every request on a fresh thread; without this, each request left one
+    open connection (and its file handles) behind for the lifetime of the process.
+    """
+
+    __slots__ = ("conn", "__weakref__")
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn: sqlite3.Connection | None = conn
+
+    def close(self) -> None:
+        conn, self.conn = self.conn, None
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+    def __del__(self) -> None:
+        self.close()
+
+
 class DistraKernel:
     """Core distRA engine managing the flat storage, spatial nodes, and sessions."""
 
@@ -207,80 +246,135 @@ class DistraKernel:
         self.db_path = self.root_dir / "registry.db"
         self.root_dir.mkdir(parents=True, exist_ok=True)
         self.evrak_dir.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._pool_lock = threading.Lock()
+        self._holders: weakref.WeakSet[_ThreadConnection] = weakref.WeakSet()
         self._init_schema()
 
-    @contextmanager
-    def _tx(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
+    @property
+    def open_connection_count(self) -> int:
+        """Number of live pooled connections (one per thread that is still alive)."""
+        with self._pool_lock:
+            return sum(1 for h in self._holders if h.conn is not None)
+
+    def _get_conn(self) -> sqlite3.Connection:
+        holder: _ThreadConnection | None = getattr(self._local, "holder", None)
+        if holder is not None and holder.conn is not None:
+            return holder.conn
+        # check_same_thread=False only so close() may close it from another thread; each
+        # connection is otherwise used exclusively by the thread that created it.
+        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            yield conn
-            if conn.in_transaction:
-                conn.execute("COMMIT")
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
-
-    def _connect_readonly(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        holder = _ThreadConnection(conn)
+        self._local.holder = holder
+        self._local.tx_depth = 0
+        with self._pool_lock:
+            self._holders.add(holder)
         return conn
 
-    def _init_schema(self) -> None:
-        conn = sqlite3.connect(self.db_path, timeout=30.0)
+    def close(self) -> None:
+        """Close all pooled thread-local SQLite connections."""
+        with self._pool_lock:
+            holders = list(self._holders)
+        for h in holders:
+            h.close()
+        if hasattr(self._local, "holder"):
+            delattr(self._local, "holder")
+            self._local.tx_depth = 0
+
+    def __del__(self) -> None:
         try:
-            conn.execute("PRAGMA foreign_keys = ON")
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS nodes (
-                    id TEXT PRIMARY KEY,
-                    parent_id TEXT REFERENCES nodes(id) ON DELETE CASCADE,
-                    node_type TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    owner TEXT NOT NULL,
-                    metadata TEXT NOT NULL DEFAULT '{}',
-                    created_at TEXT NOT NULL,
-                    UNIQUE(parent_id, node_type, name)
-                );
+            self.close()
+        except Exception:
+            pass
 
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_root_unique
-                ON nodes(node_type, name)
-                WHERE parent_id IS NULL;
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        conn = self._get_conn()
+        depth = int(getattr(self._local, "tx_depth", 0))
+        sp_name = f"distra_sp_{depth}"
+        if depth == 0:
+            conn.execute("BEGIN IMMEDIATE")
+        else:
+            conn.execute(f"SAVEPOINT {sp_name}")
+        self._local.tx_depth = depth + 1
+        try:
+            yield conn
+            if depth == 0:
+                if conn.in_transaction:
+                    conn.execute("COMMIT")
+            else:
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+        except Exception:
+            if depth == 0:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+            else:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+            raise
+        finally:
+            self._local.tx_depth = depth
 
-                CREATE INDEX IF NOT EXISTS idx_nodes_parent
-                ON nodes(parent_id);
+    def _connect_readonly(self) -> _BorrowedConnection:
+        return _BorrowedConnection(self._get_conn())
 
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id TEXT PRIMARY KEY,
-                    oda_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-                    actor TEXT NOT NULL,
-                    actor_kind TEXT NOT NULL DEFAULT 'human',
-                    masa_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
-                    status TEXT NOT NULL DEFAULT 'active',
-                    joined_at TEXT NOT NULL,
-                    last_seen TEXT NOT NULL,
-                    UNIQUE(oda_id, actor)
-                );
+    def _init_schema(self) -> None:
+        conn = self._get_conn()
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS nodes (
+                id TEXT PRIMARY KEY,
+                parent_id TEXT REFERENCES nodes(id) ON DELETE CASCADE,
+                node_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                metadata TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                UNIQUE(parent_id, node_type, name)
+            );
 
-                CREATE TABLE IF NOT EXISTS grants (
-                    id TEXT PRIMARY KEY,
-                    node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-                    actor TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    granted_by TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    UNIQUE(node_id, actor)
-                );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_root_unique
+            ON nodes(node_type, name)
+            WHERE parent_id IS NULL;
+
+            CREATE INDEX IF NOT EXISTS idx_nodes_parent
+            ON nodes(parent_id);
+
+            CREATE INDEX IF NOT EXISTS idx_nodes_type
+            ON nodes(node_type);
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY,
+                oda_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+                actor TEXT NOT NULL,
+                actor_kind TEXT NOT NULL DEFAULT 'human',
+                masa_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                joined_at TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                UNIQUE(oda_id, actor)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_oda_status
+            ON sessions(oda_id, status);
+
+            CREATE TABLE IF NOT EXISTS grants (
+                id TEXT PRIMARY KEY,
+                node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+                actor TEXT NOT NULL,
+                role TEXT NOT NULL,
+                granted_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(node_id, actor)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_grants_node_actor
+            ON grants(node_id, actor);
 
                 CREATE TABLE IF NOT EXISTS audit_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -314,8 +408,6 @@ class DistraKernel:
                 );
                 """
             )
-        finally:
-            conn.close()
 
     # ------------------------------------------------------------------
     # Bootstrap & Identity
@@ -520,6 +612,10 @@ class DistraKernel:
         if existing is not None:
             return existing
         return self.create_node(node_type, name, owner=owner, parent_id=parent_id)
+
+    def has_node(self, node_id: str) -> bool:
+        conn = self._connect_readonly()
+        return conn.execute("SELECT 1 FROM nodes WHERE id = ?", (node_id,)).fetchone() is not None
 
     def get_node(self, node_id: str) -> Node:
         conn = self._connect_readonly()
@@ -1028,6 +1124,91 @@ class DistraKernel:
             return [_row_to_session(r) for r in rows]
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Live presence (humans walking around & remote visitors)
+    # ------------------------------------------------------------------
+    PRESENCE_TTL_SECONDS = 45.0
+
+    def move_presence(self, oda_id: str | None, *, actor: str, actor_kind: str = "human") -> Session | None:
+        """Place ``actor`` in ``oda_id`` (or nowhere when ``None``) and refresh its heartbeat.
+
+        Any other active session of the same actor and kind is closed, so a walking
+        person is only ever in one room. Agents keep using :meth:`join_room`.
+        Callers are responsible for venue rules; strict Room ACL is enforced here.
+        """
+        if actor_kind not in ("human", "visitor"):
+            raise KernelError("Canlı konum yalnızca 'human' veya 'visitor' için tutulur.")
+        actor = (actor or "").strip()
+        if not actor:
+            raise KernelError("actor gerekli")
+        if oda_id is not None:
+            oda = self.get_node(oda_id)
+            if oda.node_type != NodeType.ODA:
+                raise KernelError("Canlı konum yalnızca bir 'oda' olabilir.")
+            if self.strict_acl:
+                self.require_room_access(actor, oda_id)
+        now = _now_iso()
+        with self._tx() as conn:
+            conn.execute(
+                """
+                UPDATE sessions SET status = 'left', last_seen = ?
+                WHERE actor = ? AND actor_kind = ? AND status = 'active' AND (? IS NULL OR oda_id != ?)
+                """,
+                (now, actor, actor_kind, oda_id, oda_id),
+            )
+            if oda_id is None:
+                return None
+            existing = conn.execute(
+                "SELECT id, masa_id FROM sessions WHERE oda_id = ? AND actor = ?",
+                (oda_id, actor),
+            ).fetchone()
+            if existing is not None:
+                conn.execute(
+                    "UPDATE sessions SET actor_kind = ?, status = 'active', last_seen = ? WHERE id = ?",
+                    (actor_kind, now, existing["id"]),
+                )
+                sid = existing["id"]
+            else:
+                sid = uuid.uuid4().hex[:12]
+                conn.execute(
+                    """
+                    INSERT INTO sessions (id, oda_id, actor, actor_kind, masa_id, status, joined_at, last_seen)
+                    VALUES (?, ?, ?, ?, NULL, 'active', ?, ?)
+                    """,
+                    (sid, oda_id, actor, actor_kind, now, now),
+                )
+            row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
+            assert row is not None
+            return _row_to_session(row)
+
+    @classmethod
+    def session_is_live(cls, session: Session, *, now: datetime | None = None) -> bool:
+        """Agents are always shown; humans/visitors only while their heartbeat is fresh."""
+        if session.status != "active":
+            return False
+        if session.actor_kind == "agent":
+            return True
+        try:
+            seen = datetime.fromisoformat(session.last_seen)
+        except (TypeError, ValueError):
+            return False
+        ref = now or datetime.now(UTC)
+        if seen.tzinfo is None:
+            seen = seen.replace(tzinfo=UTC)
+        return (ref - seen).total_seconds() <= cls.PRESENCE_TTL_SECONDS
+
+    def list_live_presence(self) -> dict[str, list[Session]]:
+        """Return live sessions grouped by room id (see :meth:`session_is_live`)."""
+        conn = self._connect_readonly()
+        rows = conn.execute("SELECT * FROM sessions WHERE status = 'active' ORDER BY joined_at").fetchall()
+        now = datetime.now(UTC)
+        out: dict[str, list[Session]] = {}
+        for r in rows:
+            s = _row_to_session(r)
+            if self.session_is_live(s, now=now):
+                out.setdefault(s.oda_id, []).append(s)
+        return out
 
     # ------------------------------------------------------------------
     # Permissions, Sovereignty Grants & Audit Log

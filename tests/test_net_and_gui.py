@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -17,7 +18,7 @@ from distra.ontology import NodeType
 
 class TestDistraNetworkAndGUI(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         root = Path(self.tmp.name)
 
         self.tr_kernel = DistraKernel(root / "tr")
@@ -175,7 +176,9 @@ class TestDistraNetworkAndGUI(unittest.TestCase):
                 saray_term = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(saray_term["mode"], "full")
                 self.assertFalse(saray_term["blocked"])
-                self.assertIn("Linux", saray_term["output"])
+                if sys.platform.startswith("linux"):
+                    # The Saray shell is a real Linux shell; on Windows/macOS dev machines only the mode is checked.
+                    self.assertIn("Linux", saray_term["output"])
 
             # Non-Saray desk terminal (ajan-ofisi masa) -> mode == "restricted"
             arsiv_odasi = self.tr_kernel.resolve_path(

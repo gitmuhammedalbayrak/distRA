@@ -28,3 +28,18 @@ jobs:
         run: python3 -c "import distra, distra.mcp_server as m; assert distra.__version__ == m.SERVER_VERSION; print('distra', distra.__version__)"
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
+
+  # Development happens on Windows too: keep the suite green there (file locks, no bash).
+  test-windows:
+    runs-on: windows-latest
+    env:
+      # GitHub's Windows console is cp1252; Turkish CLI output needs UTF-8 stdio.
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v

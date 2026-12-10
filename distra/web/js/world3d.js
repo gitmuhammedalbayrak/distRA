@@ -522,10 +522,21 @@ async function render3DTwin() {
   }
 
   const agentAvatars = [];
-  function addAgentPerson(ax, ay, az, agentName, targetId, roomBounds) {
-    const ag = makeHumanoid({ shirt: 0x059669, pants: 0x1e293b, hair: 0x0f172a, isAgent: true });
-    ag.userData.limbs.torso.userData = { kind: "agent", targetId, label: `AI Personel: ${agentName}` };
-    const lbl = makeLabelSprite(`${agentName} (Aktif)`, "#10b981");
+  const PERSON_STYLES = {
+    agent: { shirt: 0x059669, color: "#10b981", suffix: "(Aktif)" },
+    human: { shirt: 0x2563eb, color: "#60a5fa", suffix: "" },
+    visitor: { shirt: 0xea580c, color: "#fb923c", suffix: "(Misafir)" }
+  };
+  function addAgentPerson(ax, ay, az, agentName, targetId, roomBounds, actorKind = "agent") {
+    const style = PERSON_STYLES[actorKind] || PERSON_STYLES.agent;
+    const isAgent = !PERSON_STYLES[actorKind] || actorKind === "agent";
+    const ag = makeHumanoid({ shirt: style.shirt, pants: 0x1e293b, hair: 0x0f172a, isAgent });
+    ag.userData.limbs.torso.userData = isAgent
+      ? { kind: "agent", targetId, label: `AI Personel: ${agentName}` }
+      : { kind: "person", targetId, label: `${actorKind === "visitor" ? "Misafir" : "Kişi"}: ${agentName}` };
+    ag.userData.actor = agentName;
+    ag.userData.actorKind = actorKind;
+    const lbl = makeLabelSprite(`${agentName} ${style.suffix}`.trim(), style.color);
     lbl.scale.set(2.1, 0.48, 1);
     lbl.position.y = 2.15;
     ag.add(lbl);
@@ -583,6 +594,93 @@ async function render3DTwin() {
   const roomLayoutMeta = {};
   const buildingRecords = [];
   const archLayers = { roofs: [], ceilings: [], walls: [], floorItems: [] };
+
+  // ---- Live presence: people & agents per room, kept in sync with the server ----
+  const viewerActor = data.viewer_actor || state.actor;
+  if (data.viewer_actor) state.actor = data.viewer_actor;
+  const presenceAvatars = new Map(); // `${roomId}|${actor}` -> { group, torso, floorIndex }
+
+  function despawnPresenceAvatar(key) {
+    const entry = presenceAvatars.get(key);
+    if (!entry) return;
+    scene.remove(entry.group);
+    const ai = agentAvatars.indexOf(entry.group);
+    if (ai >= 0) agentAvatars.splice(ai, 1);
+    const ci = clickTargets.indexOf(entry.torso);
+    if (ci >= 0) clickTargets.splice(ci, 1);
+    const li = archLayers.floorItems.findIndex(it => it.obj === entry.group);
+    if (li >= 0) archLayers.floorItems.splice(li, 1);
+    presenceAvatars.delete(key);
+  }
+
+  function syncRoomPresence(roomId, people) {
+    const meta = roomLayoutMeta[roomId];
+    if (!meta || !meta.bounds) return;
+    const wanted = new Map();
+    people.forEach(p => {
+      if (!p || !p.actor || p.actor === viewerActor) return;
+      wanted.set(`${roomId}|${p.actor}`, p);
+    });
+    [...presenceAvatars.keys()].forEach(key => {
+      if (key.startsWith(`${roomId}|`) && !wanted.has(key)) despawnPresenceAvatar(key);
+    });
+    let slot = 0;
+    wanted.forEach((p, key) => {
+      slot += 1;
+      if (presenceAvatars.has(key)) return;
+      const agX = meta.rx + (slot % 2 === 0 ? 0.65 : -0.65);
+      const torso = addAgentPerson(
+        agX, meta.ry, meta.rz + 0.4, p.actor, p.masa_id || meta.mainMasaId || roomId, meta.bounds, p.actor_kind || "agent"
+      );
+      const group = agentAvatars[agentAvatars.length - 1];
+      clickTargets.push(torso);
+      archLayers.floorItems.push({ obj: group, floorIndex: meta.floorIndex });
+      presenceAvatars.set(key, { group, torso, floorIndex: meta.floorIndex });
+    });
+  }
+
+  function applyPresenceSnapshot(rooms) {
+    Object.keys(roomLayoutMeta).forEach(roomId => syncRoomPresence(roomId, (rooms || {})[roomId] || []));
+  }
+
+  function roomAtPlayer() {
+    const p = playerRig.position;
+    for (const meta of Object.values(roomLayoutMeta)) {
+      if (Math.abs(p.y - meta.ry) > 1.9) continue;
+      if (Math.abs(p.x - meta.rx) <= meta.width / 2 && Math.abs(p.z - meta.rz) <= meta.depth / 2) return meta.id;
+    }
+    return null;
+  }
+
+  // Remote visitors are already seated in their arrival room by the host; start there.
+  let presenceRoomId = (remoteVisit && remoteVisit.active && remoteVisit.remote_oda) ? remoteVisit.remote_oda.id : null;
+  let presenceSentAt = 0;
+  let presenceBusy = false;
+  async function presenceTick() {
+    if (presenceBusy || document.hidden) return;
+    presenceBusy = true;
+    try {
+      const here = roomAtPlayer();
+      const now = Date.now();
+      // Outdoors keeps the last room so a visitor stays visible at the venue they reached.
+      if ((here && here !== presenceRoomId) || (presenceRoomId && now - presenceSentAt > 15000)) {
+        if (here) presenceRoomId = here;
+        await api("/api/gui/presence", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ room_id: presenceRoomId })
+        });
+        presenceSentAt = now;
+      }
+      const snap = await api("/api/gui/presence");
+      applyPresenceSnapshot(snap.rooms);
+    } catch (err) {
+      // Network blips are expected while traveling; keep the last known avatars.
+    } finally {
+      presenceBusy = false;
+    }
+  }
+  const presenceTimer = setInterval(presenceTick, 3000);
   const movableGroups = [];
   const floorHitTargets = [];
   const tableHitTargets = [];
@@ -881,13 +979,9 @@ async function render3DTwin() {
           archLayers.floorItems.push({ obj: eg, floorIndex: fi });
         });
 
-        (rm.agents || []).forEach((ag, ai) => {
-          const agX = rx + (ai % 2 === 0 ? 0.65 : -0.65);
-          const rBounds = { minX: rx - roomSpan / 2 + 0.4, maxX: rx + roomSpan / 2 - 0.4, minZ: bz + fp.min_z + 0.5, maxZ: bz + fp.max_z - 0.8 };
-          const agMesh = addAgentPerson(agX, fy + 0.08, rz + 0.4, ag.actor, ag.masa_id || rm.main_masa_id || rm.id, rBounds);
-          clickTargets.push(agMesh);
-          archLayers.floorItems.push({ obj: agMesh.parent.parent, floorIndex: fi });
-        });
+        roomLayoutMeta[rm.id].bounds = { minX: rx - roomSpan / 2 + 0.4, maxX: rx + roomSpan / 2 - 0.4, minZ: bz + fp.min_z + 0.5, maxZ: bz + fp.max_z - 0.8 };
+        roomLayoutMeta[rm.id].mainMasaId = rm.main_masa_id || null;
+        syncRoomPresence(rm.id, rm.agents || []);
 
         (rm.decor || []).forEach((dec) => {
           const dg = addDecorMesh(rx, fy + 0.08, rz, dec);
@@ -1042,9 +1136,19 @@ async function render3DTwin() {
   let activeCornerDrag = null;
   let draftFloorplan = null;
   let previewBoxGroup = null;
+  let previewFillMesh = null;
+  let previewWireLine = null;
   let previewValid = true;
   let previewReason = "";
   let validateTimer = null;
+  let validateSeq = 0;
+  let lastValidatedKey = "";
+  window.__distraDragMetrics = window.__distraDragMetrics || {
+    dragFrames: 0,
+    validateCalls: 0,
+    lastValidateMs: 0,
+    lastPreviewMs: 0
+  };
 
   function maxFloorsCount() {
     return Math.max(1, ...buildingRecords.map(b => b.floorsCount || 1));
@@ -1121,38 +1225,55 @@ async function render3DTwin() {
   }
 
   function clearBuildingHandles() {
+    clearTimeout(validateTimer);
+    validateSeq += 1;
+    lastValidatedKey = "";
+    buildingHandleGroup.traverse(obj => {
+      if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
+      if (obj.material && typeof obj.material.dispose === "function") obj.material.dispose();
+    });
     while (buildingHandleGroup.children.length) {
       buildingHandleGroup.remove(buildingHandleGroup.children[0]);
     }
     cornerHandleMeshes.length = 0;
     previewBoxGroup = null;
+    previewFillMesh = null;
+    previewWireLine = null;
     activeCornerDrag = null;
     draftFloorplan = null;
   }
 
   function refreshBuildingPreviewVisual(rec, fp, valid, reasonText) {
-    if (previewBoxGroup) buildingHandleGroup.remove(previewBoxGroup);
-    const grp = new THREE.Group();
+    const t0 = performance.now();
     const w = Math.max(0.5, fp.max_x - fp.min_x);
     const d = Math.max(0.5, fp.max_z - fp.min_z);
     const cx = rec.bx + (fp.min_x + fp.max_x) / 2;
     const cz = rec.bz + (fp.min_z + fp.max_z) / 2;
     const fy = activeTopFloor * 3.8 + 0.18;
     const col = valid ? 0x4ade80 : 0xf87171;
-    const fill = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, d),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
-    );
-    fill.rotation.x = -Math.PI / 2;
-    fill.position.set(cx, fy + 0.04, cz);
-    const wire = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(w, 3.6, d)),
-      new THREE.LineBasicMaterial({ color: col })
-    );
-    wire.position.set(cx, fy + 1.8, cz);
-    grp.add(fill, wire);
-    buildingHandleGroup.add(grp);
-    previewBoxGroup = grp;
+
+    if (!previewBoxGroup || !previewFillMesh || !previewWireLine) {
+      const grp = new THREE.Group();
+      previewFillMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+      );
+      previewFillMesh.rotation.x = -Math.PI / 2;
+      previewWireLine = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 3.6, 1)),
+        new THREE.LineBasicMaterial({ color: col })
+      );
+      grp.add(previewFillMesh, previewWireLine);
+      buildingHandleGroup.add(grp);
+      previewBoxGroup = grp;
+    }
+
+    previewFillMesh.scale.set(w, d, 1);
+    previewFillMesh.position.set(cx, fy + 0.04, cz);
+    previewFillMesh.material.color.setHex(col);
+    previewWireLine.scale.set(w, 1, d);
+    previewWireLine.position.set(cx, fy + 1.8, cz);
+    previewWireLine.material.color.setHex(col);
 
     // Position the 4 corner handles accurately
     const corners = [
@@ -1171,6 +1292,9 @@ async function render3DTwin() {
       editBanner.style.display = "block";
       editBanner.style.borderColor = valid ? "#4ade80" : "#f87171";
       editBanner.textContent = `Bina Düzenle (${rec.name}): ${w.toFixed(1)}m × ${d.toFixed(1)}m — ${reasonText || (valid ? "Köşeleri sürükleyip bırakın" : "Geçersiz boyut")}`;
+    }
+    if (window.__distraDragMetrics) {
+      window.__distraDragMetrics.lastPreviewMs = Number((performance.now() - t0).toFixed(3));
     }
   }
 
@@ -1852,7 +1976,12 @@ async function render3DTwin() {
         const res = await api("/api/gui/terminal", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ node_id: target.userData.targetId, cmd: cmdText, actor: state.actor })
+          body: JSON.stringify({
+            node_id: target.userData.targetId,
+            cmd: cmdText,
+            actor: state.actor,
+            remote: !!(remoteVisit && remoteVisit.active)
+          })
         });
         if (res.mode === "full") {
           termBadge.textContent = "Saray: Tam Linux Terminali";
@@ -2118,6 +2247,8 @@ async function render3DTwin() {
   };
   const onMouseUp = async () => {
     if (editMode === "building" && activeCornerDrag && activeEditBuilding && draftFloorplan) {
+      clearTimeout(validateTimer);
+      validateSeq += 1;
       const dragRef = activeEditBuilding;
       const fp = { ...draftFloorplan };
       activeCornerDrag = null;
@@ -2138,6 +2269,7 @@ async function render3DTwin() {
           previewValid = false;
           previewReason = val.reason || "Geçersiz bina boyutu.";
           draftFloorplan = { ...dragRef.fp };
+          lastValidatedKey = "";
           refreshBuildingPreviewVisual(dragRef, draftFloorplan, false, previewReason);
           return;
         }
@@ -2158,6 +2290,7 @@ async function render3DTwin() {
         render3DTwin();
       } catch (err) {
         draftFloorplan = { ...dragRef.fp };
+        lastValidatedKey = "";
         refreshBuildingPreviewVisual(dragRef, draftFloorplan, false, err.message);
       }
       return;
@@ -2188,6 +2321,7 @@ async function render3DTwin() {
     if (editMode === "building" && activeCornerDrag && activeEditBuilding && draftFloorplan) {
       const hitPt = intersectFloorPlane(e, activeTopFloor * 3.8 + 0.18);
       if (hitPt) {
+        if (window.__distraDragMetrics) window.__distraDragMetrics.dragFrames += 1;
         const lx = Math.round((hitPt.x - activeEditBuilding.bx) * 2) / 2;
         const lz = Math.round((hitPt.z - activeEditBuilding.bz) * 2) / 2;
         const tag = activeCornerDrag.tag;
@@ -2195,6 +2329,9 @@ async function render3DTwin() {
         if (tag.includes("e")) draftFloorplan.max_x = Math.max(draftFloorplan.min_x + 3.0, lx);
         if (tag.includes("n")) draftFloorplan.min_z = Math.min(draftFloorplan.max_z - 3.0, lz);
         if (tag.includes("s")) draftFloorplan.max_z = Math.max(draftFloorplan.min_z + 3.0, lz);
+        const key = `${draftFloorplan.min_x},${draftFloorplan.max_x},${draftFloorplan.min_z},${draftFloorplan.max_z}`;
+        if (key === lastValidatedKey) return;
+        lastValidatedKey = key;
         const w = draftFloorplan.max_x - draftFloorplan.min_x;
         const d = draftFloorplan.max_z - draftFloorplan.min_z;
         const localOk = w >= 6.0 && d >= 5.0;
@@ -2202,9 +2339,12 @@ async function render3DTwin() {
         previewReason = localOk ? "Bırakınca kaydedilir" : "Minimum 6m × 5m gerekir";
         refreshBuildingPreviewVisual(activeEditBuilding, draftFloorplan, previewValid, previewReason);
         clearTimeout(validateTimer);
+        const seq = ++validateSeq;
         validateTimer = setTimeout(async () => {
-          if (!activeEditBuilding || !draftFloorplan) return;
+          if (!activeEditBuilding || !draftFloorplan || seq !== validateSeq) return;
+          const tv0 = performance.now();
           try {
+            if (window.__distraDragMetrics) window.__distraDragMetrics.validateCalls += 1;
             const res = await api("/api/gui/layout/building/validate", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -2216,11 +2356,13 @@ async function render3DTwin() {
                 max_z: draftFloorplan.max_z
               })
             });
+            if (seq !== validateSeq || !activeEditBuilding || !draftFloorplan) return;
+            if (window.__distraDragMetrics) {
+              window.__distraDragMetrics.lastValidateMs = Number((performance.now() - tv0).toFixed(3));
+            }
             previewValid = !!res.valid;
             previewReason = res.reason || "";
-            if (activeEditBuilding && draftFloorplan) {
-              refreshBuildingPreviewVisual(activeEditBuilding, draftFloorplan, previewValid, previewReason);
-            }
+            refreshBuildingPreviewVisual(activeEditBuilding, draftFloorplan, previewValid, previewReason);
           } catch (_) {}
         }, 70);
       }
@@ -2697,8 +2839,20 @@ async function render3DTwin() {
     activeChatBubbles.set(targetAvatar, { sprite: sp, timerId });
   };
 
+  // Arriving visitors step off the bus inside the room the host seated them in (once per trip).
+  if (remoteVisit && remoteVisit.active && remoteVisit.remote_oda && roomLayoutMeta[remoteVisit.remote_oda.id]) {
+    const spawnKey = `${remoteVisit.endpoint}|${remoteVisit.remote_oda.id}|${remoteVisit.arrived_at || ""}`;
+    if (window.__distraArrivalSpawnKey !== spawnKey) {
+      window.__distraArrivalSpawnKey = spawnKey;
+      const m = roomLayoutMeta[remoteVisit.remote_oda.id];
+      playerRig.position.set(m.rx, m.ry - 0.08, m.rz + Math.min(2.8, m.depth / 2 - 0.8));
+    }
+  }
+  presenceTick();
+
   renderer.setAnimationLoop(animate);
   twinCleanup = () => {
+    clearInterval(presenceTimer);
     clearTimeout(validateTimer);
     clearTimeout(moveValidateTimer);
     activeChatBubbles.forEach((entry, target) => {

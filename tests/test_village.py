@@ -20,7 +20,7 @@ from distra.village import (
 
 class TestVillageAndProviders(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.kernel = DistraKernel(Path(self.tmp.name))
         self.kernel.bootstrap_world(ulke="turkiye", arazi="disk0", beylik="ana-beylik", egemen="egemen")
 

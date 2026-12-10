@@ -60,11 +60,12 @@ MCP uyumlu herhangi bir ajanı bağlamak için:
 }
 ```
 
-## Yenilikler (v0.5.0 & v0.6.0)
+## Yenilikler (v0.5.0 – v0.7.0)
 
 - **3D Mekânsal Editör & Katalog:** Sims benzeri tepe kamerası (`[U]`), kesit duvarlar, köşe sürükleme ile bina boyutlandırma ve eşya taşıma/döndürme (`[X]`/`[R]`).
 - **Kâğıt-Doğal Evraklar:** Tablo defterleri (AI kenar önerileri, CSV/XLSX), mektup/mühürlü zarf/kartpostal, dilekçe, tutanak ve kontrol föyü.
 - **Bilgisayarlar Arası Seyahat & Sosyal Mekânlar:** Otobüs/gemi hatları, HMAC ziyaretçi doğrulama, odalara izole canlı sohbet balonları, varsayılan kapalı WebRTC ses, tek katlı sosyal kafe ve salt-okunur halk kütüphanesi.
+- **v0.7.0 — Stabilizasyon & Performans:** İş parçacığı başına SQLite bağlantı havuzu ve indeksler (büyük dünyada `/api/gui/state` p95 ~%90 daha hızlı), iki bilgisayarlı stabilizasyon testleri ve ölçüm betiği ([`docs/BENCHMARKS_v0.7.0.md`](docs/BENCHMARKS_v0.7.0.md)), 3D otobüs durağı ile uzak dünyayı 3D gezme ve eşyaları yerinde tutan asimetrik duvar boyutlandırma.
 
 ## Testler
 

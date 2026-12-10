@@ -14,7 +14,7 @@ from distra.mcp_server import DistraMCPServer
 
 class TestDistraMCPServer(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.kernel = DistraKernel(Path(self.tmp.name))
         self.kernel.bootstrap_world(
             ulke="turkiye",
