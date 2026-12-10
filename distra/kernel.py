@@ -583,6 +583,10 @@ class DistraKernel:
             return existing
         return self.create_node(node_type, name, owner=owner, parent_id=parent_id)
 
+    def has_node(self, node_id: str) -> bool:
+        conn = self._connect_readonly()
+        return conn.execute("SELECT 1 FROM nodes WHERE id = ?", (node_id,)).fetchone() is not None
+
     def get_node(self, node_id: str) -> Node:
         conn = self._connect_readonly()
         try:
@@ -1090,6 +1094,91 @@ class DistraKernel:
             return [_row_to_session(r) for r in rows]
         finally:
             conn.close()
+
+    # ------------------------------------------------------------------
+    # Live presence (humans walking around & remote visitors)
+    # ------------------------------------------------------------------
+    PRESENCE_TTL_SECONDS = 45.0
+
+    def move_presence(self, oda_id: str | None, *, actor: str, actor_kind: str = "human") -> Session | None:
+        """Place ``actor`` in ``oda_id`` (or nowhere when ``None``) and refresh its heartbeat.
+
+        Any other active session of the same actor and kind is closed, so a walking
+        person is only ever in one room. Agents keep using :meth:`join_room`.
+        Callers are responsible for venue rules; strict Room ACL is enforced here.
+        """
+        if actor_kind not in ("human", "visitor"):
+            raise KernelError("Canlı konum yalnızca 'human' veya 'visitor' için tutulur.")
+        actor = (actor or "").strip()
+        if not actor:
+            raise KernelError("actor gerekli")
+        if oda_id is not None:
+            oda = self.get_node(oda_id)
+            if oda.node_type != NodeType.ODA:
+                raise KernelError("Canlı konum yalnızca bir 'oda' olabilir.")
+            if self.strict_acl:
+                self.require_room_access(actor, oda_id)
+        now = _now_iso()
+        with self._tx() as conn:
+            conn.execute(
+                """
+                UPDATE sessions SET status = 'left', last_seen = ?
+                WHERE actor = ? AND actor_kind = ? AND status = 'active' AND (? IS NULL OR oda_id != ?)
+                """,
+                (now, actor, actor_kind, oda_id, oda_id),
+            )
+            if oda_id is None:
+                return None
+            existing = conn.execute(
+                "SELECT id, masa_id FROM sessions WHERE oda_id = ? AND actor = ?",
+                (oda_id, actor),
+            ).fetchone()
+            if existing is not None:
+                conn.execute(
+                    "UPDATE sessions SET actor_kind = ?, status = 'active', last_seen = ? WHERE id = ?",
+                    (actor_kind, now, existing["id"]),
+                )
+                sid = existing["id"]
+            else:
+                sid = uuid.uuid4().hex[:12]
+                conn.execute(
+                    """
+                    INSERT INTO sessions (id, oda_id, actor, actor_kind, masa_id, status, joined_at, last_seen)
+                    VALUES (?, ?, ?, ?, NULL, 'active', ?, ?)
+                    """,
+                    (sid, oda_id, actor, actor_kind, now, now),
+                )
+            row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
+            assert row is not None
+            return _row_to_session(row)
+
+    @classmethod
+    def session_is_live(cls, session: Session, *, now: datetime | None = None) -> bool:
+        """Agents are always shown; humans/visitors only while their heartbeat is fresh."""
+        if session.status != "active":
+            return False
+        if session.actor_kind == "agent":
+            return True
+        try:
+            seen = datetime.fromisoformat(session.last_seen)
+        except (TypeError, ValueError):
+            return False
+        ref = now or datetime.now(UTC)
+        if seen.tzinfo is None:
+            seen = seen.replace(tzinfo=UTC)
+        return (ref - seen).total_seconds() <= cls.PRESENCE_TTL_SECONDS
+
+    def list_live_presence(self) -> dict[str, list[Session]]:
+        """Return live sessions grouped by room id (see :meth:`session_is_live`)."""
+        conn = self._connect_readonly()
+        rows = conn.execute("SELECT * FROM sessions WHERE status = 'active' ORDER BY joined_at").fetchall()
+        now = datetime.now(UTC)
+        out: dict[str, list[Session]] = {}
+        for r in rows:
+            s = _row_to_session(r)
+            if self.session_is_live(s, now=now):
+                out.setdefault(s.oda_id, []).append(s)
+        return out
 
     # ------------------------------------------------------------------
     # Permissions, Sovereignty Grants & Audit Log

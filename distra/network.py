@@ -29,7 +29,8 @@ from .public_spaces import (
     read_published_book,
     search_library_books,
 )
-from .spatial_layout import build_world_map
+from .desk_terminal import run_restricted_command
+from .spatial_layout import build_presence, build_world_map
 from .realtime import RoomRealtimeHub
 
 
@@ -250,6 +251,14 @@ def _make_handler(
                 raise NetworkAuthError("Bu uç nokta için geçerli ziyaretçi belirteci (Bearer token) gerekli.")
             return None
 
+        def _require_visitor(self) -> str:
+            """Mutating visitor endpoints always need a valid token, even without strict ACL."""
+            claims = self._authenticate(required_if_strict=False)
+            actor = str((claims or {}).get("actor") or "").strip()
+            if not actor:
+                raise NetworkAuthError("Bu işlem için geçerli ziyaretçi belirteci (Bearer token) gerekli.")
+            return actor
+
         def do_GET(self) -> None:  # noqa: N802
             try:
                 parsed = urllib.parse.urlparse(self.path)
@@ -274,6 +283,12 @@ def _make_handler(
                     claims = self._authenticate(required_if_strict=False)
                     actor = (claims or {}).get("actor") or qs.get("actor", [""])[0]
                     self._send_json(200, {"places": _discover_public_places(kernel, actor=actor)})
+                    return
+
+                if req_path == "/api/v1/presence":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or None
+                    self._send_json(200, {"rooms": build_presence(kernel, actor=actor)})
                     return
 
                 if req_path == "/api/v1/world-map":
@@ -472,25 +487,38 @@ def _make_handler(
                     })
                     return
 
+                if self.path == "/api/v1/presence":
+                    actor = self._require_visitor()
+                    room_id = str(data.get("room_id") or "").strip() or None
+                    if room_id is not None:
+                        room = kernel.get_node(room_id)
+                        if room.node_type != NodeType.ODA:
+                            raise ValueError("room_id bir oda olmalıdır.")
+                        bldg = kernel.find_parent_building(room.id)
+                        if bldg is None:
+                            raise PermissionDeniedError("Oda bir binaya bağlı değil.")
+                        _enforce_venue_entry(kernel, bldg, room, actor=actor)
+                    session = kernel.move_presence(room_id, actor=actor, actor_kind="visitor")
+                    self._send_json(200, {"ok": True, "actor": actor, "session": session.to_dict() if session else None})
+                    return
+
+                if self.path == "/api/v1/desk/terminal":
+                    actor = self._require_visitor()
+                    node_id = str(data.get("node_id") or "").strip()
+                    if not node_id:
+                        raise ValueError("node_id gerekli")
+                    res = run_restricted_command(kernel, node_id, str(data.get("cmd") or ""), actor=actor)
+                    self._send_json(200, {**res, "remote": True})
+                    return
+
                 if self.path == "/api/v1/travel/depart":
                     claims = self._authenticate(required_if_strict=False)
                     actor = (claims or {}).get("actor") or str(data.get("actor") or "").strip()
                     if not actor:
                         raise ValueError("actor gerekli")
                     oda_id = str(data.get("oda_id") or "").strip()
-                    if oda_id:
-                        kernel.leave_room(oda_id, actor)
-                    else:
-                        conn = kernel._connect_readonly()
-                        try:
-                            rows = conn.execute(
-                                "SELECT DISTINCT oda_id FROM sessions WHERE actor = ? AND actor_kind = 'visitor' AND status = 'active'",
-                                (actor,),
-                            ).fetchall()
-                        finally:
-                            conn.close()
-                        for r in rows:
-                            kernel.leave_room(r["oda_id"], actor)
+                    # A visitor may have walked to other rooms since arrival: close every visitor session.
+                    kernel.move_presence(None, actor=actor, actor_kind="visitor")
                     self._send_json(200, {"ok": True, "actor": actor, "oda_id": oda_id or None})
                     return
 
@@ -715,6 +743,15 @@ class DistraNetClient:
     def ls(self, path: str = "/") -> list[dict[str, Any]]:
         encoded = urllib.parse.quote(path, safe="/")
         return self._get(f"/api/v1/ls?path={encoded}")["items"]
+
+    def presence(self) -> dict[str, Any]:
+        return self._get("/api/v1/presence")
+
+    def move_presence(self, room_id: str | None) -> dict[str, Any]:
+        return self._post("/api/v1/presence", {"room_id": room_id})
+
+    def desk_terminal(self, node_id: str, cmd: str) -> dict[str, Any]:
+        return self._post("/api/v1/desk/terminal", {"node_id": node_id, "cmd": cmd})
 
     def world_map(self) -> dict[str, Any]:
         return self._get("/api/v1/world-map")

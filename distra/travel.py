@@ -392,9 +392,27 @@ def remote_ls(kernel: DistraKernel, path: str = "/", *, timeout: float = 3.0) ->
     return {"path": clean_path, "items": items}
 
 
-def remote_world_map(kernel: DistraKernel, *, timeout: float = 3.0) -> dict[str, Any]:
+def _active_visit_client(kernel: DistraKernel, *, timeout: float) -> DistraNetClient:
     state = get_travel_state(kernel)
     if not state.get("active") or not state.get("endpoint"):
         raise ValueError("Aktif bir uzak ziyaret yolculuğu yok.")
-    client = DistraNetClient(state["endpoint"], token=state.get("token"), timeout=timeout)
-    return client.world_map()
+    return DistraNetClient(state["endpoint"], token=state.get("token"), timeout=timeout)
+
+
+def remote_world_map(kernel: DistraKernel, *, timeout: float = 3.0) -> dict[str, Any]:
+    return _active_visit_client(kernel, timeout=timeout).world_map()
+
+
+def remote_presence(kernel: DistraKernel, *, timeout: float = 3.0) -> dict[str, Any]:
+    """Live people per room in the land currently being visited."""
+    return _active_visit_client(kernel, timeout=timeout).presence()
+
+
+def remote_move_presence(kernel: DistraKernel, room_id: str | None, *, timeout: float = 3.0) -> dict[str, Any]:
+    """Tell the visited land which room our visitor is walking in (``None`` = outdoors)."""
+    return _active_visit_client(kernel, timeout=timeout).move_presence(room_id)
+
+
+def remote_desk_terminal(kernel: DistraKernel, node_id: str, cmd: str, *, timeout: float = 5.0) -> dict[str, Any]:
+    """Run a restricted desk-terminal command on a desk in the visited land."""
+    return _active_visit_client(kernel, timeout=timeout).desk_terminal(node_id, cmd)

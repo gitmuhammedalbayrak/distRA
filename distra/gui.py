@@ -8,7 +8,6 @@ floors, drop desks, organize binders, and write documents.
 
 from __future__ import annotations
 
-import ast
 import base64
 import json
 import queue
@@ -46,10 +45,14 @@ from .travel import (
     embark_travel,
     get_travel_state,
     list_routes_with_status,
+    remote_desk_terminal,
     remote_ls,
+    remote_move_presence,
+    remote_presence,
     remote_world_map,
     return_from_travel,
 )
+from .desk_terminal import is_saray_desk, run_restricted_command
 from .paper import (
     PaperError,
     add_page,
@@ -84,6 +87,7 @@ from .paper import (
 from .furniture_catalog import list_catalog_payload
 from .spatial_layout import (
     SpatialLayoutError,
+    build_presence,
     build_world_map,
     get_building_floorplan,
     get_room_layout,
@@ -226,6 +230,12 @@ def _default_desk_id(kernel: DistraKernel) -> str | None:
     return None
 
 
+def _local_actor(kernel: DistraKernel) -> str:
+    """The person sitting at this computer: the sovereign (owner) of the first country."""
+    countries = kernel.list_children(None, NodeType.ULKE)
+    return countries[0].owner if countries else "egemen"
+
+
 def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
     """Build architectural Land -> Building -> Floor -> Room map for 2D & 3D views."""
     return build_world_map(kernel)
@@ -326,6 +336,7 @@ def _make_gui_handler(
                                     "vehicle": tstate.get("vehicle"),
                                     "remote_bina": tstate.get("remote_bina"),
                                     "remote_oda": tstate.get("remote_oda"),
+                                    "arrived_at": tstate.get("arrived_at"),
                                 }
                             except Exception:
                                 remote_visit = None
@@ -372,6 +383,9 @@ def _make_gui_handler(
                             "sovereignty": sovereignty,
                             "world_map": world_map,
                             "remote_visit": remote_visit,
+                            "viewer_actor": (
+                                get_travel_state(kernel).get("actor") if remote_visit else None
+                            ) or _local_actor(kernel),
                             "active_oda": active_oda.to_dict() if active_oda else None,
                             "room_furniture": room_furniture,
                             "recent_agent_outputs": collect_recent_agent_outputs(kernel, limit=12),
@@ -484,6 +498,21 @@ def _make_gui_handler(
                     "vehicles": VEHICLE_TYPES,
                     "state": get_travel_state(kernel),
                 })
+                return
+
+            if req_path == "/api/gui/presence":
+                tstate = get_travel_state(kernel)
+                try:
+                    if tstate.get("active"):
+                        rooms = remote_presence(kernel).get("rooms", {})
+                        viewer = tstate.get("actor")
+                    else:
+                        rooms = build_presence(kernel)
+                        viewer = _local_actor(kernel)
+                    self._send_json(200, {"rooms": rooms, "viewer_actor": viewer, "remote": bool(tstate.get("active"))})
+                except NetworkError as exc:
+                    code = exc.status_code if exc.status_code in (401, 403) else 502
+                    self._send_json(code, {"error": str(exc)})
                 return
 
             if req_path == "/api/gui/travel/remote-ls":
@@ -783,14 +812,34 @@ def _make_gui_handler(
                     res = run_demo_agent(kernel)
                     self._send_json(200, res)
                     return
+                if self.path == "/api/gui/presence":
+                    room_id = str(data.get("room_id") or "").strip() or None
+                    tstate = get_travel_state(kernel)
+                    if tstate.get("active"):
+                        try:
+                            self._send_json(200, remote_move_presence(kernel, room_id))
+                        except NetworkError as exc:
+                            code = exc.status_code if exc.status_code in (401, 403) else 502
+                            self._send_json(code, {"error": str(exc)})
+                        return
+                    actor = _local_actor(kernel)
+                    session = kernel.move_presence(room_id, actor=actor, actor_kind="human")
+                    self._send_json(200, {"ok": True, "actor": actor, "session": session.to_dict() if session else None})
+                    return
                 if self.path == "/api/gui/terminal":
-                    node_id = data["node_id"]
+                    node_id = str(data["node_id"])
                     cmd = (data.get("cmd") or "").strip()
                     actor = data.get("actor", "egemen")
-                    node = kernel.get_node(node_id)
-                    ancestors = [node] + kernel.get_ancestors(node_id)
-                    is_saray = any(a.node_type == NodeType.SARAY for a in ancestors)
-                    if is_saray:
+                    tstate = get_travel_state(kernel)
+                    if tstate.get("active") and (data.get("remote") or not kernel.has_node(node_id)):
+                        # Desk belongs to the land we are visiting: run it there, always restricted.
+                        try:
+                            self._send_json(200, remote_desk_terminal(kernel, node_id, cmd))
+                        except NetworkError as exc:
+                            code = exc.status_code if exc.status_code in (401, 403, 404) else 502
+                            self._send_json(code, {"error": str(exc)})
+                        return
+                    if is_saray_desk(kernel, node_id):
                         if not cmd or cmd == "help":
                             self._send_json(200, {
                                 "mode": "full",
@@ -798,13 +847,20 @@ def _make_gui_handler(
                                 "output": "Saray Tam Linux Terminali aktif. Herhangi bir bash/Linux komutu çalıştırabilirsiniz (ör. pwd, uname -a, ls, python3 --version).",
                             })
                             return
-                        proc = subprocess.run(
-                            ["bash", "-lc", cmd],
-                            cwd=str(kernel.root_dir),
-                            capture_output=True,
-                            text=True,
-                            timeout=8,
-                        )
+                        try:
+                            proc = subprocess.run(
+                                ["bash", "-lc", cmd],
+                                cwd=str(kernel.root_dir),
+                                capture_output=True,
+                                text=True,
+                                timeout=8,
+                            )
+                        except subprocess.TimeoutExpired:
+                            self._send_json(200, {"mode": "full", "blocked": False, "exit_code": None, "output": "(zaman aşımı: 8 sn)"})
+                            return
+                        except OSError as exc:
+                            self._send_json(200, {"mode": "full", "blocked": True, "exit_code": None, "output": f"Kabuk başlatılamadı: {exc}"})
+                            return
                         out = (proc.stdout or "") + (proc.stderr or "")
                         self._send_json(200, {
                             "mode": "full",
@@ -813,59 +869,7 @@ def _make_gui_handler(
                             "output": out.strip() or f"(exit {proc.returncode})",
                         })
                         return
-                    # Restricted spatial terminal for non-Saray desks
-                    if not cmd or cmd == "help":
-                        self._send_json(200, {
-                            "mode": "restricted",
-                            "blocked": False,
-                            "output": "Kısıtlı Masa Terminali | İzinli komutlar: help, whoami, pwd, ls, read <evrak>, write <evrak> <icerik>, calc <ifade>",
-                        })
-                        return
-                    if cmd == "whoami":
-                        self._send_json(200, {"mode": "restricted", "blocked": False, "output": f"Aktör: {actor} | Konum: {node.name} (Kısıtlı)"})
-                        return
-                    if cmd == "pwd":
-                        self._send_json(200, {"mode": "restricted", "blocked": False, "output": kernel.format_path(node_id)})
-                        return
-                    if cmd == "ls":
-                        children = kernel.list_children(node_id)
-                        lines = [f"[{c.node_type.value}] {c.name}" for c in children]
-                        self._send_json(200, {"mode": "restricted", "blocked": False, "output": "\n".join(lines) or "(boş masa)"})
-                        return
-                    if cmd.startswith("read "):
-                        target_name = cmd[5:].strip()
-                        children = kernel.list_children(node_id)
-                        match = next((c for c in children if c.name == target_name and c.node_type == NodeType.EVRAK), None)
-                        if not match:
-                            self._send_json(200, {"mode": "restricted", "blocked": False, "output": f"Evrak bulunamadı: {target_name}"})
-                            return
-                        self._send_json(200, {"mode": "restricted", "blocked": False, "output": kernel.read_evrak(match.id)})
-                        return
-                    if cmd.startswith("write "):
-                        parts = cmd[6:].strip().split(" ", 1)
-                        if len(parts) < 2 or not parts[0]:
-                            self._send_json(200, {"mode": "restricted", "blocked": False, "output": "Kullanım: write <evrak-adi> <icerik>"})
-                            return
-                        kernel.write_evrak(node_id, parts[0], parts[1], owner=actor)
-                        self._send_json(200, {"mode": "restricted", "blocked": False, "output": f"Kaydedildi: {parts[0]}"})
-                        return
-                    if cmd.startswith("calc "):
-                        expr = cmd[5:].strip()
-                        try:
-                            tree = ast.parse(expr, mode="eval")
-                            allowed_nodes = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.UAdd, ast.USub)
-                            if not all(isinstance(n, allowed_nodes) for n in ast.walk(tree)):
-                                raise ValueError("Yalnızca temel aritmetik desteklenir.")
-                            val = eval(compile(tree, "<calc>", "eval"), {"__builtins__": {}}, {})
-                            self._send_json(200, {"mode": "restricted", "blocked": False, "output": str(val)})
-                        except Exception as exc:
-                            self._send_json(200, {"mode": "restricted", "blocked": False, "output": f"Hesap hatası: {exc}"})
-                        return
-                    self._send_json(200, {
-                        "mode": "restricted",
-                        "blocked": True,
-                        "output": "[YETKİ SINIRI] Tam Linux terminali yalnızca Saray (Egemen) masasında açıktır. İzin verilenler: help, whoami, pwd, ls, read, write, calc.",
-                    })
+                    self._send_json(200, run_restricted_command(kernel, node_id, cmd, actor=actor))
                     return
                 if self.path == "/api/gui/agent-chat":
                     agent_name = data.get("agent", "Asistan Ajan")

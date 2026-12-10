@@ -1369,6 +1369,16 @@ def update_item_style(
     raise SpatialLayoutError(f"Desteklenmeyen eşya türü: {item_kind}")
 
 
+def build_presence(kernel: DistraKernel, *, actor: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Live people per room id, in the same shape as ``build_world_map`` room ``agents``."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for room_id, sessions in kernel.list_live_presence().items():
+        if actor and kernel.strict_acl and not kernel.can_read(actor, room_id):
+            continue
+        out[room_id] = [{"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id} for s in sessions]
+    return out
+
+
 def build_world_map(
     kernel: DistraKernel,
     *,
@@ -1384,6 +1394,7 @@ def build_world_map(
         return {"ulke": ulke.name, "arazi": "-", "beylik": "-"}, []
 
     decor_map = load_decor(kernel.root_dir)
+    live_presence = kernel.list_live_presence()
     sov: dict[str, str] | None = None
     buildings: list[dict[str, Any]] = []
     for li, arazi in enumerate(arazis):
@@ -1411,8 +1422,7 @@ def build_world_map(
                         dolaps = [{"id": d["id"], "name": d["name"], **d} for d in room_layout["dolaps"]]
                         agents = [
                             {"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id}
-                            for s in kernel.list_room_sessions(r.id)
-                            if s.actor != ulke.owner
+                            for s in live_presence.get(r.id, [])
                         ]
                         rooms.append(
                             {
