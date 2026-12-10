@@ -41,7 +41,26 @@ async function render3DTwin() {
   container.innerHTML = "";
   const data = await api("/api/gui/state");
   const map = data.world_map || [];
-  statusEl.textContent = `${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Arazi"} (${map.length} yapı)`;
+  const remoteVisit = data.remote_visit || null;
+  statusEl.textContent = remoteVisit && remoteVisit.active
+    ? `ZİYARETTE: ${remoteVisit.route_name || "Uzak"} (${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Uzak"})`
+    : `${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Arazi"} (${map.length} yapı)`;
+  const visitBannerEl = document.getElementById("twin3d-visit-banner");
+  const visitLabelEl = document.getElementById("twin3d-visit-label");
+  const returnHomeBtn = document.getElementById("twin3d-return-home-btn");
+  if (visitBannerEl) {
+    if (remoteVisit && remoteVisit.active) {
+      visitBannerEl.style.display = "flex";
+      visitLabelEl.textContent = `${remoteVisit.vehicle === "gemi" ? "⛴️" : "🚌"} Ziyarette: ${remoteVisit.route_name || "Uzak Bilgisayar"} (${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : ""})`;
+      returnHomeBtn.onclick = async () => {
+        await api("/api/gui/travel/return", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        if (typeof load === "function") await load(null);
+        render3DTwin();
+      };
+    } else {
+      visitBannerEl.style.display = "none";
+    }
+  }
 
   const w = container.clientWidth || window.innerWidth;
   const h = container.clientHeight || (window.innerHeight - 48);
@@ -172,6 +191,55 @@ async function render3DTwin() {
   river.rotation.x = -Math.PI / 2;
   river.position.set(0, 0.02, -15);
   scene.add(river);
+
+  // 3D Otobüs Durağı (Transit Stop) when on home computer
+  const transitModal = document.getElementById("twin3d-transit-modal");
+  const transitListEl = document.getElementById("transit-3d-list");
+  document.getElementById("close-transit-3d").onclick = () => { if (transitModal) transitModal.style.display = "none"; };
+  async function openTransitModal3D() {
+    if (!transitModal || !transitListEl) return;
+    if (document.pointerLockElement === dom) document.exitPointerLock();
+    transitModal.style.display = "block";
+    transitListEl.innerHTML = `<span class="hint">Transit hatları kontrol ediliyor...</span>`;
+    try {
+      const res = await api("/api/gui/travel/routes?probe=1");
+      const routes = res.routes || [];
+      if (!routes.length) {
+        transitListEl.innerHTML = `<span class="hint">Henüz kayıtlı hat yok. "Seyahat &amp; Mekânlar" sekmesinden ekleyebilirsiniz.</span>`;
+        return;
+      }
+      transitListEl.innerHTML = "";
+      routes.forEach(r => {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid #25334a;border-radius:8px;background:#090d14;";
+        row.innerHTML = `<div><strong>${r.vehicle === "gemi" ? "⛴️" : "🚌"} ${r.name}</strong><div class="hint" style="font-size:11px;">${r.endpoint} • ${r.online ? "Çevrimiçi" : "Çevrimdışı"}</div></div>`;
+        const goBtn = document.createElement("button");
+        goBtn.className = "new-btn";
+        goBtn.textContent = "Otobüse Bin";
+        goBtn.onclick = async () => {
+          goBtn.disabled = true;
+          goBtn.textContent = "Gidiliyor...";
+          const emb = await api("/api/gui/travel/embark", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ route_id: r.id, actor: state.actor || "guest" })
+          });
+          if (emb.ok) {
+            transitModal.style.display = "none";
+            render3DTwin();
+          } else {
+            alert("Bağlantı başarısız: " + (emb.error || emb.travel_status || "Hata"));
+            goBtn.disabled = false;
+            goBtn.textContent = "Otobüse Bin";
+          }
+        };
+        row.appendChild(goBtn);
+        transitListEl.appendChild(row);
+      });
+    } catch (err) {
+      transitListEl.innerHTML = `<span class="hint">${err.message}</span>`;
+    }
+  }
   // Wooden/Stone Bridge over the River at X = 0
   const bridgeDeck = new THREE.Mesh(
     new THREE.BoxGeometry(6.2, 0.28, 8.2),
@@ -492,6 +560,25 @@ async function render3DTwin() {
   }
 
   const clickTargets = [];
+  if (!remoteVisit) {
+    const busStop = new THREE.Group();
+    busStop.position.set(-10, 0, 14);
+    const basePad = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 2.2), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+    basePad.position.y = 0.07;
+    busStop.add(basePad);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.6, 8), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
+    post.position.set(-1.3, 1.3, 0);
+    busStop.add(post);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 1.8), new THREE.MeshStandardMaterial({ color: 0x0ea5e9 }));
+    roof.position.set(0, 2.5, 0);
+    busStop.add(roof);
+    const signHit = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.8, 0.25), new THREE.MeshStandardMaterial({ color: 0x0284c7, emissive: 0x0369a1, emissiveIntensity: 0.45 }));
+    signHit.position.set(-0.2, 2.15, 0.85);
+    signHit.userData = { kind: "transit_stop", label: "🚌 Otobüs Durağı — Başka Bilgisayara Git [E]" };
+    busStop.add(signHit);
+    clickTargets.push(signHit);
+    scene.add(busStop);
+  }
   const roomCenters = [];
   const roomLayoutMeta = {};
   const buildingRecords = [];
@@ -1971,6 +2058,10 @@ async function render3DTwin() {
       openDeskModal(target);
       return;
     }
+    if (target.userData.kind === "transit_stop") {
+      openTransitModal3D();
+      return;
+    }
     switchTab("spaces");
     load(target.userData.targetId);
   }
@@ -1986,6 +2077,7 @@ async function render3DTwin() {
       if (editMode) { cancelEditMode(); return; }
       if (infoModal.style.display === "block") { infoModal.style.display = "none"; return; }
       if (document.getElementById("twin3d-bag-modal").style.display === "block") { document.getElementById("twin3d-bag-modal").style.display = "none"; return; }
+      if (transitModal && transitModal.style.display === "block") { transitModal.style.display = "none"; return; }
       if (mapExpanded) { toggleMapSize(); return; }
       if (compModal.style.display === "block") { compModal.style.display = "none"; return; }
       if (sittingAt) { sittingAt = null; deskModal.style.display = "none"; return; }

@@ -1368,3 +1368,80 @@ def update_item_style(
 
     raise SpatialLayoutError(f"Desteklenmeyen eşya türü: {item_kind}")
 
+
+def build_world_map(
+    kernel: DistraKernel,
+    *,
+    actor: str | None = None,
+) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
+    """Build architectural Land -> Building -> Floor -> Room map for 2D & 3D views."""
+    countries = kernel.list_children(None, NodeType.ULKE)
+    if not countries:
+        return None, []
+    ulke = countries[0]
+    arazis = kernel.list_children(ulke.id, NodeType.ARAZI)
+    if not arazis:
+        return {"ulke": ulke.name, "arazi": "-", "beylik": "-"}, []
+
+    decor_map = load_decor(kernel.root_dir)
+    sov: dict[str, str] | None = None
+    buildings: list[dict[str, Any]] = []
+    for li, arazi in enumerate(arazis):
+        beyliks = kernel.list_children(arazi.id, NodeType.BEYLIK)
+        if not beyliks:
+            if sov is None:
+                sov = {"ulke": ulke.name, "arazi": arazi.name, "beylik": "-"}
+            continue
+        for beylik in beyliks:
+            if sov is None:
+                sov = {"ulke": ulke.name, "arazi": arazi.name, "beylik": beylik.name}
+            for b in kernel.list_children(beylik.id):
+                if b.node_type not in (NodeType.SARAY, NodeType.BINA):
+                    continue
+                if actor and kernel.strict_acl and not kernel.can_read(actor, b.id):
+                    continue
+                floors: list[dict[str, Any]] = []
+                for f in kernel.list_children(b.id, NodeType.KAT):
+                    rooms: list[dict[str, Any]] = []
+                    for r in kernel.list_children(f.id, NodeType.ODA):
+                        if actor and kernel.strict_acl and not kernel.can_read(actor, r.id):
+                            continue
+                        room_layout = get_room_layout(kernel, r.id, decor_map=decor_map)
+                        masas = [{"id": m["id"], "name": m["name"], **m} for m in room_layout["masas"]]
+                        dolaps = [{"id": d["id"], "name": d["name"], **d} for d in room_layout["dolaps"]]
+                        agents = [
+                            {"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id}
+                            for s in kernel.list_room_sessions(r.id)
+                            if s.actor != ulke.owner
+                        ]
+                        rooms.append(
+                            {
+                                "id": r.id,
+                                "name": r.name,
+                                "main_masa_id": masas[0]["id"] if masas else None,
+                                "masas": masas,
+                                "dolaps": dolaps,
+                                "evraks": room_layout["evraks"],
+                                "bounds": room_layout["bounds"],
+                                "agents": agents,
+                                "decor": room_layout["decor"],
+                            }
+                        )
+                    floors.append({"id": f.id, "name": f.name, "rooms": rooms})
+                buildings.append(
+                    {
+                        "id": b.id,
+                        "name": b.name,
+                        "node_type": b.node_type.value,
+                        "arazi_id": arazi.id,
+                        "arazi_name": arazi.name,
+                        "beylik_name": beylik.name,
+                        "land_index": li,
+                        "floorplan": get_building_floorplan(kernel, b.id),
+                        "floors": floors,
+                    }
+                )
+    if sov is None:
+        sov = {"ulke": ulke.name, "arazi": arazis[0].name, "beylik": "-"}
+    return sov, buildings
+

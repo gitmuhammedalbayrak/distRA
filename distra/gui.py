@@ -47,6 +47,7 @@ from .travel import (
     get_travel_state,
     list_routes_with_status,
     remote_ls,
+    remote_world_map,
     return_from_travel,
 )
 from .paper import (
@@ -83,6 +84,7 @@ from .paper import (
 from .furniture_catalog import list_catalog_payload
 from .spatial_layout import (
     SpatialLayoutError,
+    build_world_map,
     get_building_floorplan,
     get_room_layout,
     move_item,
@@ -226,71 +228,7 @@ def _default_desk_id(kernel: DistraKernel) -> str | None:
 
 def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
     """Build architectural Land -> Building -> Floor -> Room map for 2D & 3D views."""
-    countries = kernel.list_children(None, NodeType.ULKE)
-    if not countries:
-        return None, []
-    ulke = countries[0]
-    arazis = kernel.list_children(ulke.id, NodeType.ARAZI)
-    if not arazis:
-        return {"ulke": ulke.name, "arazi": "-", "beylik": "-"}, []
-
-    decor_map = load_decor(kernel.root_dir)
-    sov: dict[str, str] | None = None
-    buildings: list[dict[str, Any]] = []
-    for li, arazi in enumerate(arazis):
-        beyliks = kernel.list_children(arazi.id, NodeType.BEYLIK)
-        if not beyliks:
-            if sov is None:
-                sov = {"ulke": ulke.name, "arazi": arazi.name, "beylik": "-"}
-            continue
-        for beylik in beyliks:
-            if sov is None:
-                sov = {"ulke": ulke.name, "arazi": arazi.name, "beylik": beylik.name}
-            for b in kernel.list_children(beylik.id):
-                if b.node_type not in (NodeType.SARAY, NodeType.BINA):
-                    continue
-                floors: list[dict[str, Any]] = []
-                for f in kernel.list_children(b.id, NodeType.KAT):
-                    rooms: list[dict[str, Any]] = []
-                    for r in kernel.list_children(f.id, NodeType.ODA):
-                        room_layout = get_room_layout(kernel, r.id, decor_map=decor_map)
-                        masas = [{"id": m["id"], "name": m["name"], **m} for m in room_layout["masas"]]
-                        dolaps = [{"id": d["id"], "name": d["name"], **d} for d in room_layout["dolaps"]]
-                        agents = [
-                            {"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id}
-                            for s in kernel.list_room_sessions(r.id)
-                            if s.actor != ulke.owner
-                        ]
-                        rooms.append(
-                            {
-                                "id": r.id,
-                                "name": r.name,
-                                "main_masa_id": masas[0]["id"] if masas else None,
-                                "masas": masas,
-                                "dolaps": dolaps,
-                                "evraks": room_layout["evraks"],
-                                "bounds": room_layout["bounds"],
-                                "agents": agents,
-                                "decor": room_layout["decor"],
-                            }
-                        )
-                    floors.append({"id": f.id, "name": f.name, "rooms": rooms})
-                buildings.append(
-                    {
-                        "id": b.id,
-                        "name": b.name,
-                        "node_type": b.node_type.value,
-                        "arazi_id": arazi.id,
-                        "arazi_name": arazi.name,
-                        "beylik_name": beylik.name,
-                        "land_index": li,
-                        "floorplan": get_building_floorplan(kernel, b.id),
-                        "floors": floors,
-                    }
-                )
-    if sov is None:
-        sov = {"ulke": ulke.name, "arazi": arazis[0].name, "beylik": "-"}
-    return sov, buildings
+    return build_world_map(kernel)
 
 
 class _DaemonThreadingHTTPServer(ThreadingHTTPServer):
@@ -373,6 +311,24 @@ def _make_gui_handler(
                     allowed = [t.value for t in kernel.allowed_children_for(node_id)]
                     audit = [e.to_dict() for e in kernel.list_audit_log(limit=12)]
                     sovereignty, world_map = _build_world_map(kernel)
+                    remote_visit: dict[str, Any] | None = None
+                    if qs.get("local", ["0"])[0] != "1":
+                        tstate = get_travel_state(kernel)
+                        if tstate.get("active"):
+                            try:
+                                rem_map = remote_world_map(kernel)
+                                sovereignty = rem_map.get("sovereignty") or sovereignty
+                                world_map = rem_map.get("world_map") or world_map
+                                remote_visit = {
+                                    "active": True,
+                                    "route_name": tstate.get("route_name"),
+                                    "endpoint": tstate.get("endpoint"),
+                                    "vehicle": tstate.get("vehicle"),
+                                    "remote_bina": tstate.get("remote_bina"),
+                                    "remote_oda": tstate.get("remote_oda"),
+                                }
+                            except Exception:
+                                remote_visit = None
 
                     active_oda = None
                     room_furniture: list[dict[str, Any]] = []
@@ -415,6 +371,7 @@ def _make_gui_handler(
                             "audit": audit,
                             "sovereignty": sovereignty,
                             "world_map": world_map,
+                            "remote_visit": remote_visit,
                             "active_oda": active_oda.to_dict() if active_oda else None,
                             "room_furniture": room_furniture,
                             "recent_agent_outputs": collect_recent_agent_outputs(kernel, limit=12),

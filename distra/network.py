@@ -29,6 +29,7 @@ from .public_spaces import (
     read_published_book,
     search_library_books,
 )
+from .spatial_layout import build_world_map
 from .realtime import RoomRealtimeHub
 
 
@@ -273,6 +274,13 @@ def _make_handler(
                     claims = self._authenticate(required_if_strict=False)
                     actor = (claims or {}).get("actor") or qs.get("actor", [""])[0]
                     self._send_json(200, {"places": _discover_public_places(kernel, actor=actor)})
+                    return
+
+                if req_path == "/api/v1/world-map":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or qs.get("actor", [""])[0]
+                    sov, buildings = build_world_map(kernel, actor=actor or None)
+                    self._send_json(200, {"sovereignty": sov, "world_map": buildings})
                     return
 
                 if req_path == "/api/v1/ls":
@@ -707,6 +715,9 @@ class DistraNetClient:
     def ls(self, path: str = "/") -> list[dict[str, Any]]:
         encoded = urllib.parse.quote(path, safe="/")
         return self._get(f"/api/v1/ls?path={encoded}")["items"]
+
+    def world_map(self) -> dict[str, Any]:
+        return self._get("/api/v1/world-map")
 
     def read_evrak(self, path: str) -> dict[str, Any]:
         encoded = urllib.parse.quote(path, safe="/")

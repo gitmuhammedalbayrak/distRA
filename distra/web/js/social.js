@@ -69,7 +69,10 @@ function renderSocialView() {
             <strong>${t.vehicle === "gemi" ? "⛴️ Gemi" : "🚌 Otobüs"} ile Uzak Ziyaret Aktif</strong>
             <div class="hint">Hedef: ${_escapeHtml(t.endpoint)} &bull; Bina: ${_escapeHtml(rb.name || "-")} &bull; Oda: ${_escapeHtml(ro.name || "-")} &bull; Yerel oturumlar korunuyor (${origin.active_session_count || 0})</div>
           </div>
-          <button class="new-btn" id="travel-return-btn" style="border-color:var(--gold);color:var(--gold);">Kendi Bilgisayarıma Dön</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="new-btn" id="travel-enter-3d-btn" style="background:linear-gradient(135deg,#0d9488,#2563eb);border:none;color:#fff;">3D Dünyasını Gez</button>
+            <button class="new-btn" id="travel-return-btn" style="border-color:var(--gold);color:var(--gold);">Kendi Bilgisayarıma Dön</button>
+          </div>
         </div>
         <div style="margin-top:10px;">
           <div class="hint" style="margin-bottom:6px;">Uzak Dizin (<code>${_escapeHtml(socialState.remotePath || "/")}</code>) <button class="crumb" id="remote-root-btn">/</button></div>
@@ -214,6 +217,11 @@ function renderSocialView() {
       }
     };
   });
+
+  const enter3dBtn = document.getElementById("travel-enter-3d-btn");
+  if (enter3dBtn) {
+    enter3dBtn.onclick = () => switchTab("3d");
+  }
 
   const retBtn = document.getElementById("travel-return-btn");
   if (retBtn) {
