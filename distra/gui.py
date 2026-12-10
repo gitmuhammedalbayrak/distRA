@@ -253,7 +253,7 @@ def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[
                 for f in kernel.list_children(b.id, NodeType.KAT):
                     rooms: list[dict[str, Any]] = []
                     for r in kernel.list_children(f.id, NodeType.ODA):
-                        room_layout = get_room_layout(kernel, r.id)
+                        room_layout = get_room_layout(kernel, r.id, decor_map=decor_map)
                         masas = [{"id": m["id"], "name": m["name"], **m} for m in room_layout["masas"]]
                         dolaps = [{"id": d["id"], "name": d["name"], **d} for d in room_layout["dolaps"]]
                         agents = [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -197,6 +198,19 @@ def _row_to_session(row: sqlite3.Row) -> Session:
     )
 
 
+class _BorrowedConnection:
+    """Proxy delegating to a pooled thread-local connection while ignoring .close()."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+    def close(self) -> None:
+        return None
+
+
 class DistraKernel:
     """Core distRA engine managing the flat storage, spatial nodes, and sessions."""
 
@@ -207,80 +221,130 @@ class DistraKernel:
         self.db_path = self.root_dir / "registry.db"
         self.root_dir.mkdir(parents=True, exist_ok=True)
         self.evrak_dir.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._pool_lock = threading.Lock()
+        self._all_conns: list[sqlite3.Connection] = []
         self._init_schema()
 
-    @contextmanager
-    def _tx(self) -> Iterator[sqlite3.Connection]:
+    def _get_conn(self) -> sqlite3.Connection:
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is not None:
+            return conn
         conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            yield conn
-            if conn.in_transaction:
-                conn.execute("COMMIT")
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
-
-    def _connect_readonly(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        self._local.conn = conn
+        self._local.tx_depth = 0
+        with self._pool_lock:
+            self._all_conns.append(conn)
         return conn
 
-    def _init_schema(self) -> None:
-        conn = sqlite3.connect(self.db_path, timeout=30.0)
+    def close(self) -> None:
+        """Close all pooled thread-local SQLite connections."""
+        with self._pool_lock:
+            conns = list(self._all_conns)
+            self._all_conns.clear()
+        for c in conns:
+            try:
+                c.close()
+            except sqlite3.Error:
+                pass
+        if hasattr(self._local, "conn"):
+            delattr(self._local, "conn")
+            self._local.tx_depth = 0
+
+    def __del__(self) -> None:
         try:
-            conn.execute("PRAGMA foreign_keys = ON")
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS nodes (
-                    id TEXT PRIMARY KEY,
-                    parent_id TEXT REFERENCES nodes(id) ON DELETE CASCADE,
-                    node_type TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    owner TEXT NOT NULL,
-                    metadata TEXT NOT NULL DEFAULT '{}',
-                    created_at TEXT NOT NULL,
-                    UNIQUE(parent_id, node_type, name)
-                );
+            self.close()
+        except Exception:
+            pass
 
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_root_unique
-                ON nodes(node_type, name)
-                WHERE parent_id IS NULL;
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        conn = self._get_conn()
+        depth = int(getattr(self._local, "tx_depth", 0))
+        sp_name = f"distra_sp_{depth}"
+        if depth == 0:
+            conn.execute("BEGIN IMMEDIATE")
+        else:
+            conn.execute(f"SAVEPOINT {sp_name}")
+        self._local.tx_depth = depth + 1
+        try:
+            yield conn
+            if depth == 0:
+                if conn.in_transaction:
+                    conn.execute("COMMIT")
+            else:
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+        except Exception:
+            if depth == 0:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+            else:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+            raise
+        finally:
+            self._local.tx_depth = depth
 
-                CREATE INDEX IF NOT EXISTS idx_nodes_parent
-                ON nodes(parent_id);
+    def _connect_readonly(self) -> _BorrowedConnection:
+        return _BorrowedConnection(self._get_conn())
 
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id TEXT PRIMARY KEY,
-                    oda_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-                    actor TEXT NOT NULL,
-                    actor_kind TEXT NOT NULL DEFAULT 'human',
-                    masa_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
-                    status TEXT NOT NULL DEFAULT 'active',
-                    joined_at TEXT NOT NULL,
-                    last_seen TEXT NOT NULL,
-                    UNIQUE(oda_id, actor)
-                );
+    def _init_schema(self) -> None:
+        conn = self._get_conn()
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS nodes (
+                id TEXT PRIMARY KEY,
+                parent_id TEXT REFERENCES nodes(id) ON DELETE CASCADE,
+                node_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                metadata TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                UNIQUE(parent_id, node_type, name)
+            );
 
-                CREATE TABLE IF NOT EXISTS grants (
-                    id TEXT PRIMARY KEY,
-                    node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-                    actor TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    granted_by TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    UNIQUE(node_id, actor)
-                );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_root_unique
+            ON nodes(node_type, name)
+            WHERE parent_id IS NULL;
+
+            CREATE INDEX IF NOT EXISTS idx_nodes_parent
+            ON nodes(parent_id);
+
+            CREATE INDEX IF NOT EXISTS idx_nodes_type
+            ON nodes(node_type);
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY,
+                oda_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+                actor TEXT NOT NULL,
+                actor_kind TEXT NOT NULL DEFAULT 'human',
+                masa_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                joined_at TEXT NOT NULL,
+                last_seen TEXT NOT NULL,
+                UNIQUE(oda_id, actor)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_oda_status
+            ON sessions(oda_id, status);
+
+            CREATE TABLE IF NOT EXISTS grants (
+                id TEXT PRIMARY KEY,
+                node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+                actor TEXT NOT NULL,
+                role TEXT NOT NULL,
+                granted_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(node_id, actor)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_grants_node_actor
+            ON grants(node_id, actor);
 
                 CREATE TABLE IF NOT EXISTS audit_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -314,8 +378,6 @@ class DistraKernel:
                 );
                 """
             )
-        finally:
-            conn.close()
 
     # ------------------------------------------------------------------
     # Bootstrap & Identity

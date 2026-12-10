@@ -319,6 +319,7 @@ def get_room_layout(
     room_id: str,
     *,
     floorplan_override: dict[str, Any] | None = None,
+    decor_map: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Collect normalized layout entries for all desks, cabinets, tabletop docs, and decor in a room."""
     bounds = get_room_bounds(kernel, room_id, floorplan_override=floorplan_override)
@@ -454,8 +455,8 @@ def get_room_layout(
                 "explicit_placement": has_saved,
             })
 
-    decor_map = load_decor(kernel.root_dir)
-    for di, dec in enumerate(decor_map.get(room_id, [])):
+    resolved_decor = decor_map if decor_map is not None else load_decor(kernel.root_dir)
+    for di, dec in enumerate(resolved_decor.get(room_id, [])):
         item_type = str(dec.get("model_id") or dec.get("type") or "bitki")
         spec = resolve_geometry_spec(item_type, item_type)
         decor_out.append({
@@ -731,6 +732,7 @@ def validate_floorplan_resize(
             "floorplan": fp,
         }
 
+    decor_map = load_decor(kernel.root_dir)
     floors = kernel.list_children(building_id, NodeType.KAT)
     for fl in floors:
         rooms = kernel.list_children(fl.id, NodeType.ODA)
@@ -742,7 +744,7 @@ def validate_floorplan_resize(
                 "floorplan": fp,
             }
         for rm in rooms:
-            layout = get_room_layout(kernel, rm.id, floorplan_override=fp)
+            layout = get_room_layout(kernel, rm.id, floorplan_override=fp, decor_map=decor_map)
             new_bounds = layout["bounds"]
             supports = _supports_for_room(layout)
             for item in layout["items"]:
