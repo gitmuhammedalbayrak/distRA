@@ -32,6 +32,9 @@ jobs:
   # Development happens on Windows too: keep the suite green there (file locks, no bash).
   test-windows:
     runs-on: windows-latest
+    env:
+      # GitHub's Windows console is cp1252; Turkish CLI output needs UTF-8 stdio.
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.12
