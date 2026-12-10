@@ -467,7 +467,7 @@ class TestSpatialLayoutAndCatalog(unittest.TestCase):
         laptop = place_catalog_item(
             self.kernel,
             room_id=r_single.id,
-            model_id="bilgisayar",
+            model_id="lamba-masa",
             x=3.9,
             y=0.75,
             z=2.7,
