@@ -9,7 +9,9 @@ floors, drop desks, organize binders, and write documents.
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
+import os
 import queue
 import re
 import subprocess
@@ -224,6 +226,32 @@ def _default_desk_id(kernel: DistraKernel) -> str | None:
                             return masa.id
                         return oda.id
     return None
+
+
+REMOTE_SHELL_NOTICE = (
+    "[GÜVENLİK] Saray tam terminali yalnızca bu bilgisayardan (127.0.0.1) açılır; "
+    "ağ üzerinden kısıtlı masa terminali kullanılır."
+)
+
+
+def full_shell_allowed(client_host: str) -> bool:
+    """Whether a GUI client may run raw ``bash`` on a Saray desk.
+
+    Default: only loopback clients (the kiosk browser on the same machine).
+    ``DISTRA_DISABLE_SARAY_SHELL=1`` turns the full shell off entirely;
+    ``DISTRA_ALLOW_REMOTE_SHELL=1`` deliberately allows network clients (e.g. a QEMU host port-forward).
+    """
+    if os.environ.get("DISTRA_DISABLE_SARAY_SHELL") == "1":
+        return False
+    if os.environ.get("DISTRA_ALLOW_REMOTE_SHELL") == "1":
+        return True
+    try:
+        addr = ipaddress.ip_address((client_host or "").split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_loopback
 
 
 def _local_actor(kernel: DistraKernel) -> str:
@@ -835,7 +863,15 @@ def _make_gui_handler(
                             code = exc.status_code if exc.status_code in (401, 403, 404) else 502
                             self._send_json(code, {"error": str(exc)})
                         return
-                    if is_saray_desk(kernel, node_id):
+                    saray_desk = is_saray_desk(kernel, node_id)
+                    if saray_desk and not full_shell_allowed(self.client_address[0]):
+                        # Never hand a raw shell to a network client; fall back to the restricted desk.
+                        res = run_restricted_command(kernel, node_id, cmd, actor=actor)
+                        if not cmd or cmd == "help" or res.get("blocked"):
+                            res["output"] = f"{REMOTE_SHELL_NOTICE}\n{res['output']}"
+                        self._send_json(200, res)
+                        return
+                    if saray_desk:
                         if not cmd or cmd == "help":
                             self._send_json(200, {
                                 "mode": "full",
