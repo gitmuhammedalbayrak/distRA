@@ -18,7 +18,7 @@ python3 -m unittest tests/test_stabilization_and_perf.py -v
 
 ## Uygulanan Darboğaz İyileştirmeleri
 1. **İş parçacığı düzeyinde SQLite bağlantı havuzu (`distra/kernel.py`):** `_get_conn()`, `_BorrowedConnection`, iç içe `SAVEPOINT` destekli `_tx()` ve tek seferlik bağlantı `PRAGMA` başlatımı; `nodes(node_type)`, `sessions(oda_id, status)` ve `grants(node_id, actor)` indeksleri.
-2. **Önbellekli dekor okuması (`distra/spatial_layout.py`, `distra/gui.py`):** `_build_world_map` ve `validate_floorplan_resize` içinde `room_decor.json` oda başına tekrar okumak yerine çağrı başına tek sefer okunup `get_room_layout(..., decor_map=...)` ile paylaşılıyor.
+2. **Önbellekli dekor okuması (`distra/spatial_layout.py`):** `build_world_map` ve `validate_floorplan_resize` içinde `room_decor.json` oda başına tekrar okumak yerine çağrı başına tek sefer okunup `get_room_layout(..., decor_map=...)` ile paylaşılıyor.
 
 ## Önce / Sonra Karşılaştırması (ms)
 

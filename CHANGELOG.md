@@ -2,6 +2,18 @@
 
 All notable changes to **distRA** are documented in this file.
 
+## [0.7.0] - 2026-12-10
+
+### Added
+- **3D Inter-Computer Travel**: Added `/api/v1/world-map`, a 3D bus stop in the world view, and 3D rendering of the remote host's world while visiting (`distra/travel.py`, `distra/network.py`, `distra/web/js/world3d.js`, `distra/web/js/social.js`).
+- **Two-Node Stabilization & Benchmark Suite (#25)**: Added `tests/test_stabilization_and_perf.py`, `scripts/benchmark_two_node.py`, and `docs/BENCHMARKS_v0.7.0.md` covering library publish, guest travel, SSE chat, and table-notebook flows across two `strict_acl` hosts.
+- **Asymmetric Wall Resize**: Expanding or shrinking a single building wall now preserves the world position of desks, tabletop documents/decor, and wall-mounted items; shrinking a wall past furniture is rejected without mutation.
+
+### Changed
+- **Thread-Local SQLite Connection Pool (#25)**: `distra/kernel.py` reuses per-thread connections with one-time `PRAGMA` setup, nested `SAVEPOINT` transactions, and new indexes on `nodes(node_type)`, `sessions(oda_id, status)`, and `grants(node_id, actor)`. `/api/gui/state` p95 is ~90% faster on large worlds.
+- **Cached Decor Reads**: World map construction moved to `spatial_layout.build_world_map` and reads `room_decor.json` once per call instead of once per room.
+- **Lighter 3D Floorplan Drag Preview**: Reused preview meshes and de-duplicated, sequence-guarded validation requests in `distra/web/js/world3d.js`.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added
