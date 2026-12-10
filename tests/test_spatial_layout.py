@@ -422,6 +422,102 @@ class TestSpatialLayoutAndCatalog(unittest.TestCase):
         finally:
             gui.stop()
 
+    def test_asymmetric_wall_resize_preserves_desk_and_tabletop_alignment(self) -> None:
+        # 1) Empty room: asymmetric expand & shrink works cleanly
+        b_empty = self.kernel.create_node(NodeType.BINA, "bos-bina", owner="hakan", parent_id=self.world["beylik"].id)
+        k_empty = self.kernel.create_node(NodeType.KAT, "kat-1", owner="hakan", parent_id=b_empty.id)
+        self.kernel.create_node(NodeType.ODA, "bos-oda", owner="hakan", parent_id=k_empty.id)
+        fp_exp = update_building_floorplan(
+            self.kernel, b_empty.id, actor="hakan", min_x=-6.0, max_x=8.0, min_z=-4.4, max_z=5.4
+        )
+        self.assertEqual(fp_exp["width"], 14.0)
+        self.assertEqual(fp_exp["depth"], 9.8)
+
+        # 2) Empty desk near east/south wall: shrinking far (west) wall preserves world pos;
+        #    shrinking near (east) wall past desk is rejected without mutation.
+        b_single = self.kernel.create_node(NodeType.BINA, "tek-oda-bina", owner="hakan", parent_id=self.world["beylik"].id)
+        k_single = self.kernel.create_node(NodeType.KAT, "kat-1", owner="hakan", parent_id=b_single.id)
+        r_single = self.kernel.create_node(NodeType.ODA, "ofis", owner="hakan", parent_id=k_single.id)
+        desk = self.kernel.create_node(NodeType.MASA, "kenar-masa", owner="hakan", parent_id=r_single.id)
+
+        # Default building: min_x=-6, max_x=6, min_z=-4.4, max_z=4.4 (center 0, 0)
+        move_item(
+            self.kernel,
+            item_kind="masa",
+            item_id=desk.id,
+            target_room_id=r_single.id,
+            x=4.2,
+            y=0.0,
+            z=2.8,
+            actor="hakan",
+        )
+        # 3) Add tabletop evrak + tabletop decor on that desk
+        ev = self.kernel.write_evrak(desk.id, "plan.txt", "icerik", owner="hakan")
+        move_item(
+            self.kernel,
+            item_kind="evrak",
+            item_id=ev.id,
+            target_room_id=r_single.id,
+            x=4.5,
+            y=0.75,
+            z=2.9,
+            support_id=desk.id,
+            actor="hakan",
+        )
+        laptop = place_catalog_item(
+            self.kernel,
+            room_id=r_single.id,
+            model_id="bilgisayar",
+            x=3.9,
+            y=0.75,
+            z=2.7,
+            support_id=desk.id,
+            actor="hakan",
+        )
+        # 4) Add a wall-mounted painting on north wall (z = -4.4)
+        art = place_catalog_item(
+            self.kernel,
+            room_id=r_single.id,
+            model_id="tablo-manzara",
+            x=0.0,
+            y=1.6,
+            z=-4.35,
+            actor="hakan",
+        )
+
+        # Shrinking east wall past desk must fail with zero mutation
+        bad = validate_floorplan_resize(self.kernel, b_single.id, min_x=-6.0, max_x=4.0, min_z=-4.4, max_z=4.4)
+        self.assertFalse(bad["valid"])
+        with self.assertRaises(SpatialBoundsError):
+            update_building_floorplan(
+                self.kernel, b_single.id, actor="hakan", min_x=-6.0, max_x=4.0, min_z=-4.4, max_z=4.4
+            )
+        before_layout = get_room_layout(self.kernel, r_single.id)
+        desk_before = next(i for i in before_layout["masas"] if i["id"] == desk.id)
+        self.assertEqual(desk_before["x"], 4.2)
+
+        # Asymmetric shrink of far west wall (-6 -> -2) shifts room center from 0 to +2.0
+        # World position of desk stays 4.2 -> new local x = 4.2 - 2.0 = 2.2
+        update_building_floorplan(
+            self.kernel, b_single.id, actor="hakan", min_x=-2.0, max_x=6.0, min_z=-4.4, max_z=4.4
+        )
+        reloaded = DistraKernel(self.root, strict_acl=True)
+        after = get_room_layout(reloaded, r_single.id)
+        desk_after = next(i for i in after["masas"] if i["id"] == desk.id)
+        ev_after = next(i for i in after["evraks"] if i["id"] == ev.id)
+        laptop_after = next(i for i in after["decor"] if i["id"] == laptop["id"])
+        art_after = next(i for i in after["decor"] if i["id"] == art["id"])
+
+        self.assertAlmostEqual(desk_after["x"], 2.2, places=3)
+        self.assertAlmostEqual(desk_after["z"], 2.8, places=3)
+        # Relative tabletop offsets preserved to 0.000
+        self.assertAlmostEqual(ev_after["x"] - desk_after["x"], 0.3, places=3)
+        self.assertAlmostEqual(ev_after["z"] - desk_after["z"], 0.1, places=3)
+        self.assertAlmostEqual(laptop_after["x"] - desk_after["x"], -0.3, places=3)
+        self.assertAlmostEqual(laptop_after["z"] - desk_after["z"], -0.1, places=3)
+        # Wall art stays snapped to north wall
+        self.assertAlmostEqual(art_after["z"], -4.35, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

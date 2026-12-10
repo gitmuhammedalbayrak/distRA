@@ -955,9 +955,19 @@ async function render3DTwin() {
   let activeCornerDrag = null;
   let draftFloorplan = null;
   let previewBoxGroup = null;
+  let previewFillMesh = null;
+  let previewWireLine = null;
   let previewValid = true;
   let previewReason = "";
   let validateTimer = null;
+  let validateSeq = 0;
+  let lastValidatedKey = "";
+  window.__distraDragMetrics = window.__distraDragMetrics || {
+    dragFrames: 0,
+    validateCalls: 0,
+    lastValidateMs: 0,
+    lastPreviewMs: 0
+  };
 
   function maxFloorsCount() {
     return Math.max(1, ...buildingRecords.map(b => b.floorsCount || 1));
@@ -1034,38 +1044,55 @@ async function render3DTwin() {
   }
 
   function clearBuildingHandles() {
+    clearTimeout(validateTimer);
+    validateSeq += 1;
+    lastValidatedKey = "";
+    buildingHandleGroup.traverse(obj => {
+      if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
+      if (obj.material && typeof obj.material.dispose === "function") obj.material.dispose();
+    });
     while (buildingHandleGroup.children.length) {
       buildingHandleGroup.remove(buildingHandleGroup.children[0]);
     }
     cornerHandleMeshes.length = 0;
     previewBoxGroup = null;
+    previewFillMesh = null;
+    previewWireLine = null;
     activeCornerDrag = null;
     draftFloorplan = null;
   }
 
   function refreshBuildingPreviewVisual(rec, fp, valid, reasonText) {
-    if (previewBoxGroup) buildingHandleGroup.remove(previewBoxGroup);
-    const grp = new THREE.Group();
+    const t0 = performance.now();
     const w = Math.max(0.5, fp.max_x - fp.min_x);
     const d = Math.max(0.5, fp.max_z - fp.min_z);
     const cx = rec.bx + (fp.min_x + fp.max_x) / 2;
     const cz = rec.bz + (fp.min_z + fp.max_z) / 2;
     const fy = activeTopFloor * 3.8 + 0.18;
     const col = valid ? 0x4ade80 : 0xf87171;
-    const fill = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, d),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
-    );
-    fill.rotation.x = -Math.PI / 2;
-    fill.position.set(cx, fy + 0.04, cz);
-    const wire = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(w, 3.6, d)),
-      new THREE.LineBasicMaterial({ color: col })
-    );
-    wire.position.set(cx, fy + 1.8, cz);
-    grp.add(fill, wire);
-    buildingHandleGroup.add(grp);
-    previewBoxGroup = grp;
+
+    if (!previewBoxGroup || !previewFillMesh || !previewWireLine) {
+      const grp = new THREE.Group();
+      previewFillMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+      );
+      previewFillMesh.rotation.x = -Math.PI / 2;
+      previewWireLine = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 3.6, 1)),
+        new THREE.LineBasicMaterial({ color: col })
+      );
+      grp.add(previewFillMesh, previewWireLine);
+      buildingHandleGroup.add(grp);
+      previewBoxGroup = grp;
+    }
+
+    previewFillMesh.scale.set(w, d, 1);
+    previewFillMesh.position.set(cx, fy + 0.04, cz);
+    previewFillMesh.material.color.setHex(col);
+    previewWireLine.scale.set(w, 1, d);
+    previewWireLine.position.set(cx, fy + 1.8, cz);
+    previewWireLine.material.color.setHex(col);
 
     // Position the 4 corner handles accurately
     const corners = [
@@ -1084,6 +1111,9 @@ async function render3DTwin() {
       editBanner.style.display = "block";
       editBanner.style.borderColor = valid ? "#4ade80" : "#f87171";
       editBanner.textContent = `Bina Düzenle (${rec.name}): ${w.toFixed(1)}m × ${d.toFixed(1)}m — ${reasonText || (valid ? "Köşeleri sürükleyip bırakın" : "Geçersiz boyut")}`;
+    }
+    if (window.__distraDragMetrics) {
+      window.__distraDragMetrics.lastPreviewMs = Number((performance.now() - t0).toFixed(3));
     }
   }
 
@@ -2026,6 +2056,8 @@ async function render3DTwin() {
   };
   const onMouseUp = async () => {
     if (editMode === "building" && activeCornerDrag && activeEditBuilding && draftFloorplan) {
+      clearTimeout(validateTimer);
+      validateSeq += 1;
       const dragRef = activeEditBuilding;
       const fp = { ...draftFloorplan };
       activeCornerDrag = null;
@@ -2046,6 +2078,7 @@ async function render3DTwin() {
           previewValid = false;
           previewReason = val.reason || "Geçersiz bina boyutu.";
           draftFloorplan = { ...dragRef.fp };
+          lastValidatedKey = "";
           refreshBuildingPreviewVisual(dragRef, draftFloorplan, false, previewReason);
           return;
         }
@@ -2066,6 +2099,7 @@ async function render3DTwin() {
         render3DTwin();
       } catch (err) {
         draftFloorplan = { ...dragRef.fp };
+        lastValidatedKey = "";
         refreshBuildingPreviewVisual(dragRef, draftFloorplan, false, err.message);
       }
       return;
@@ -2096,6 +2130,7 @@ async function render3DTwin() {
     if (editMode === "building" && activeCornerDrag && activeEditBuilding && draftFloorplan) {
       const hitPt = intersectFloorPlane(e, activeTopFloor * 3.8 + 0.18);
       if (hitPt) {
+        if (window.__distraDragMetrics) window.__distraDragMetrics.dragFrames += 1;
         const lx = Math.round((hitPt.x - activeEditBuilding.bx) * 2) / 2;
         const lz = Math.round((hitPt.z - activeEditBuilding.bz) * 2) / 2;
         const tag = activeCornerDrag.tag;
@@ -2103,6 +2138,9 @@ async function render3DTwin() {
         if (tag.includes("e")) draftFloorplan.max_x = Math.max(draftFloorplan.min_x + 3.0, lx);
         if (tag.includes("n")) draftFloorplan.min_z = Math.min(draftFloorplan.max_z - 3.0, lz);
         if (tag.includes("s")) draftFloorplan.max_z = Math.max(draftFloorplan.min_z + 3.0, lz);
+        const key = `${draftFloorplan.min_x},${draftFloorplan.max_x},${draftFloorplan.min_z},${draftFloorplan.max_z}`;
+        if (key === lastValidatedKey) return;
+        lastValidatedKey = key;
         const w = draftFloorplan.max_x - draftFloorplan.min_x;
         const d = draftFloorplan.max_z - draftFloorplan.min_z;
         const localOk = w >= 6.0 && d >= 5.0;
@@ -2110,9 +2148,12 @@ async function render3DTwin() {
         previewReason = localOk ? "Bırakınca kaydedilir" : "Minimum 6m × 5m gerekir";
         refreshBuildingPreviewVisual(activeEditBuilding, draftFloorplan, previewValid, previewReason);
         clearTimeout(validateTimer);
+        const seq = ++validateSeq;
         validateTimer = setTimeout(async () => {
-          if (!activeEditBuilding || !draftFloorplan) return;
+          if (!activeEditBuilding || !draftFloorplan || seq !== validateSeq) return;
+          const tv0 = performance.now();
           try {
+            if (window.__distraDragMetrics) window.__distraDragMetrics.validateCalls += 1;
             const res = await api("/api/gui/layout/building/validate", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -2124,11 +2165,13 @@ async function render3DTwin() {
                 max_z: draftFloorplan.max_z
               })
             });
+            if (seq !== validateSeq || !activeEditBuilding || !draftFloorplan) return;
+            if (window.__distraDragMetrics) {
+              window.__distraDragMetrics.lastValidateMs = Number((performance.now() - tv0).toFixed(3));
+            }
             previewValid = !!res.valid;
             previewReason = res.reason || "";
-            if (activeEditBuilding && draftFloorplan) {
-              refreshBuildingPreviewVisual(activeEditBuilding, draftFloorplan, previewValid, previewReason);
-            }
+            refreshBuildingPreviewVisual(activeEditBuilding, draftFloorplan, previewValid, previewReason);
           } catch (_) {}
         }, 70);
       }
