@@ -189,6 +189,28 @@ class TestPresenceAndRemoteDesk(unittest.TestCase):
         self.assertEqual(active_visitors, [])
 
 
+class TestConnectionPoolDoesNotLeak(unittest.TestCase):
+    def test_request_threads_release_their_sqlite_connections(self) -> None:
+        import gc
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            k = DistraKernel(Path(tmp))
+            k.bootstrap_world()
+            gui = DistraGUIServer(k, port=0)
+            gui.start_background()
+            try:
+                for _ in range(150):
+                    st, _ = _call(f"http://127.0.0.1:{gui.port}", "GET", "/api/gui/presence")
+                    self.assertEqual(st, 200)
+                gc.collect()
+                # One per live thread (main + server loop), never one per finished request.
+                self.assertLessEqual(k.open_connection_count, 5)
+            finally:
+                gui.stop()
+                k.close()
+            self.assertEqual(k.open_connection_count, 0)
+
+
 class TestRestrictedDeskTerminal(unittest.TestCase):
     def test_calc_is_safe_and_bounded(self) -> None:
         self.assertEqual(safe_calc("2 + 3 * 4"), 14)

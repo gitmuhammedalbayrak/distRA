@@ -75,8 +75,6 @@ from .paper import (
     import_table_csv,
     import_table_xlsx,
     open_envelope,
-    parse_paper_doc,
-    read_paper_doc,
     read_paper_for_actor,
     resolve_suggestion,
     seal_envelope,
@@ -90,7 +88,6 @@ from .spatial_layout import (
     build_presence,
     build_world_map,
     get_building_floorplan,
-    get_room_layout,
     move_item,
     place_catalog_item,
     update_building_floorplan,
@@ -104,7 +101,6 @@ from .village import (
     collect_recent_agent_outputs,
     ensure_tech_village,
     load_ai_providers,
-    load_decor,
     save_ai_providers,
 )
 

@@ -74,7 +74,7 @@ def _unused_port() -> int:
 
 class TestSocialTravelAndFederation(unittest.TestCase):
     def test_hmac_visitor_auth_and_read_write_acl(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             host_k = DistraKernel(Path(tmp) / "host", strict_acl=True)
             world = host_k.bootstrap_world(egemen="host")
             host_k.write_evrak(world["masa"].id, "secret.txt", "top secret", owner="host")
@@ -136,7 +136,7 @@ class TestSocialTravelAndFederation(unittest.TestCase):
                 srv.stop()
 
     def test_inter_computer_travel_bus_ship_offline_denied_and_return(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             origin_k = DistraKernel(Path(tmp) / "origin", strict_acl=True)
             ow = origin_k.bootstrap_world(egemen="alice")
             origin_k.join_room(ow["oda"].id, actor="alice", actor_kind="human", masa_name="main")
@@ -229,7 +229,7 @@ class TestSocialTravelAndFederation(unittest.TestCase):
                 dest_srv.stop()
 
     def test_sse_ephemeral_chat_and_webrtc_voice_isolation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             k = DistraKernel(Path(tmp) / "social", strict_acl=True)
             k.bootstrap_world(egemen="host")
             cafe = create_cafe_venue(k, owner="host", access="open", name="sohbet-kafe")
@@ -331,7 +331,7 @@ class TestSocialTravelAndFederation(unittest.TestCase):
                 srv.stop()
 
     def test_social_cafe_staff_office_and_host_moderation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             k = DistraKernel(Path(tmp) / "cafe", strict_acl=True)
             k.bootstrap_world(egemen="host")
             hub = RoomRealtimeHub()
@@ -414,7 +414,7 @@ class TestSocialTravelAndFederation(unittest.TestCase):
                 gui.stop()
 
     def test_public_library_cross_land_search_read_only_and_unpublish(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             host_k = DistraKernel(Path(tmp) / "lib_host", strict_acl=True)
             host_k.bootstrap_world(egemen="librarian")
             pub_lib = create_library_venue(

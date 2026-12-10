@@ -50,7 +50,7 @@ from distra.paper import (
 
 class TestDistraPaper(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.root = Path(self.tmp.name)
         self.kernel = DistraKernel(self.root)
         self.world = self.kernel.bootstrap_world(
@@ -621,7 +621,7 @@ class TestDistraPaper(unittest.TestCase):
 
 class TestOfficialDocsAndTableExport(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.root = Path(self.tmp.name)
         self.kernel = DistraKernel(self.root, strict_acl=True)
         self.world = self.kernel.bootstrap_world(

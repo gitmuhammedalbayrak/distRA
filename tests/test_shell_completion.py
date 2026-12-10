@@ -13,7 +13,7 @@ from distra.shell import DistraShell
 
 class TestDistraShellCompletion(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.kernel = DistraKernel(Path(self.tmp.name))
         self.world = self.kernel.bootstrap_world(
             ulke="turkiye",

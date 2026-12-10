@@ -15,7 +15,7 @@ from distra.ollama_agent import run_ollama_agent
 
 class TestOllamaAgent(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.kernel = DistraKernel(Path(self.tmp.name))
         self.kernel.bootstrap_world(
             ulke="turkiye",

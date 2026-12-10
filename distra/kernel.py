@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 import uuid
+import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -211,6 +212,30 @@ class _BorrowedConnection:
         return None
 
 
+class _ThreadConnection:
+    """Owns one thread's SQLite connection and closes it when that thread's locals are released.
+
+    HTTP servers handle every request on a fresh thread; without this, each request left one
+    open connection (and its file handles) behind for the lifetime of the process.
+    """
+
+    __slots__ = ("conn", "__weakref__")
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn: sqlite3.Connection | None = conn
+
+    def close(self) -> None:
+        conn, self.conn = self.conn, None
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+    def __del__(self) -> None:
+        self.close()
+
+
 class DistraKernel:
     """Core distRA engine managing the flat storage, spatial nodes, and sessions."""
 
@@ -223,37 +248,42 @@ class DistraKernel:
         self.evrak_dir.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self._pool_lock = threading.Lock()
-        self._all_conns: list[sqlite3.Connection] = []
+        self._holders: weakref.WeakSet[_ThreadConnection] = weakref.WeakSet()
         self._init_schema()
 
+    @property
+    def open_connection_count(self) -> int:
+        """Number of live pooled connections (one per thread that is still alive)."""
+        with self._pool_lock:
+            return sum(1 for h in self._holders if h.conn is not None)
+
     def _get_conn(self) -> sqlite3.Connection:
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None:
-            return conn
-        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
+        holder: _ThreadConnection | None = getattr(self._local, "holder", None)
+        if holder is not None and holder.conn is not None:
+            return holder.conn
+        # check_same_thread=False only so close() may close it from another thread; each
+        # connection is otherwise used exclusively by the thread that created it.
+        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA temp_store = MEMORY")
-        self._local.conn = conn
+        holder = _ThreadConnection(conn)
+        self._local.holder = holder
         self._local.tx_depth = 0
         with self._pool_lock:
-            self._all_conns.append(conn)
+            self._holders.add(holder)
         return conn
 
     def close(self) -> None:
         """Close all pooled thread-local SQLite connections."""
         with self._pool_lock:
-            conns = list(self._all_conns)
-            self._all_conns.clear()
-        for c in conns:
-            try:
-                c.close()
-            except sqlite3.Error:
-                pass
-        if hasattr(self._local, "conn"):
-            delattr(self._local, "conn")
+            holders = list(self._holders)
+        for h in holders:
+            h.close()
+        if hasattr(self._local, "holder"):
+            delattr(self._local, "holder")
             self._local.tx_depth = 0
 
     def __del__(self) -> None:

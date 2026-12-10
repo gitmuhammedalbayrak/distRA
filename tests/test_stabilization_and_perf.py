@@ -42,7 +42,7 @@ def _http_get_text(url: str) -> tuple[int, str]:
 
 class TestTwoNodeStabilizationAndPerf(unittest.TestCase):
     def test_two_node_notebook_publish_travel_disconnect_restart_and_unpublish(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root_a = Path(tmp) / "host_a"
             root_b = Path(tmp) / "host_b"
 

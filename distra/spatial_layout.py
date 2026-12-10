@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 import math
-import uuid
 from typing import Any
 
 from .furniture_catalog import FURNITURE_CATALOG, MATERIAL_PALETTE, get_furniture_spec
 from .kernel import DistraKernel, KernelError, Node
-from .ontology import NodeType, Role
+from .ontology import NodeType
 from .village import _decor_path, add_room_decor, load_decor
 
 DEFAULT_WALL_HEIGHT = 3.6

@@ -14,6 +14,13 @@ All notable changes to **distRA** are documented in this file.
 - **Cached Decor Reads**: World map construction moved to `spatial_layout.build_world_map` and reads `room_decor.json` once per call instead of once per room.
 - **Lighter 3D Floorplan Drag Preview**: Reused preview meshes and de-duplicated, sequence-guarded validation requests in `distra/web/js/world3d.js`.
 
+### Fixed
+- **Visiting another computer**: desks in the visited land now work (commands are proxied to the host's always-restricted `/api/v1/desk/terminal`), and visitors and hosts see each other live via room presence heartbeats (`/api/gui/presence`, `/api/v1/presence`, 45 s TTL). Visitors spawn in their arrival room, and returning home clears every visitor session.
+- **Actor identity**: the GUI no longer acts as a hard-coded `egemen`; the server reports `viewer_actor` (land owner at home, traveller abroad).
+- **SQLite connection leak**: each HTTP request thread left one pooled connection open for the life of the process; connections are now released when their thread ends.
+- **Restricted desk terminal**: shared module with strict Read ACL checks, an `eval`-free bounded calculator, and graceful handling of shell timeouts / missing `bash`.
+- **Windows**: the test suite now passes on Windows and CI runs a Windows job.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added
