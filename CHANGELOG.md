@@ -2,12 +2,10 @@
 
 All notable changes to **distRA** are documented in this file.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-11
 
 ### Security
 - **Saray shell no longer reachable over the network**: the full `bash` terminal on the Saray desk is only served to loopback clients; network clients fall back to the restricted desk terminal. New switches `DISTRA_DISABLE_SARAY_SHELL=1` and `DISTRA_ALLOW_REMOTE_SHELL=1` (see `SECURITY.md`).
-
-## [0.7.0] - 2026-12-10
 
 ### Added
 - **3D Inter-Computer Travel**: Added `/api/v1/world-map`, a 3D bus stop in the world view, and 3D rendering of the remote host's world while visiting (`distra/travel.py`, `distra/network.py`, `distra/web/js/world3d.js`, `distra/web/js/social.js`).
