@@ -10,6 +10,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: write
+
 jobs:
   build-iso:
     runs-on: ubuntu-latest
@@ -32,3 +35,17 @@ jobs:
             distro/out/distra-os.iso
             distro/out/distra-fedora-box.qcow2
           retention-days: 14
+
+      - name: Write SHA-256 checksums
+        if: github.event_name == 'release'
+        working-directory: distro/out
+        run: sha256sum distra-os.iso > distra-os.iso.sha256 && cat distra-os.iso.sha256
+
+      - name: Attach ISO to the GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" \
+            distro/out/distra-os.iso distro/out/distra-os.iso.sha256 \
+            --repo "${{ github.repository }}" --clobber
