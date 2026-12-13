@@ -31,6 +31,7 @@ from .public_spaces import (
 )
 from .desk_terminal import run_restricted_command
 from .spatial_layout import build_presence, build_world_map
+from .runtime import health_payload, log_request, readiness_payload
 from .realtime import RoomRealtimeHub
 
 
@@ -215,7 +216,10 @@ def _make_handler(
 
     class DistraNetHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            return  # Keep daemon output clean
+            return
+
+        def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+            log_request("net", self.command or "-", self.path or "", code, self.client_address[0] if self.client_address else "-")
 
         def _send_json(self, code: int, payload: Any) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -264,6 +268,14 @@ def _make_handler(
                 parsed = urllib.parse.urlparse(self.path)
                 req_path = parsed.path
                 qs = urllib.parse.parse_qs(parsed.query)
+
+                if req_path == "/healthz":
+                    self._send_json(200, health_payload("net"))
+                    return
+                if req_path == "/readyz":
+                    code, payload = readiness_payload(kernel, "net")
+                    self._send_json(code, payload)
+                    return
 
                 if req_path == "/api/v1/identity":
                     countries = [c.to_dict() for c in kernel.list_children(None, NodeType.ULKE)]

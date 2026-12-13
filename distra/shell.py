@@ -18,6 +18,14 @@ from .medicavet_team import run_medicavet_department
 from .network import DistraNetClient, DistraNetServer, NetworkError
 from .ollama_agent import OllamaError, run_ollama_agent
 from .ontology import NodeType, OntologyError, Role
+from .runtime import (
+    LOG_LEVELS,
+    configure_logging,
+    ensure_utf8_stdio,
+    is_loopback_host,
+    resolve_log_level,
+    resolve_strict_acl,
+)
 
 
 DEFAULT_ROOT = os.environ.get("DISTRA_ROOT", "./distra_world")
@@ -775,14 +783,40 @@ def build_parser() -> argparse.ArgumentParser:
     mv_p.add_argument("--cooldown", type=float, default=2.0, help="Ajanlar arası soğuma süresi (sn)")
 
     parser.add_argument("--strict", action="store_true", help="Zorunlu yetki kontrolünü (ACL) etkinleştir")
+    parser.add_argument(
+        "--no-strict",
+        action="store_true",
+        help="Ağa açık sunucuda otomatik açılan yetki kontrolünü kapat (güvensiz)",
+    )
+    parser.add_argument(
+        "--log-level",
+        choices=LOG_LEVELS,
+        default=None,
+        help="Sunucu log seviyesi (varsayılan: DISTRA_LOG_LEVEL veya info)",
+    )
 
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    ensure_utf8_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
-    kernel = DistraKernel(Path(args.root), strict_acl=args.strict)
+    try:
+        strict_acl, acl_notice = resolve_strict_acl(
+            command=args.command,
+            host=getattr(args, "host", None),
+            strict=args.strict,
+            no_strict=args.no_strict,
+        )
+        log_level = resolve_log_level(args.log_level)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.command in ("gui", "serve"):
+        configure_logging(log_level)
+    if acl_notice:
+        print(acl_notice, file=sys.stderr)
+    kernel = DistraKernel(Path(args.root), strict_acl=strict_acl)
 
     if args.command is None or args.command == "shell":
         start_path = getattr(args, "path", None)
@@ -968,7 +1002,15 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "gui":
             gui_srv = DistraGUIServer(kernel, host=args.host, port=args.port)
+            if not is_loopback_host(args.host) and not gui_srv.gui_token:
+                print(
+                    "UYARI: GUI ağa açık bir adrese bağlandı ve DISTRA_GUI_TOKEN tanımlı değil; "
+                    "ağdaki herkes arayüz API'sini kullanabilir.",
+                    file=sys.stderr,
+                )
             print(f"distRA Spatial Desktop: http://{gui_srv.host}:{gui_srv.port}")
+            if gui_srv.gui_token:
+                print("GUI belirteci etkin: sayfayı bir kez /?token=<DISTRA_GUI_TOKEN> ile açın.")
             try:
                 gui_srv.serve_forever()
             except KeyboardInterrupt:

@@ -1,0 +1,171 @@
+# distRA: two persistent cities (Türkiye/İstanbul <-> Özbekistan/Taşkent) on Rancher/Kubernetes.
+# Private by design: no Ingress, no NodePort; the GUI listens on 127.0.0.1 inside the pod,
+# the federation port (7474) is reachable only from the other distRA pod.
+# See deploy/rancher/README.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: distra
+  labels:
+    app.kubernetes.io/part-of: distra
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: distra-federation-only, namespace: distra }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/part-of: distra } } }]
+      ports: [{ protocol: TCP, port: 7474 }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: istanbul-data, namespace: distra }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: istanbul, namespace: distra, labels: { app: istanbul, app.kubernetes.io/part-of: distra } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: istanbul } }
+  template:
+    metadata: { labels: { app: istanbul, app.kubernetes.io/part-of: distra } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      volumes:
+        - { name: code, emptyDir: { sizeLimit: 200Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 100Mi } }
+        - { name: data, persistentVolumeClaim: { claimName: istanbul-data } }
+      initContainers:
+        - name: clone
+          image: alpine/git:2.47.2
+          args: ["clone", "--depth", "1", "--branch", "$(DISTRA_REF)", "https://github.com/gitmuhammedalbayrak/distRA.git", "/code/src"]
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: DISTRA_REF, value: "main" }
+          securityContext: &sc
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { cpu: 200m, memory: 128Mi } }
+          volumeMounts: [{ name: code, mountPath: /code }, { name: tmp, mountPath: /tmp }]
+      containers:
+        - name: distra
+          image: python:3.12-slim
+          command: ["python3", "-m", "distra.cluster_bootstrap"]
+          env:
+            - { name: PYTHONPATH, value: /code/src }
+            - { name: PYTHONUNBUFFERED, value: "1" }
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+            - { name: DISTRA_ROOT, value: /data/world }
+            - { name: DISTRA_DISABLE_SARAY_SHELL, value: "1" }
+            # GUI stays on loopback: reach it only with kubectl port-forward.
+            - { name: DISTRA_GUI_HOST, value: "127.0.0.1" }
+            - { name: DISTRA_ULKE, value: "turkiye" }
+            - { name: DISTRA_ARAZI, value: "marmara" }
+            - { name: DISTRA_BEYLIK, value: "istanbul" }
+            - { name: DISTRA_EGEMEN, value: "alice" }
+            - { name: DISTRA_KAFE, value: "galata-kafe" }
+            - { name: DISTRA_PEERS, value: "Taskent Otobusu|http://taskent.distra.svc.cluster.local:7474|ozbekistan|taskent" }
+          ports: [{ containerPort: 7474, name: net }]
+          readinessProbe: { httpGet: { path: /readyz, port: 7474 }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: 7474 }, periodSeconds: 30, failureThreshold: 3 }
+          securityContext: *sc
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { cpu: 500m, memory: 384Mi } }
+          volumeMounts: [{ name: code, mountPath: /code }, { name: data, mountPath: /data }, { name: tmp, mountPath: /tmp }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: istanbul, namespace: distra }
+spec:
+  type: ClusterIP
+  selector: { app: istanbul }
+  ports: [{ name: net, port: 7474, targetPort: 7474 }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: taskent-data, namespace: distra }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: taskent, namespace: distra, labels: { app: taskent, app.kubernetes.io/part-of: distra } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: taskent } }
+  template:
+    metadata: { labels: { app: taskent, app.kubernetes.io/part-of: distra } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      volumes:
+        - { name: code, emptyDir: { sizeLimit: 200Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 100Mi } }
+        - { name: data, persistentVolumeClaim: { claimName: taskent-data } }
+      initContainers:
+        - name: clone
+          image: alpine/git:2.47.2
+          args: ["clone", "--depth", "1", "--branch", "$(DISTRA_REF)", "https://github.com/gitmuhammedalbayrak/distRA.git", "/code/src"]
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: DISTRA_REF, value: "main" }
+          securityContext: &sc
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { cpu: 200m, memory: 128Mi } }
+          volumeMounts: [{ name: code, mountPath: /code }, { name: tmp, mountPath: /tmp }]
+      containers:
+        - name: distra
+          image: python:3.12-slim
+          command: ["python3", "-m", "distra.cluster_bootstrap"]
+          env:
+            - { name: PYTHONPATH, value: /code/src }
+            - { name: PYTHONUNBUFFERED, value: "1" }
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+            - { name: DISTRA_ROOT, value: /data/world }
+            - { name: DISTRA_DISABLE_SARAY_SHELL, value: "1" }
+            # GUI stays on loopback: reach it only with kubectl port-forward.
+            - { name: DISTRA_GUI_HOST, value: "127.0.0.1" }
+            - { name: DISTRA_ULKE, value: "ozbekistan" }
+            - { name: DISTRA_ARAZI, value: "taskent" }
+            - { name: DISTRA_BEYLIK, value: "taskent" }
+            - { name: DISTRA_EGEMEN, value: "bob" }
+            - { name: DISTRA_KAFE, value: "chorsu-kafe" }
+            - { name: DISTRA_PEERS, value: "Istanbul Otobusu|http://istanbul.distra.svc.cluster.local:7474|turkiye|marmara" }
+          ports: [{ containerPort: 7474, name: net }]
+          readinessProbe: { httpGet: { path: /readyz, port: 7474 }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: 7474 }, periodSeconds: 30, failureThreshold: 3 }
+          securityContext: *sc
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { cpu: 500m, memory: 384Mi } }
+          volumeMounts: [{ name: code, mountPath: /code }, { name: data, mountPath: /data }, { name: tmp, mountPath: /tmp }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: taskent, namespace: distra }
+spec:
+  type: ClusterIP
+  selector: { app: taskent }
+  ports: [{ name: net, port: 7474, targetPort: 7474 }]

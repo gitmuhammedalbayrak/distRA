@@ -33,8 +33,8 @@ jobs:
   test-windows:
     runs-on: windows-latest
     env:
-      # GitHub's Windows console is cp1252; Turkish CLI output needs UTF-8 stdio.
-      PYTHONUTF8: "1"
+      # cp1252 console on purpose: the CLI must reconfigure its own stdio (#37).
+      PYTHONUTF8: "0"
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.12

@@ -1,0 +1,51 @@
+# Two distRA cities on one machine: Türkiye/İstanbul <-> Özbekistan/Taşkent.
+# The GUIs are published only on 127.0.0.1 and require DISTRA_GUI_TOKEN.
+#   export DISTRA_GUI_TOKEN_A=$(python -c "import secrets;print(secrets.token_urlsafe(24))")
+#   export DISTRA_GUI_TOKEN_B=$(python -c "import secrets;print(secrets.token_urlsafe(24))")
+#   docker compose up --build
+# Then open http://127.0.0.1:18484/?token=$DISTRA_GUI_TOKEN_A (and :18485 for B).
+x-node: &node
+  build: .
+  image: distra:local
+  restart: unless-stopped
+  read_only: true
+  tmpfs: ["/tmp"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  networks: [distra]
+
+services:
+  istanbul:
+    <<: *node
+    environment:
+      DISTRA_ULKE: turkiye
+      DISTRA_ARAZI: marmara
+      DISTRA_BEYLIK: istanbul
+      DISTRA_EGEMEN: alice
+      DISTRA_KAFE: galata-kafe
+      DISTRA_PEERS: "Taskent Otobusu|http://taskent:7474|ozbekistan|taskent"
+      DISTRA_GUI_HOST: 0.0.0.0
+      DISTRA_GUI_TOKEN: ${DISTRA_GUI_TOKEN_A:?DISTRA_GUI_TOKEN_A gerekli}
+    volumes: ["istanbul-data:/data"]
+    ports: ["127.0.0.1:18484:8484"]
+
+  taskent:
+    <<: *node
+    environment:
+      DISTRA_ULKE: ozbekistan
+      DISTRA_ARAZI: taskent
+      DISTRA_BEYLIK: taskent
+      DISTRA_EGEMEN: bob
+      DISTRA_KAFE: chorsu-kafe
+      DISTRA_PEERS: "Istanbul Otobusu|http://istanbul:7474|turkiye|marmara"
+      DISTRA_GUI_HOST: 0.0.0.0
+      DISTRA_GUI_TOKEN: ${DISTRA_GUI_TOKEN_B:?DISTRA_GUI_TOKEN_B gerekli}
+    volumes: ["taskent-data:/data"]
+    ports: ["127.0.0.1:18485:8484"]
+
+networks:
+  distra: {}
+
+volumes:
+  istanbul-data: {}
+  taskent-data: {}

@@ -1,0 +1,8 @@
+.git
+.github
+distro/out
+**/__pycache__
+*.pyc
+distra_world
+tests
+docs
