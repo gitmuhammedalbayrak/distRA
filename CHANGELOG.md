@@ -2,6 +2,21 @@
 
 All notable changes to **distRA** are documented in this file.
 
+## [Unreleased]
+
+### Security
+- **Secure defaults on the network (#38)**: `serve`/`gui` on a non-loopback address enable strict ACL automatically; `--no-strict` opts out with a warning.
+- **GUI API token (#33)**: `DISTRA_GUI_TOKEN` protects `/api/gui/*` (Bearer, `X-Distra-Token` or `?token=`); the web UI carries the token for the session.
+
+### Added
+- **Health and logging (#39)**: `/healthz` and `/readyz` on the GUI and federation servers; `DISTRA_LOG_LEVEL` / `--log-level` request logging without query strings.
+- **Container & Rancher package (#33)**: `python -m distra.cluster_bootstrap` (idempotent city node with café, library, sample book and peer routes), `Dockerfile`, `docker-compose.yml` (İstanbul ↔ Taşkent), `deploy/rancher/two-cities.yaml` with PVCs, and a CI job that builds and probes the image.
+- **ISO on releases (#40)**: published releases get `distra-os.iso` and `distra-os.iso.sha256` attached.
+- **Wall-resize benchmark (#27)**: `scripts/benchmark_wall_resize.py` and a regression test for a loaded desk next to the resized wall.
+
+### Fixed
+- **Windows consoles (#37)**: the CLI reconfigures stdout/stderr to UTF-8, so Turkish output no longer crashes on cp1252; the Windows CI job now runs without `PYTHONUTF8`.
+
 ## [0.7.0] - 2026-12-11
 
 ### Security

@@ -43,3 +43,25 @@ jobs:
           python-version: "3.12"
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+
+  # Container package (#33): the image builds, runs as non-root and answers its health checks.
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t distra:ci .
+      - name: Run and probe /healthz and /readyz
+        run: |
+          docker run -d --name distra-ci --read-only --tmpfs /tmp -v distra-ci-data:/data distra:ci
+          for i in $(seq 1 30); do
+            if docker exec distra-ci python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:7474/readyz', timeout=2)"; then break; fi
+            sleep 1
+          done
+          docker exec distra-ci python -c "import urllib.request as u, json; print(json.load(u.urlopen('http://127.0.0.1:7474/healthz')))"
+          test "$(docker exec distra-ci id -u)" = "10001"
+          docker logs distra-ci
+      - name: Validate deployment manifests
+        run: |
+          python3 -m pip install -q pyyaml
+          python3 -c "import yaml; [print(d['kind'], d['metadata']['name']) for d in yaml.safe_load_all(open('deploy/rancher/two-cities.yaml')) if d]; yaml.safe_load(open('docker-compose.yml'))"
