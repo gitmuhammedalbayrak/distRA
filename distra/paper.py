@@ -54,6 +54,26 @@ def _today_iso() -> str:
     return dt_date.today().isoformat()
 
 
+# Older `schema` values and the function that lifts a document one step forward (#41).
+# Add an entry here whenever PAPER_SCHEMA changes; each upgrade must be pure and idempotent.
+PAPER_SCHEMA_UPGRADES: dict[str, tuple[str, Any]] = {}
+KNOWN_PAPER_SCHEMAS = frozenset({PAPER_SCHEMA, *PAPER_SCHEMA_UPGRADES})
+
+
+def upgrade_paper_doc(doc: dict[str, Any]) -> dict[str, Any]:
+    """Lift a stored paper document to the current schema (no-op when current)."""
+    seen = set()
+    while doc.get("schema") != PAPER_SCHEMA:
+        schema = doc.get("schema")
+        if schema in seen or schema not in PAPER_SCHEMA_UPGRADES:
+            raise PaperValidationError(f"Bilinmeyen evrak şeması: {schema!r}")
+        seen.add(schema)
+        next_schema, fn = PAPER_SCHEMA_UPGRADES[schema]
+        doc = fn(dict(doc))
+        doc["schema"] = next_schema
+    return doc
+
+
 def is_paper_doc(content: str) -> bool:
     """Return True if raw evrak content is a `distra.paper.v1` JSON document."""
     stripped = content.lstrip()
@@ -63,14 +83,14 @@ def is_paper_doc(content: str) -> bool:
         obj = json.loads(stripped)
     except json.JSONDecodeError:
         return False
-    return isinstance(obj, dict) and obj.get("schema") == PAPER_SCHEMA
+    return isinstance(obj, dict) and obj.get("schema") in KNOWN_PAPER_SCHEMAS
 
 
 def parse_paper_doc(content: str) -> dict[str, Any] | None:
     """Parse a paper document if valid, else return None (plain text evrak)."""
     if not is_paper_doc(content):
         return None
-    doc = json.loads(content)
+    doc = upgrade_paper_doc(json.loads(content))
     return enrich_paper_doc(doc)
 
 

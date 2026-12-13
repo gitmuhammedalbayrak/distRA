@@ -14,6 +14,7 @@ from typing import Any
 from .gui import DistraGUIServer
 from .kernel import DistraKernel, KernelError, Node
 from .mcp_server import DistraMCPServer
+from .migrations import MigrationError, inspect_world
 from .medicavet_team import run_medicavet_department
 from .network import DistraNetClient, DistraNetServer, NetworkError
 from .ollama_agent import OllamaError, run_ollama_agent
@@ -750,6 +751,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("mcp", help="AI ajanlar için stdio MCP sunucusunu başlat")
 
     # gui
+    mig_p = sub.add_parser("migrate", help="Dünya kayıt defterini (registry.db) güncel şemaya taşı")
+    mig_p.add_argument("--dry-run", action="store_true", help="Hiçbir şeyi değiştirmeden yapılacakları göster")
+
     gui_p = sub.add_parser("gui", help="Sağ-tık kontratlı web masaüstü arayüzünü başlat")
     gui_p.add_argument("--host", default="127.0.0.1")
     gui_p.add_argument("--port", type=int, default=8484)
@@ -798,6 +802,38 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_migrate(args: argparse.Namespace) -> int:
+    try:
+        if args.dry_run:
+            info = inspect_world(args.root)
+        else:
+            kernel = DistraKernel(Path(args.root))
+            info = kernel.schema_info
+            kernel.close()
+    except MigrationError as exc:
+        print(f"[HATA] {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        _print_json(info)
+        return 0
+    if args.dry_run and not info.get("exists", True):
+        print(f"Bu konumda dünya yok: {args.root}")
+        return 0
+    print(f"Şema: v{info['current']} -> v{info['target']}")
+    steps = info.get("applied") if not args.dry_run else [p["name"] for p in info["pending"]]
+    if not steps:
+        print("Güncel; yapılacak geçiş yok.")
+    else:
+        label = "Yapılacak" if args.dry_run else "Uygulandı"
+        for name in steps:
+            print(f"  {label}: {name}")
+        if args.dry_run and info.get("backup"):
+            print("  Önce yedek alınacak: registry.db.bak-v%s" % info["current"])
+        if not args.dry_run and info.get("backup_file"):
+            print(f"  Yedek: {info['backup_file']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ensure_utf8_stdio()
     parser = build_parser()
@@ -816,6 +852,8 @@ def main(argv: list[str] | None = None) -> int:
         configure_logging(log_level)
     if acl_notice:
         print(acl_notice, file=sys.stderr)
+    if args.command == "migrate":
+        return _run_migrate(args)
     kernel = DistraKernel(Path(args.root), strict_acl=strict_acl)
 
     if args.command is None or args.command == "shell":

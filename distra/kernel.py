@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterator
 
+from .migrations import migrate as migrate_registry
 from .ontology import NodeType, OntologyError, Role, allowed_children, validate_containment
 
 
@@ -250,6 +251,7 @@ class DistraKernel:
         self._pool_lock = threading.Lock()
         self._holders: weakref.WeakSet[_ThreadConnection] = weakref.WeakSet()
         self._init_schema()
+        self.schema_info = migrate_registry(self._get_conn(), self.db_path)
 
     @property
     def open_connection_count(self) -> int:
