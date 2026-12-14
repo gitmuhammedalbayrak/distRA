@@ -16,21 +16,17 @@ if str(ROOT) not in sys.path:
 from distra.gui import DistraGUIServer
 from distra.kernel import DistraKernel, PermissionDeniedError
 from distra.network import DistraNetClient, DistraNetServer, NetworkAuth, NetworkError
-from distra.ontology import NodeType, Role
+from distra.ontology import NodeType
 from distra.public_spaces import (
     configure_public_venue,
     create_cafe_venue,
     create_library_venue,
-    grant_cafe_staff,
     list_public_places,
-    moderate_visitor,
     publish_book,
-    read_published_book,
-    search_library_books,
     unpublish_book,
 )
 from distra.realtime import RoomRealtimeHub
-from distra.travel import add_route, embark_travel, get_travel_state, return_from_travel
+from distra.travel import add_route, embark_travel, get_travel_state
 
 
 def _http_raw(

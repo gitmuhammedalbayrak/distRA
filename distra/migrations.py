@@ -18,10 +18,10 @@ Rules:
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable
 
 from . import __version__
 
@@ -133,7 +133,7 @@ def migrate(conn: sqlite3.Connection, db_path: Path) -> dict:
                 conn.execute(
                     "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at, distra_version) "
                     "VALUES (?, ?, ?, ?)",
-                    (step.version, step.name, datetime.now(timezone.utc).isoformat(timespec="seconds"), __version__),
+                    (step.version, step.name, datetime.now(UTC).isoformat(timespec="seconds"), __version__),
                 )
             conn.execute("COMMIT")
         except Exception:

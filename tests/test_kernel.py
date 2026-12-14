@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from distra.kernel import DistraKernel, KernelError, PermissionDeniedError
+from distra.kernel import DistraKernel, PermissionDeniedError
 from distra.ontology import NodeType, OntologyError, Role
 from distra.shell import main as cli_main
 

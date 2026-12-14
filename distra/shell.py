@@ -14,8 +14,8 @@ from typing import Any
 from .gui import DistraGUIServer
 from .kernel import DistraKernel, KernelError, Node
 from .mcp_server import DistraMCPServer
-from .migrations import MigrationError, inspect_world
 from .medicavet_team import run_medicavet_department
+from .migrations import MigrationError, inspect_world
 from .network import DistraNetClient, DistraNetServer, NetworkError
 from .ollama_agent import OllamaError, run_ollama_agent
 from .ontology import NodeType, OntologyError, Role
@@ -27,7 +27,6 @@ from .runtime import (
     resolve_log_level,
     resolve_strict_acl,
 )
-
 
 DEFAULT_ROOT = os.environ.get("DISTRA_ROOT", "./distra_world")
 
@@ -299,7 +298,7 @@ class DistraShell(cmd.Cmd):
     def _create_here(self, node_type: NodeType, arg: str) -> None:
         parts = shlex.split(arg)
         if not parts:
-            print(f"Kullanım: <komut> <ad>")
+            print("Kullanım: <komut> <ad>")
             return
         name = parts[0]
 
@@ -828,7 +827,7 @@ def _run_migrate(args: argparse.Namespace) -> int:
         for name in steps:
             print(f"  {label}: {name}")
         if args.dry_run and info.get("backup"):
-            print("  Önce yedek alınacak: registry.db.bak-v%s" % info["current"])
+            print(f"  Önce yedek alınacak: registry.db.bak-v{info['current']}")
         if not args.dry_run and info.get("backup_file"):
             print(f"  Yedek: {info['backup_file']}")
     return 0

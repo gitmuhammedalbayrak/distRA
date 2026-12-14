@@ -23,40 +23,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .desk_terminal import is_saray_desk, run_restricted_command
+from .furniture_catalog import list_catalog_payload
 from .kernel import DistraKernel, KernelError, PermissionDeniedError
 from .medicavet_team import MEDICAVET_ROLES, ensure_medicavet_building
 from .network import DistraNetClient, NetworkError
 from .ollama_agent import OllamaError, generate_with_provider, run_ollama_agent
 from .ontology import NodeType, OntologyError, Role
-from .public_spaces import (
-    configure_public_venue,
-    create_cafe_venue,
-    create_library_venue,
-    grant_cafe_staff,
-    list_public_places,
-    moderate_visitor,
-    publish_book,
-    read_published_book,
-    search_library_books,
-    unpublish_book,
-)
-from .runtime import health_payload, log_request, readiness_payload
-from .realtime import RoomRealtimeHub
-from .travel import (
-    VEHICLE_TYPES,
-    add_route,
-    delete_route,
-    embark_travel,
-    get_travel_state,
-    list_routes_with_status,
-    remote_desk_terminal,
-    remote_ls,
-    remote_move_presence,
-    remote_presence,
-    remote_world_map,
-    return_from_travel,
-)
-from .desk_terminal import is_saray_desk, run_restricted_command
 from .paper import (
     PaperError,
     add_page,
@@ -86,7 +59,20 @@ from .paper import (
     update_paper_fields,
     upsert_table_row,
 )
-from .furniture_catalog import list_catalog_payload
+from .public_spaces import (
+    configure_public_venue,
+    create_cafe_venue,
+    create_library_venue,
+    grant_cafe_staff,
+    list_public_places,
+    moderate_visitor,
+    publish_book,
+    read_published_book,
+    search_library_books,
+    unpublish_book,
+)
+from .realtime import RoomRealtimeHub
+from .runtime import health_payload, log_request, readiness_payload
 from .spatial_layout import (
     SpatialLayoutError,
     build_presence,
@@ -98,6 +84,20 @@ from .spatial_layout import (
     update_item_style,
     validate_floorplan_resize,
     validate_item_placement,
+)
+from .travel import (
+    VEHICLE_TYPES,
+    add_route,
+    delete_route,
+    embark_travel,
+    get_travel_state,
+    list_routes_with_status,
+    remote_desk_terminal,
+    remote_ls,
+    remote_move_presence,
+    remote_presence,
+    remote_world_map,
+    return_from_travel,
 )
 from .village import (
     DECOR_CATALOG,
@@ -636,7 +636,7 @@ def _make_gui_handler(
                             self.send_header("Connection", "close")
                             self.end_headers()
                             self.wfile.write(
-                                f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n".encode("utf-8")
+                                f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n".encode()
                             )
                             self.wfile.flush()
                             return
@@ -667,7 +667,7 @@ def _make_gui_handler(
                     self.end_headers()
                     snap_bytes = (
                         f"event: snapshot\ndata: {json.dumps(hub.snapshot(room_id), ensure_ascii=False)}\n\n"
-                    ).encode("utf-8")
+                    ).encode()
                     self.wfile.write(snap_bytes)
                     self.wfile.flush()
                     if once:
@@ -679,7 +679,7 @@ def _make_gui_handler(
                                 ev = sub_q.get(timeout=15.0)
                                 frame = (
                                     f"event: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
-                                ).encode("utf-8")
+                                ).encode()
                                 self.wfile.write(frame)
                                 self.wfile.flush()
                             except queue.Empty:

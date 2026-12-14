@@ -13,7 +13,8 @@ import re
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import date as dt_date, datetime, timezone
+from datetime import UTC, datetime
+from datetime import date as dt_date
 from typing import Any
 
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
@@ -47,7 +48,7 @@ class PaperValidationError(PaperError):
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _today_iso() -> str:

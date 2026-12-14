@@ -22,17 +22,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .desk_terminal import run_restricted_command
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
 from .ontology import NodeType, OntologyError
+from .public_spaces import list_public_places as _list_public_places
 from .public_spaces import (
-    list_public_places as _list_public_places,
     read_published_book,
     search_library_books,
 )
-from .desk_terminal import run_restricted_command
-from .spatial_layout import build_presence, build_world_map
-from .runtime import health_payload, log_request, readiness_payload
 from .realtime import RoomRealtimeHub
+from .runtime import health_payload, log_request, readiness_payload
+from .spatial_layout import build_presence, build_world_map
 
 
 class NetworkError(RuntimeError):
@@ -45,6 +45,8 @@ class NetworkError(RuntimeError):
 
 class NetworkAuthError(PermissionDeniedError):
     """Raised when a network visitor token is missing, invalid, or expired."""
+
+    status_code: int = 401
 
 
 class NetworkAuth:
@@ -121,7 +123,7 @@ def _discover_public_places(kernel: DistraKernel, *, actor: str = "") -> list[di
 
 def _build_identity_payload(kernel: DistraKernel) -> dict[str, Any]:
     countries = [c.to_dict() for c in kernel.list_children(None, NodeType.ULKE)]
-    lands = []
+    lands: list[dict[str, Any]] = []
     for c in countries:
         lands.extend(a.to_dict() for a in kernel.list_children(c["id"], NodeType.ARAZI))
     return {
@@ -279,7 +281,7 @@ def _make_handler(
 
                 if req_path == "/api/v1/identity":
                     countries = [c.to_dict() for c in kernel.list_children(None, NodeType.ULKE)]
-                    lands = []
+                    lands: list[dict[str, Any]] = []
                     for c in countries:
                         lands.extend(
                             a.to_dict() for a in kernel.list_children(c["id"], NodeType.ARAZI)
@@ -360,7 +362,7 @@ def _make_handler(
                     self.end_headers()
                     snap_bytes = (
                         f"event: snapshot\ndata: {json.dumps(hub.snapshot(room_id), ensure_ascii=False)}\n\n"
-                    ).encode("utf-8")
+                    ).encode()
                     self.wfile.write(snap_bytes)
                     self.wfile.flush()
                     if once:
@@ -372,7 +374,7 @@ def _make_handler(
                                 ev = sub_q.get(timeout=15.0)
                                 frame = (
                                     f"event: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
-                                ).encode("utf-8")
+                                ).encode()
                                 self.wfile.write(frame)
                                 self.wfile.flush()
                             except queue.Empty:
@@ -510,8 +512,8 @@ def _make_handler(
                         if bldg is None:
                             raise PermissionDeniedError("Oda bir binaya bağlı değil.")
                         _enforce_venue_entry(kernel, bldg, room, actor=actor)
-                    session = kernel.move_presence(room_id, actor=actor, actor_kind="visitor")
-                    self._send_json(200, {"ok": True, "actor": actor, "session": session.to_dict() if session else None})
+                    moved_session = kernel.move_presence(room_id, actor=actor, actor_kind="visitor")
+                    self._send_json(200, {"ok": True, "actor": actor, "session": moved_session.to_dict() if moved_session else None})
                     return
 
                 if self.path == "/api/v1/desk/terminal":

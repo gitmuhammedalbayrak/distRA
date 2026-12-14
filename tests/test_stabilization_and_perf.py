@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sys
 import tempfile
 import unittest
@@ -13,7 +12,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from distra.gui import DistraGUIServer
-from distra.kernel import DistraKernel, PermissionDeniedError
+from distra.kernel import DistraKernel
 from distra.network import DistraNetClient, DistraNetServer, NetworkError
 from distra.paper import (
     add_suggestion,

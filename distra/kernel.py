@@ -7,11 +7,12 @@ import sqlite3
 import threading
 import uuid
 import weakref
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .migrations import migrate as migrate_registry
 from .ontology import NodeType, OntologyError, Role, allowed_children, validate_containment
