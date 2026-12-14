@@ -80,3 +80,5 @@ jobs:
         run: ruff check distra tests scripts
       - name: mypy
         run: mypy
+      - name: JavaScript syntax (node --check)
+        run: for f in distra/web/js/*.js distra/web/js/world3d/*.js; do node --check "$f"; done

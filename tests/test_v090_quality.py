@@ -69,6 +69,49 @@ class GuiRouteSplitTests(unittest.TestCase):
                 kernel.close()
 
 
+class World3DModuleTests(unittest.TestCase):
+    """#44: world3d.js is a native ES module entry with helpers in web/js/world3d/."""
+
+    MODULES = ("scene", "people", "furniture", "travel", "presence")
+
+    def test_index_loads_world3d_as_module_and_modules_are_imported(self) -> None:
+        html = (ROOT / "distra" / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<script type="module" src="/web/js/world3d.js"></script>', html)
+        entry = (ROOT / "distra" / "web" / "js" / "world3d.js").read_text(encoding="utf-8")
+        self.assertIn("window.render3DTwin = render3DTwin;", entry)
+        for name in self.MODULES:
+            self.assertIn(f'from "./world3d/{name}.js"', entry)
+            self.assertTrue((ROOT / "distra" / "web" / "js" / "world3d" / f"{name}.js").is_file())
+
+    def test_node_check_passes_on_every_module(self) -> None:
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node yok")
+        files = [ROOT / "distra" / "web" / "js" / "world3d.js",
+                 *sorted((ROOT / "distra" / "web" / "js" / "world3d").glob("*.js"))]
+        for path in files:
+            proc = subprocess.run([node, "--check", str(path)], capture_output=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, f"{path.name}: {proc.stderr!r}")
+
+    def test_gui_serves_nested_modules_as_javascript(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            kernel = DistraKernel(Path(tmp))
+            gui = DistraGUIServer(kernel, port=0, gui_token="")
+            gui.start_background()
+            try:
+                for name in self.MODULES:
+                    url = f"http://127.0.0.1:{gui.port}/web/js/world3d/{name}.js"
+                    with urllib.request.urlopen(url, timeout=10) as resp:
+                        self.assertIn("javascript", resp.headers["Content-Type"])
+                        self.assertIn("export ", resp.read().decode("utf-8"))
+            finally:
+                gui.stop()
+                kernel.close()
+
+
 class ModernTerminologyTests(unittest.TestCase):
     """#30: modern aliases on every input surface, stored values unchanged."""
 
