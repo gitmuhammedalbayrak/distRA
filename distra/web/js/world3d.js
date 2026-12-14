@@ -5,6 +5,7 @@ import { makeLabelSprite, makeHumanoid, makeChatBubbleSprite, PERSON_STYLES, cre
 import { createFurniturePlacer } from "./world3d/furniture.js";
 import { createTransitModal } from "./world3d/travel.js";
 import { createPresence } from "./world3d/presence.js";
+import { createLivePose, followLivePose } from "./world3d/livepose.js";
 
 let twinCleanup = null;
 window.__distraTwinView = window.__distraTwinView || {
@@ -334,7 +335,8 @@ async function render3DTwin() {
     frames: 0,
     people: () => [...presenceAvatars.keys()].map(k => {
       const [room, actor] = k.split("|");
-      return { room, actor, kind: presenceAvatars.get(k).group.userData.actorKind || "" };
+      const g = presenceAvatars.get(k).group;
+      return { room, actor, kind: g.userData.actorKind || "", x: g.position.x, z: g.position.z, live: !!g.userData.live };
     }),
     meshes: () => { let n = 0; scene.traverse(o => { if (o.isMesh) n += 1; }); return n; },
   };
@@ -344,6 +346,15 @@ async function render3DTwin() {
     viewerActor, playerRig, remoteVisit, addAgentPerson,
   });
   const presenceTimer = setInterval(presenceTick, 3000);
+  const livePose = createLivePose({
+    playerRig, getYaw: () => yaw, roomAtPlayer, roomLayoutMeta, presenceAvatars, remoteVisit, viewerActor,
+  });
+  if (window.__distraScene) {
+    window.__distraScene.rooms = () => Object.values(roomLayoutMeta).map(m => ({ id: m.id, x: m.rx, y: m.ry, z: m.rz }));
+    window.__distraScene.player = () => ({ x: playerRig.position.x, y: playerRig.position.y, z: playerRig.position.z, room: roomAtPlayer() });
+    window.__distraScene.movePlayer = (x, y, z) => { playerRig.position.set(x, y, z); };
+    window.__distraScene.poseStats = () => ({ ...livePose.stats });
+  }
   const movableGroups = [];
   const floorHitTargets = [];
   const tableHitTargets = [];
@@ -2207,6 +2218,7 @@ async function render3DTwin() {
 
     // Moving / Working AI Agent Humanoids inside their rooms
     agentAvatars.forEach(ag => {
+      if (followLivePose(ag, dt, now)) return;  // a real person sharing their position (#47)
       const p = ag.userData.patrol;
       const limbs = ag.userData.limbs;
       if (!p || !limbs) return;
@@ -2470,6 +2482,7 @@ async function render3DTwin() {
   renderer.setAnimationLoop(animate);
   twinCleanup = () => {
     clearInterval(presenceTimer);
+    livePose.stop();
     clearTimeout(validateTimer);
     clearTimeout(moveValidateTimer);
     activeChatBubbles.forEach((entry, target) => {

@@ -221,6 +221,23 @@ def post_voice_state(self: Any, ctx: RouteContext) -> None:
     return
 
 
+def post_pose(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/pose : live position inside the current room (#47); forwarded to the host while visiting."""
+    data = ctx.data
+    actor = str(data.get("actor") or "egemen")
+    room_id = str(data["room_id"])
+    coords = {k: data.get(k) for k in ("x", "y", "z", "yaw")}
+    if data.get("remote"):
+        st = get_travel_state(ctx.kernel)
+        if not st.get("active") or not st.get("endpoint"):
+            raise ValueError("Aktif uzak ziyaret oturumu yok.")
+        rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
+        self._send_json(200, rc.pose(room_id, actor=st.get("actor") or actor,
+                                     **{k: float(v or 0) for k, v in coords.items()}))
+        return
+    self._send_json(200, ctx.hub.publish_pose(ctx.kernel, room_id, actor, **coords))
+
+
 def post_voice_signal(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/voice/signal"""
     data = ctx.data
@@ -262,5 +279,6 @@ GET_PREFIX_ROUTES = {
 POST_ROUTES = {
     "/api/gui/chat/send": post_chat_send,
     "/api/gui/voice/state": post_voice_state,
+    "/api/gui/pose": post_pose,
     "/api/gui/voice/signal": post_voice_signal,
 }

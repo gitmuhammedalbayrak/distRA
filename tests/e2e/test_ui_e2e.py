@@ -86,7 +86,8 @@ class BrowserEndToEnd(unittest.TestCase):
         self.world_a = self.k_a.bootstrap_world(ulke="turkiye", arazi="marmara", beylik="istanbul", egemen="alice")
 
         self.net_b = DistraNetServer(self.k_b, port=0)
-        self.gui_b = DistraGUIServer(self.k_b, port=0)
+        # One hub for both servers of B, as in the cluster deployment (cluster_bootstrap.py).
+        self.gui_b = DistraGUIServer(self.k_b, port=0, realtime_hub=self.net_b.realtime_hub)
         self.gui_a = DistraGUIServer(self.k_a, port=0)
         for srv in (self.net_b, self.gui_b, self.gui_a):
             srv.start_background()
@@ -191,6 +192,36 @@ class BrowserEndToEnd(unittest.TestCase):
         visitor.click("#twin3d-return-home-btn")
         wait_until(lambda: not [p for p in self.people(host) if p["actor"] == "alice"],
                    "the visitor to vanish from the host's 3D scene")
+        self.assert_no_page_errors()
+
+    def test_host_sees_the_visitor_walk_inside_the_room(self) -> None:
+        """#47: positions inside a room are shared live and the other side follows smoothly."""
+        giris = self.cafe["giris"]["id"]
+        post(self.b, "/api/gui/presence", {"room_id": giris})
+        host = self.open_page(self.b)
+        self.enter_3d(host)
+        visitor = self.open_page(self.a)
+        self.travel(visitor)
+        wait_until(lambda: [p for p in self.people(host) if p["actor"] == "alice"], "the visitor in the host's scene")
+        # Each side lays the room out at its own world position; poses travel in room-local metres.
+        room = next(r for r in visitor.evaluate("window.__distraScene.rooms()") if r["id"] == giris)
+        host_room = next(r for r in host.evaluate("window.__distraScene.rooms()") if r["id"] == giris)
+        # both stand in the same room: the host by the door, the visitor walks around
+        host.evaluate("([x, y, z]) => window.__distraScene.movePlayer(x, y, z)",
+                      [host_room["x"] - 1.2, host_room["y"] + 1.6, host_room["z"]])
+        wait_until(lambda: host.evaluate("window.__distraScene.player().room") == giris, "the host inside the room")
+        for step, (dx, dz) in enumerate(((1.0, 0.6), (-0.9, -0.4))):
+            visitor.evaluate("([x, y, z]) => window.__distraScene.movePlayer(x, y, z)",
+                             [room["x"] + dx, room["y"] + 1.6, room["z"] + dz])
+            target = (host_room["x"] + dx, host_room["z"] + dz)
+
+            def close_enough(target: tuple[float, float] = target) -> bool:
+                a = next((p for p in self.people(host) if p["actor"] == "alice"), None)
+                return bool(a and a["live"] and abs(a["x"] - target[0]) < 0.15 and abs(a["z"] - target[1]) < 0.15)
+
+            wait_until(close_enough, f"the host to see the visitor at step {step}", timeout=10)
+        stats = visitor.evaluate("window.__distraScene.poseStats()")
+        self.assertGreater(stats["sent"], 1)
         self.assert_no_page_errors()
 
     def test_remote_desk_terminal_is_restricted(self) -> None:

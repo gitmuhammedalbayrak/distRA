@@ -63,6 +63,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/pose"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/presence"
     },
     {

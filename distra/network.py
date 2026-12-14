@@ -576,6 +576,13 @@ def _make_handler(
                     self._send_json(200, {"state": st})
                     return
 
+                if self.path == "/api/v1/pose":
+                    claims = self._authenticate(required_if_strict=True)
+                    actor = (claims or {}).get("actor") or str(data.get("actor") or "").strip()
+                    self._send_json(200, hub.publish_pose(kernel, str(data["room_id"]), actor, x=data.get("x"),
+                                                          y=data.get("y"), z=data.get("z"), yaw=data.get("yaw")))
+                    return
+
                 if self.path == "/api/v1/voice/signal":
                     claims = self._authenticate(required_if_strict=True)
                     from_actor = (claims or {}).get("actor") or str(data.get("from_actor") or "").strip()
@@ -825,6 +832,11 @@ class DistraNetClient:
             "/api/v1/voice/state",
             {"room_id": room_id, "actor": actor, "mic_on": bool(mic_on)},
         )
+
+    def pose(self, room_id: str, *, actor: str = "", x: float = 0.0, y: float = 0.0, z: float = 0.0,
+             yaw: float = 0.0) -> dict[str, Any]:
+        """Share the visitor's position inside a room of the host (#47)."""
+        return self._post("/api/v1/pose", {"room_id": room_id, "actor": actor, "x": x, "y": y, "z": z, "yaw": yaw})
 
     def voice_signal(
         self,

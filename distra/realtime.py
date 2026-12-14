@@ -6,8 +6,10 @@ are never persisted to disk or recorded.
 
 from __future__ import annotations
 
+import math
 import queue
 import threading
+import time
 import uuid
 from collections import deque
 from datetime import UTC, datetime
@@ -32,6 +34,11 @@ class RoomRealtimeHub:
         self._voice_states: dict[str, dict[str, dict[str, Any]]] = {}
         self._signals: dict[tuple[str, str], deque[dict[str, Any]]] = {}
         self._history_limit = max(1, int(history_limit))
+        # Live positions inside rooms (#47): last pose per (room, actor), never written to disk.
+        self._poses: dict[str, dict[str, dict[str, Any]]] = {}
+        self._pose_sent: dict[tuple[str, str], float] = {}
+        self._member_cache: dict[tuple[str, str], float] = {}
+        self.pose_stats = {"accepted": 0, "dropped_rate": 0, "bytes_out": 0}
 
     def subscribe(self, room_id: str) -> queue.Queue[dict[str, Any]]:
         q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=128)
@@ -78,9 +85,71 @@ class RoomRealtimeHub:
             "room_id": room_id,
             "chat_history": self.get_chat_history(room_id),
             "voice_states": self.get_voice_states(room_id),
+            "poses": self.get_poses(room_id),
             "recording_disabled": True,
             "ts": _now_iso(),
         }
+
+    # ------------------------------------------------------------------ live positions (#47)
+    POSE_MIN_INTERVAL = 0.08  # seconds: at most 12.5 updates per second per person
+    POSE_TTL = 10.0  # seconds a pose stays in the snapshot
+    MEMBER_CACHE_TTL = 2.0
+
+    def get_poses(self, room_id: str) -> dict[str, dict[str, Any]]:
+        now = time.monotonic()
+        with self._lock:
+            room = self._poses.get(room_id, {})
+            return {a: {k: v for k, v in p.items() if k != "_at"} for a, p in room.items()
+                    if now - p["_at"] <= self.POSE_TTL}
+
+    def _is_member(self, kernel: DistraKernel, room_id: str, actor: str) -> bool:
+        key = (room_id, actor)
+        now = time.monotonic()
+        with self._lock:
+            if now - self._member_cache.get(key, -1e9) <= self.MEMBER_CACHE_TTL:
+                return True
+        if not any(s.actor == actor for s in kernel.list_room_sessions(room_id)):
+            return False
+        with self._lock:
+            self._member_cache[key] = now
+        return True
+
+    def publish_pose(self, kernel: DistraKernel, room_id: str, actor: str, *, x: Any, y: Any, z: Any,
+                     yaw: Any) -> dict[str, Any]:
+        """Share where a person stands inside a room (room-local metres) and which way they face.
+
+        Only someone with a live session in that room may publish; updates faster than
+        POSE_MIN_INTERVAL are dropped, not queued.
+        """
+        try:
+            vals = [float(v) for v in (x, y, z, yaw)]
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Konum sayısal olmalıdır.") from exc
+        if not all(math.isfinite(v) for v in vals) or any(abs(v) > 500 for v in vals[:3]):
+            raise ValueError("Konum geçersiz ya da oda sınırlarının çok dışında.")
+        if not self._is_member(kernel, room_id, actor):
+            raise PermissionDeniedError(f"'{actor}' bu odada değil; konum paylaşamaz.")
+        now = time.monotonic()
+        key = (room_id, actor)
+        with self._lock:
+            if now - self._pose_sent.get(key, -1e9) < self.POSE_MIN_INTERVAL:
+                self.pose_stats["dropped_rate"] += 1
+                return {"accepted": False, "reason": "rate"}
+            self._pose_sent[key] = now
+            pose = {"actor": actor, "x": round(vals[0], 3), "y": round(vals[1], 3), "z": round(vals[2], 3),
+                    "yaw": round(vals[3], 4), "t": time.time()}
+            self._poses.setdefault(room_id, {})[actor] = {**pose, "_at": now}
+            self.pose_stats["accepted"] += 1
+            subscribers = len(self._subscribers.get(room_id, ()))
+        event = {"type": "pose", "room_id": room_id, **pose}
+        self.pose_stats["bytes_out"] += subscribers * (len(str(event)) + 16)
+        self._broadcast(room_id, event)
+        return {"accepted": True}
+
+    def forget_pose(self, room_id: str, actor: str) -> None:
+        with self._lock:
+            self._poses.get(room_id, {}).pop(actor, None)
+            self._member_cache.pop((room_id, actor), None)
 
     def publish_chat(
         self,
