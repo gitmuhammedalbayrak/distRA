@@ -82,6 +82,7 @@ async function renderResmiView(container, evrak) {
         <button class="new-btn" data-akis ${nxt || info.kilitli ? "disabled" : ""}>İş akışı belirle</button>
         ${nxt ? `<button class="new-btn" data-adim="${nxt.tur}" style="border-color:#fbbf24;color:#fbbf24;">${ADIM_ETIKET[nxt.tur]} (${escapeHtml(nxt.kisiler.join(", "))})</button>` : ""}
         <button class="new-btn" data-verify>Mührü doğrula</button>
+        ${info.kilitli ? '<button class="new-btn" data-zarf>Zarfla (fiziksel gönderim)</button>' : ""}
       </div>
       <div class="hint">${escapeHtml(RESMI_TURLER[r.tur] || r.tur)} • Sayı: <strong>${escapeHtml(r.sayi || "alınmadı")}</strong> • Tarih: ${escapeHtml(r.tarih || "imzada verilir")}${info.kilitli ? " • <span style='color:#fbbf24'>İmzalı, kilitli</span>" : ""}</div>
       <div style="margin:8px 0;">${findings.length ? findings.map(f => `<div style="color:${f.seviye === "hata" ? "#f87171" : "#fbbf24"};font-size:12px;">md. ${escapeHtml(f.md)}: ${escapeHtml(f.mesaj)}</div>`).join("") : "<div style='color:#4ade80;font-size:12px;'>Kurallara uygun.</div>"}</div>
@@ -121,6 +122,14 @@ async function renderResmiView(container, evrak) {
   };
   const adim = container.querySelector("[data-adim]");
   if (adim) adim.onclick = () => evrakPost("/api/gui/resmi/adim", { evrak_id: evrak.id, adim: adim.dataset.adim }).then(() => load(evrak.id)).catch(fail);
+  const zarfBtn = container.querySelector("[data-zarf]");
+  if (zarfBtn) zarfBtn.onclick = async () => {
+    const parent = (await api(`/api/gui/state?node_id=${evrak.id}`)).current.parent_id;
+    const ozel = confirm("KİŞİYE ÖZEL zarf mı?");
+    const muhatapActor = ozel ? prompt("Zarfı açabilecek kişi (muhatap):", "") : null;
+    evrakPost("/api/gui/resmi/zarf", { evrak_id: evrak.id, parent_id: parent, name: `zarf-${Date.now().toString(36)}.paper`, kisiye_ozel: ozel, muhatap_actor: muhatapActor })
+      .then(res => load(res.node.id)).catch(fail);
+  };
   container.querySelector("[data-verify]").onclick = async () => {
     try {
       const v = await api(`/api/gui/resmi/dogrula?evrak_id=${id}`);
@@ -135,7 +144,13 @@ async function openEvrakServisi(masaId) {
   const modal = evrakModal("evrak-servisi-modal", "Evrak Servisi", `
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
       <button class="new-btn" id="es-kur">Kayıt defterlerini bu masaya koy</button>
+      <button class="new-btn" id="es-muhur">Günlüğü mühürle</button>
+      <button class="new-btn" id="es-gunluk">Günlük zincirini denetle</button>
+      <button class="new-btn" id="es-kod">Kodla doğrula</button>
+      <button class="new-btn" id="es-plan">Dosya planı (CSV)</button>
+      <button class="new-btn" id="es-ayikla">Ayıklama listesi</button>
     </div>
+    <div class="hint" id="es-sonuc" style="margin-bottom:6px;"></div>
     <strong style="font-size:13px;">Gelen evrak kaydı</strong>
     <div class="paper-form-grid">
       <div><label class="hint">Gönderen</label><input id="es-gonderen" /></div>
@@ -170,6 +185,15 @@ async function openEvrakServisi(masaId) {
       });
     } catch (e) { evrakError(modal, e); }
   }
+  const show = (html, ok = true) => { const el = modal.querySelector("#es-sonuc"); el.style.color = ok ? "#4ade80" : "#f87171"; el.innerHTML = html; };
+  modal.querySelector("#es-muhur").onclick = () => evrakPost("/api/gui/resmi/gunluk-muhurle", {}).then(r => show(`${escapeHtml(r.gun)} mühürlendi: ${r.satir_sayisi} kayıt.`)).catch(e => evrakError(modal, e));
+  modal.querySelector("#es-gunluk").onclick = () => api("/api/gui/resmi/gunluk").then(r => show(r.gecerli ? `Günlük zinciri sağlam (${r.muhur_sayisi} mühür).` : r.sorunlar.map(escapeHtml).join("<br>"), r.gecerli)).catch(e => evrakError(modal, e));
+  modal.querySelector("#es-kod").onclick = () => {
+    const kod = prompt("Doğrulama kodu (ör. 2272-D7C3):");
+    if (kod) api(`/api/gui/resmi/kod?kod=${encodeURIComponent(kod)}`).then(r => show(r.gecerli ? `Geçerli: ${escapeHtml(r.ustveri.sayi)} • ${escapeHtml(r.ustveri.konu)} • ${escapeHtml(r.ustveri.tarih)}` : escapeHtml(r.neden), r.gecerli)).catch(e => evrakError(modal, e));
+  };
+  modal.querySelector("#es-plan").onclick = () => evrakDownload("/api/gui/resmi/dosya-plani?format=csv", "dosya-plani.csv").catch(e => evrakError(modal, e));
+  modal.querySelector("#es-ayikla").onclick = () => api("/api/gui/resmi/ayiklama").then(r => show(r.liste.length ? r.liste.map(i => `${escapeHtml(i.sayi || "")} • ${escapeHtml(i.konu)} • ${escapeHtml(i.islem)}`).join("<br>") : "Saklama süresi dolan dosya yok.")).catch(e => evrakError(modal, e));
   modal.querySelector("#es-kur").onclick = () => evrakPost("/api/gui/resmi/defter-kur", { masa_id: masaId }).then(() => { modal.remove(); load(masaId); }).catch(e => evrakError(modal, e));
   modal.querySelector("#es-kaydet").onclick = () => evrakPost("/api/gui/resmi/gelen", {
     gonderen: v("#es-gonderen"), konu: v("#es-konu"), belge_sayisi: v("#es-sayi"), belge_tarihi: v("#es-tarih"),
@@ -195,11 +219,51 @@ function renderRegisterBook(container, evrak, doc) {
     </div>`;
 }
 
+const ZARF_DURUM = { kapali: "Kapalı, gönderilmeyi bekliyor", kuryede: "Kuryede (yolda)", teslim_edildi: "Teslim edildi", acildi: "Açıldı" };
+
+function renderZarfView(container, evrak, doc) {
+  const yuz = (doc.cover || {}).zarf_yuzu || { sol_ust: [], orta: [], sag_ust: [] };
+  const ratio = { DL: "220/110", C5: "229/162", C4: "324/229", TORBA: "400/300" }[doc.boyut] || "220/110";
+  container.innerHTML = `
+    <div class="paper-workspace">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <button class="new-btn" data-pdf>Zarf PDF</button>
+        <button class="new-btn" data-kurye ${doc.durum !== "kapali" ? "disabled" : ""}>Kuryeye ver</button>
+        <button class="new-btn" data-teslim ${doc.durum !== "kuryede" ? "disabled" : ""}>Teslim et (kurye)</button>
+        <button class="new-btn" data-ac ${doc.durum === "kuryede" || doc.durum === "acildi" ? "disabled" : ""}>Zarfı aç</button>
+      </div>
+      <div class="hint">Boyut: ${escapeHtml(doc.boyut)} • Durum: ${escapeHtml(ZARF_DURUM[doc.durum] || doc.durum)}${doc.kisiye_ozel ? " • <span style='color:#f87171'>KİŞİYE ÖZEL</span>" : ""}</div>
+      <div style="position:relative;background:#fdf6e3;color:#0f172a;aspect-ratio:${ratio};max-width:640px;margin-top:8px;border:1px solid #d6c9a5;box-shadow:0 2px 8px #0005;font-family:Arial,sans-serif;">
+        <div style="position:absolute;left:4%;top:7%;font-size:10px;line-height:1.35;">${yuz.sol_ust.map((l, i) => i < 2 ? `<b>${escapeHtml(l)}</b>` : escapeHtml(l)).join("<br>")}</div>
+        <div style="position:absolute;right:4%;top:7%;text-align:right;color:#dc2626;font-weight:700;font-size:15px;">${yuz.sag_ust.map(escapeHtml).join("<br>")}</div>
+        <div style="position:absolute;left:0;right:0;top:48%;text-align:center;font-size:13px;">${yuz.orta.map((l, i) => i === 0 ? `<b>${escapeHtml(l)}</b>` : escapeHtml(l)).join("<br>")}</div>
+      </div>
+      <details style="margin-top:8px;"><summary class="hint">Zimmet kaydı (${(doc.zimmet || []).length})</summary>
+        ${(doc.zimmet || []).map(z => `<div class="hint">${escapeHtml((z.at || "").slice(0, 19).replace("T", " "))} • ${escapeHtml(z.islem)} • ${escapeHtml(z.kimden ? z.kimden + " → " : "")}${escapeHtml(z.kimde || "")}</div>`).join("")}
+      </details>
+      <div class="hint" data-msg style="margin-top:6px;"></div>
+    </div>`;
+  const fail = e => { const el = container.querySelector("[data-msg]"); el.style.color = "#f87171"; el.textContent = e.message || e; };
+  container.querySelector("[data-pdf]").onclick = () => evrakDownload(`/api/gui/resmi/zarf-pdf?zarf_id=${encodeURIComponent(evrak.id)}`, "zarf.pdf").catch(fail);
+  container.querySelector("[data-kurye]").onclick = () => {
+    const kurye = prompt("Kurye:", "");
+    if (kurye) evrakPost("/api/gui/resmi/kurye", { zarf_id: evrak.id, kurye }).then(() => load(evrak.id)).catch(fail);
+  };
+  container.querySelector("[data-teslim]").onclick = () => {
+    const hedef = prompt("Teslim edilecek masanın kimliği (kurye o odada olmalı):", "");
+    const alan = hedef && prompt("Teslim alan kişi:", "");
+    if (hedef && alan) evrakPost("/api/gui/resmi/teslim", { zarf_id: evrak.id, hedef_masa_id: hedef, teslim_alan: alan }).then(() => load(evrak.id)).catch(fail);
+  };
+  container.querySelector("[data-ac]").onclick = () => evrakPost("/api/gui/resmi/zarf-ac", { zarf_id: evrak.id })
+    .then(res => load(res.icerik.evrak_id)).catch(fail);
+}
+
 function renderResmiPaper(container, data) {
   const doc = data.paper_doc;
   if (!doc || !data.current) return false;
   if (doc.doc_kind === "resmi_yazi") { renderResmiView(container, data.current); return true; }
   if (doc.doc_kind === "kayit_defteri") { renderRegisterBook(container, data.current, doc); return true; }
+  if (doc.doc_kind === "resmi_zarf") { renderZarfView(container, data.current, doc); return true; }
   return false;
 }
 

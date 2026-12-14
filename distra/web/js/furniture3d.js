@@ -304,6 +304,28 @@ window.buildFurnitureMesh = function buildFurnitureMesh(modelId, materialKey, sp
       grp.add(spine);
     }
     hitMesh = topCover;
+  } else if (modelId === "evrak-zarf-resmi") {
+    // Official envelope (#60): the face is drawn from its fields; red capitals in the top right.
+    const face = (spec && spec.zarf_yuzu) || { sol_ust: [], orta: [], sag_ust: [] };
+    const cv = document.createElement("canvas");
+    cv.width = 512; cv.height = 256;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#fdf6e3"; ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = "#0f172a"; ctx.font = "bold 13px Arial";
+    face.sol_ust.slice(0, 5).forEach((l, i) => { ctx.font = (i < 2 ? "bold " : "") + "12px Arial"; ctx.fillText(String(l).slice(0, 40), 14, 24 + i * 15); });
+    ctx.fillStyle = "#dc2626"; ctx.font = "bold 18px Arial"; ctx.textAlign = "right";
+    face.sag_ust.forEach((l, i) => ctx.fillText(String(l), 498, 28 + i * 20));
+    ctx.fillStyle = "#0f172a"; ctx.textAlign = "center";
+    face.orta.slice(0, 3).forEach((l, i) => { ctx.font = (i === 0 ? "bold " : "") + "16px Arial"; ctx.fillText(String(l).slice(0, 44), 256, 140 + i * 20); });
+    const tex = new THREE.CanvasTexture(cv);
+    const env = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.012, 0.16), [
+      new THREE.MeshStandardMaterial({ color: 0xfdf6e3 }), new THREE.MeshStandardMaterial({ color: 0xfdf6e3 }),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: 0xf5ecd0 }),
+      new THREE.MeshStandardMaterial({ color: 0xfdf6e3 }), new THREE.MeshStandardMaterial({ color: 0xfdf6e3 }),
+    ]);
+    env.position.y = 0.006;
+    grp.add(env);
+    hitMesh = env;
   } else if (modelId === "evrak-kareli" || modelId === "evrak-yazi") {
     // Work sheet (grid paper) or a typed document.
     const sheet = new THREE.Mesh(new THREE.BoxGeometry(modelId === "evrak-yazi" ? 0.24 : 0.34, 0.012, modelId === "evrak-yazi" ? 0.3 : 0.26), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }));

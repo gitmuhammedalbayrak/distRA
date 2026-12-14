@@ -157,11 +157,37 @@ def _resmi_yazisma(conn: sqlite3.Connection) -> None:
     )
 
 
+def _resmi_eortam(conn: sqlite3.Connection) -> None:
+    """v5 (#61): verification codes of signed documents and the daily seals of the flow log chain."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS resmi_dogrulama (
+            kod TEXT PRIMARY KEY,
+            evrak_id TEXT NOT NULL,
+            at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS resmi_gunluk_muhur (
+            gun TEXT PRIMARY KEY,
+            son_id INTEGER NOT NULL,
+            satir_sayisi INTEGER NOT NULL,
+            zincir TEXT NOT NULL,
+            muhur TEXT NOT NULL,
+            at TEXT NOT NULL
+        )
+        """
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline-v0.7.0", _baseline),
     Migration(2, "schema-migrations-log", _migration_log),
     Migration(3, "evrak-registers", _evrak_registers),
     Migration(4, "resmi-yazisma", _resmi_yazisma),
+    Migration(5, "resmi-eortam", _resmi_eortam),
 )
 
 SCHEMA_VERSION = MIGRATIONS[-1].version

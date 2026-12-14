@@ -159,6 +159,8 @@ def _sync_node_metadata(doc: dict[str, Any]) -> dict[str, Any]:
         meta["binding"] = cover["binding"]
     if "period" in cover:
         meta["period"] = cover["period"]
+    if cover.get("zarf_yuzu"):
+        meta["zarf_yuzu"] = cover["zarf_yuzu"]
     return meta
 
 
