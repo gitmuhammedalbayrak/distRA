@@ -18,7 +18,7 @@ from .ontology import NodeType, OntologyError, node_type_choices, parse_node_typ
 from .paper import add_suggestion, parse_paper_doc, read_paper_doc
 
 SERVER_NAME = "distra-mcp"
-SERVER_VERSION = "0.7.0"
+SERVER_VERSION = "1.2.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS: list[dict[str, Any]] = [

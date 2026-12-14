@@ -86,6 +86,10 @@ MCP uyumlu herhangi bir ajanı bağlamak için:
 - **Bilgisayarlar Arası Seyahat & Sosyal Mekânlar:** Otobüs/gemi hatları, HMAC ziyaretçi doğrulama, odalara izole canlı sohbet balonları, varsayılan kapalı WebRTC ses, tek katlı sosyal kafe ve salt-okunur halk kütüphanesi.
 - **v0.7.0 — Stabilizasyon & Performans:** İş parçacığı başına SQLite bağlantı havuzu ve indeksler (büyük dünyada `/api/gui/state` p95 ~%90 daha hızlı), iki bilgisayarlı stabilizasyon testleri ve ölçüm betiği ([`docs/BENCHMARKS_v0.7.0.md`](docs/BENCHMARKS_v0.7.0.md)), 3D otobüs durağı ile uzak dünyayı 3D gezme ve eşyaları yerinde tutan asimetrik duvar boyutlandırma.
 
+## Yenilikler (v0.8.0 – v1.2.0)
+
+Güvenli ağ varsayılanları ve konteyner/Rancher paketi, evrak akışı ve formüllü çalışma kâğıdı, resmî yazışma ve arşiv, muhasebe defterleri, kararlı API, oda içinde canlı konum ve duvar görev panosu. Ayrıntılar: [sürüm notları](docs/releases/v1.2.0.md).
+
 ## Testler
 
 ```bash
