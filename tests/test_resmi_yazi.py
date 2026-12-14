@@ -158,6 +158,12 @@ class LayoutTests(unittest.TestCase):
         for i in range(1, n + 1):
             self.assertIn(f"{i}/{n}", text)
 
+    def test_state_header_only_when_configured(self) -> None:
+        """#55: "T.C." is printed only when the installation is configured for a real institution."""
+        self.assertNotIn("T.C.", pdf_text(render(normalize(base_fields()))[0]))
+        with_header = base_fields(baslik={"ust": "T.C.", "idare": "ÖRNEK KURUMU GENEL MÜDÜRLÜĞÜ"})
+        self.assertIn("T.C.", pdf_text(render(normalize(with_header))[0]))
+
     def test_two_signers_put_the_higher_title_on_the_right(self) -> None:
         r = normalize(base_fields(imzacilar=[{"ad": "Ali", "soyad": "YILMAZ", "unvan": "Genel Müdür"},
                                              {"ad": "Ayşe", "soyad": "KAYA", "unvan": "Daire Başkanı"}]))

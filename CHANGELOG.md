@@ -4,6 +4,13 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+### Added (v1.0.0 preparation — API freeze)
+- `docs/API.md`: the stable surfaces (`/api/v1/*`, MCP tools, CLI commands and flags, the `distra.paper.v1` schema), the error and token format, SemVer rules and the deprecation period (two minor releases and at least six months). `/api/gui/*` is documented as internal (#42).
+- Contract tests against a frozen snapshot (`tests/contracts/stable_api.json`): nothing may be removed, MCP tools may not gain required parameters, the docs must list every stable surface, and live `/api/v1` responses keep their keys and error format (#42).
+
+### Fixed
+- Official letters and envelopes print the state header ("T.C.") only when the institution settings configure it (`ust_baslik`); example worlds no longer show it (#55 honesty rules).
+
 ### Added (v0.12.0 — official correspondence: carriers, electronic medium, archive)
 - Physical carriers (#60): the envelope face is produced from the letter (top left: header, address, date and number; middle: recipient; top right: ACELE / GÜNLÜDÜR / KİŞİYE ÖZEL in red capitals), drawn as PDF, in the desk view and as a 3D envelope on the desk. Envelope size (DL, C5, C4, bag) is suggested from the page count. A physical document reaches its recipient only through a courier standing in the recipient's room; every hand-over is recorded. A 'kişiye özel' envelope is opened only by its addressee. 'Hizmete özel' documents are not put in envelopes.
 - Electronic medium (#61): letter metadata (sender, recipient, subject, date, number, classification, urgency, references, attachments, file plan code, initial chain), always equal to the page. Verification by code looks the document up and checks its seal. The flow log is a hash chain sealed daily; deleted or changed rows are reported. Viewing a PDF is logged.

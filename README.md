@@ -72,6 +72,8 @@ Stored type names never change, so existing worlds keep working. Every input sur
 
 For the full specification (sovereignty, visitor permissions, crown transfer, desk/cabinet ownership vs. room ownership, and Debian OS roadmap), see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** ([Türkçe](docs/ARCHITECTURE.tr.md)).
 
+Stable integration surfaces (`/api/v1`, MCP tools, CLI, paper schema) and the versioning and deprecation policy: **[docs/API.md](docs/API.md)**. `/api/gui/*` is internal and not a stable API.
+
 ---
 
 ## Quick Start

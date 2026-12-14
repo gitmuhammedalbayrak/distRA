@@ -46,7 +46,7 @@ def zarf_boyutu_oner(sayfa: int, ek_sayfa: int = 0) -> str:
 def zarf_yuzu(r: dict[str, Any], *, kisiye_ozel: bool = False) -> dict[str, Any]:
     """What is written where on the envelope (md. 31/2)."""
     b = r["baslik"]
-    sol_ust = [x for x in ("T.C.", b["idare"], b["birim"]) if x]
+    sol_ust = [x for x in (b.get("ust", ""), b["idare"], b["birim"]) if x]
     adres = (r.get("iletisim") or {}).get("adres")
     if adres:
         sol_ust.append(str(adres))

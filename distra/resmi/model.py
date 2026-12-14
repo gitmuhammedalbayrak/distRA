@@ -100,6 +100,8 @@ def _settings_path(kernel: DistraKernel) -> Path:
 def default_settings() -> dict[str, Any]:
     return {
         "kurum_no": DEFAULT_KURUM_NO,
+        # "T.C." only in an installation that really belongs to that institution (#55 honesty rules)
+        "ust_baslik": "",
         "idare": "",
         "birim": "",
         "iletisim": {},
@@ -191,6 +193,7 @@ def normalize(fields: dict[str, Any], settings: dict[str, Any] | None = None) ->
     return {
         "tur": str(f.get("tur") or "ust_yazi"),
         "baslik": {
+            "ust": str((f.get("baslik") or {}).get("ust") or settings.get("ust_baslik") or ""),
             "idare": str((f.get("baslik") or {}).get("idare") or f.get("idare") or settings.get("idare") or ""),
             "birim": str((f.get("baslik") or {}).get("birim") or f.get("birim") or settings.get("birim") or ""),
             "alt_birim": str((f.get("baslik") or {}).get("alt_birim") or f.get("alt_birim") or ""),
