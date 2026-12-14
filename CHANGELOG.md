@@ -4,6 +4,13 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+### Added (v1.1.0 — classic and Ottoman-inspired templates)
+- `distra/klasik.py`: three books (rûznâmçe, tahrir defteri, mühimme-style decision book) and three letters (arzuhal, tezkire, ferman/berat-style layout) as written-document templates, each with a short description and sources (TDV İslâm Ansiklopedisi articles; Kütükoğlu, *Osmanlı Belgelerinin Dili*). They are inspired by the tradition, not copies of historical documents; the data model is the same as modern documents and the classic look is a view layer (`page_setup.gorunum`). Seal and tughra areas are reserved, never drawn (#52).
+- Right-to-left writing (`page_setup.yon: "rtl"`): entry and display in the desk view, DOCX with bidi paragraphs and tables. PDF export of Arabic-script text is refused with a clear message (the built-in font cannot draw it) instead of printing question marks.
+
+### Added (v1.1.0 — accounting books)
+- `distra/muhasebe.py`: journal (yevmiye), general ledger (kebir), trial balance (mizan), cash, inventory and business books in one bound document (`doc_kind: "muhasebe"`). Unbalanced entries, one-sided or empty lines, unknown accounts, out-of-order dates and a negative cash balance are refused. The ledger, trial balance and cash book are produced from the journal. Nothing is deleted or changed: corrections are reversing entries, and every entry is chained by hash so a changed or removed entry is reported. Uniform Chart of Accounts main accounts with user sub-accounts. Export to CSV, XLSX and PDF. Desk view with an entry form and live balance check; the books sit on the desk as a bound notebook in 3D. Not an e-Defter (GİB) integration (#51).
+
 ### Added (browser end-to-end tests)
 - `tests/e2e/test_ui_e2e.py` drives two local worlds in headless Chromium (Playwright): the 3D scene draws; a visitor travels from A to B; host and visitor see each other in the 3D scene; the visitor uses a remote desk terminal, which stays restricted; returning home removes the visitor from the host's scene; a document is written, opened and edited at a desk. New CI job `e2e`. Playwright is a test-only dependency; the tests skip without it (#46).
 - `window.__distraScene`: read-only inspection of the 3D scene (people, meshes, desks) and `openDesk(id)`, used by the tests.

@@ -13,6 +13,7 @@ from .. import leaves
 from ..documents import TEMPLATES, create_document, export_document_docx, export_document_pdf, import_document_docx
 from ..documents import update_document as _update_document
 from ..kernel import KernelError, PermissionDeniedError
+from ..klasik import klasik_bilgi
 from ..ontology import OntologyError
 from ..paper import read_paper_for_actor
 from ..workbook import (
@@ -172,7 +173,7 @@ def post_workbook_import_xlsx(self: Any, ctx: RouteContext) -> None:
 # --- written documents --------------------------------------------------------------
 def get_document_templates(self: Any, ctx: RouteContext) -> None:
     """GET /api/gui/document/templates"""
-    _get_json(self, lambda q: {"templates": {k: v[0] for k, v in TEMPLATES.items()}})
+    _get_json(self, lambda q: {"templates": {k: v[0] for k, v in TEMPLATES.items()}, "klasik": klasik_bilgi()})
 
 
 def get_document_export(self: Any, ctx: RouteContext) -> None:

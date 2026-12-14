@@ -166,24 +166,37 @@ const DOC_TEMPLATE_FIELDS = {
 
 async function openDocumentCreate(parentId) {
   let templates = {};
-  try { templates = (await api("/api/gui/document/templates")).templates || {}; } catch (_) { /* offline */ }
+  let klasik = {};
+  try {
+    const t = await api("/api/gui/document/templates");
+    templates = t.templates || {};
+    klasik = t.klasik || {};
+  } catch (_) { /* offline */ }
   const modal = evrakModal("doc-create-modal", "Yeni Yazı Belgesi", `
     <div class="paper-form-grid">
       <div><label class="hint">Şablon</label><select id="dc-template"><option value="">Boş belge</option>${Object.entries(templates).map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join("")}</select></div>
       <div><label class="hint">Başlık</label><input id="dc-title" value="Yeni belge" /></div>
       <div><label class="hint">Kâğıt</label><select id="dc-size"><option>A4</option><option>A5</option></select></div>
       <div><label class="hint">Yön</label><select id="dc-orient"><option value="portrait">Dikey</option><option value="landscape">Yatay</option></select></div>
+      <div><label class="hint">Yazı yönü</label><select id="dc-yon"><option value="ltr">Soldan sağa</option><option value="rtl">Sağdan sola</option></select></div>
     </div>
+    <div id="dc-info" class="hint" style="margin-top:6px;"></div>
     <div id="dc-fields" class="paper-form-grid" style="margin-top:8px;"></div>
     <p class="hint">Çok satırlı alanlarda her satır ayrı bir madde olur. Metinde **kalın**, *italik*, __altı çizili__ ve [^dipnot] kullanılabilir.</p>
     <button class="new-btn" id="dc-create">Oluştur</button>`);
   const fieldsEl = modal.querySelector("#dc-fields");
   const tplSel = modal.querySelector("#dc-template");
+  const yonSel = modal.querySelector("#dc-yon");
   const renderFields = () => {
-    const names = DOC_TEMPLATE_FIELDS[tplSel.value] || ["metin"];
-    fieldsEl.innerHTML = names.map(n => `<div><label class="hint">${n}</label><textarea data-field="${n}" rows="${["metin", "ilgi", "ekler", "maddeler", "taraflar", "gundem", "kararlar", "katilimcilar", "ozet", "sonuc"].includes(n) ? 3 : 1}"></textarea></div>`).join("");
+    const info = klasik[tplSel.value];
+    const names = (info && info.alanlar) || DOC_TEMPLATE_FIELDS[tplSel.value] || ["metin"];
+    modal.querySelector("#dc-info").innerHTML = info
+      ? `${escapeHtml(info.aciklama)}<br><em>Kaynaklar:</em> ${info.kaynaklar.map(escapeHtml).join(" · ")}<br>Klasik biçim yalnızca bir görünümdür; tarihî belge kopyası değildir.`
+      : "";
+    fieldsEl.innerHTML = names.map(n => `<div><label class="hint">${n}</label><textarea dir="${yonSel.value}" data-field="${n}" rows="${["metin", "ilgi", "ekler", "maddeler", "taraflar", "gundem", "kararlar", "katilimcilar", "ozet", "sonuc", "kayitlar"].includes(n) ? 3 : 1}"></textarea></div>`).join("");
   };
   tplSel.onchange = renderFields;
+  yonSel.onchange = () => fieldsEl.querySelectorAll("textarea").forEach(t => { t.dir = yonSel.value; });
   renderFields();
   modal.querySelector("#dc-create").onclick = async () => {
     const fields = {};
@@ -191,7 +204,7 @@ async function openDocumentCreate(parentId) {
     const title = modal.querySelector("#dc-title").value.trim() || "Belge";
     const body = {
       parent_id: parentId, name: `${title.replace(/[^\wçğıöşüÇĞİÖŞÜ-]+/g, "-")}-${Date.now().toString(36)}.paper`, title,
-      page_setup: { paper_size: modal.querySelector("#dc-size").value, orientation: modal.querySelector("#dc-orient").value },
+      page_setup: { paper_size: modal.querySelector("#dc-size").value, orientation: modal.querySelector("#dc-orient").value, yon: yonSel.value },
     };
     if (tplSel.value) { body.template = tplSel.value; body.fields = fields; }
     else body.blocks = (fields.metin || "").split(/\n+/).filter(Boolean).map(t => ({ type: "paragraph", runs: t }));
@@ -221,6 +234,11 @@ function renderDocumentView(container, evrak, doc) {
     if (b.type === "heading") return `<h${b.level + 1} style="${align(b.align)}">${runsToHtml(b.runs, notes)}</h${b.level + 1}>`;
     if (b.type === "paragraph") return `<p style="margin:4px 0;${align(b.align)}">${runsToHtml(b.runs, notes) || "&nbsp;"}</p>`;
     if (b.type === "list") return `<${b.ordered ? "ol" : "ul"}>${b.items.map(i => `<li>${runsToHtml(i, notes)}</li>`).join("")}</${b.ordered ? "ol" : "ul"}>`;
+    if (b.type === "table" && (b.role === "muhur" || b.role === "tugra")) {
+      const radius = b.role === "tugra" ? "50% 50% 8px 8px" : "50%";
+      const cell = c => `<div style="min-width:130px;min-height:${b.role === "tugra" ? 70 : 48}px;${c ? `border:1px dashed #8a6a2f;border-radius:${radius};` : ""}display:flex;align-items:center;justify-content:center;font-size:11px;color:#8a6a2f;${b.role === "tugra" ? "margin:0 auto;" : ""}">${escapeHtml(c)}</div>`;
+      return `<div style="display:flex;justify-content:space-between;gap:20px;margin:18px 0 6px;">${b.rows[0].map(cell).join("")}</div>`;
+    }
     if (b.type === "table") return `<table style="border-collapse:collapse;width:100%;margin:6px 0;">${b.rows.map((r, ri) => `<tr>${r.map(c => `<td style="${b.borders === false ? "" : "border:1px solid #94a3b8;"}padding:3px 6px;${b.header && ri === 0 ? "font-weight:600;" : ""}${b.role === "sayi_tarih" && r.indexOf(c) === 1 ? "text-align:right;" : ""}">${escapeHtml(c)}</td>`).join("")}</tr>`).join("")}</table>`;
     if (b.type === "page_break") return `<hr style="border:none;border-top:2px dashed #94a3b8;margin:14px 0;" title="Sayfa sonu">`;
     return "";
@@ -243,7 +261,9 @@ function renderDocumentView(container, evrak, doc) {
         <button class="new-btn" data-verify>Mührü doğrula</button>
       </div>
       <div class="hint" style="margin-bottom:6px;">${escapeHtml(setup.paper_size || "A4")} ${setup.orientation === "landscape" ? "yatay" : "dikey"}${flowBits.length ? " • " + flowBits.join(" • ") : ""}</div>
-      <div class="paper-sheet" style="background:#fff;color:#0f172a;padding:28px 34px;max-width:820px;">
+      <div class="paper-sheet${setup.gorunum === "klasik" ? " paper-klasik" : ""}" dir="${setup.yon === "rtl" ? "rtl" : "ltr"}" style="${setup.gorunum === "klasik"
+        ? "background:#f3e7c9;color:#3b2a14;padding:34px 40px;max-width:820px;font-family:Georgia,'Times New Roman',serif;border:3px double #8a6a2f;outline:1px solid #b8924a;outline-offset:-12px;box-shadow:inset 0 0 40px rgba(120,80,20,.25);"
+        : "background:#fff;color:#0f172a;padding:28px 34px;max-width:820px;"}">
         ${doc.header ? `<div style="text-align:center;font-size:11px;color:#64748b;margin-bottom:10px;">${escapeHtml(doc.header)}</div>` : ""}
         ${body}
         ${notes.length ? `<hr style="width:30%;margin:16px 0 6px 0;"><div style="font-size:11px;">${notes.map((n, i) => `[${i + 1}] ${escapeHtml(n)}`).join("<br>")}</div>` : ""}

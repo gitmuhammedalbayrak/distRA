@@ -22,6 +22,7 @@ import zlib
 from typing import Any
 
 from .kernel import DistraKernel, Node
+from .klasik import KLASIK
 from .paper import (
     PAPER_SCHEMA,
     PAPER_SIZES,
@@ -128,8 +129,19 @@ def _clean_setup(setup: dict[str, Any] | None) -> dict[str, Any]:
     for k, v in margins.items():
         if k not in DEFAULT_MARGINS or not 5 <= float(v) <= 60:
             raise PaperValidationError("Kenar boşlukları top/bottom/left/right, 5-60 mm olmalıdır.")
-    return {"paper_size": _validate_paper_size(setup.get("paper_size", "A4")), "orientation": orientation,
-            "margins_mm": {k: float(v) for k, v in margins.items()}}
+    gorunum = setup.get("gorunum", "modern")
+    if gorunum not in ("modern", "klasik"):
+        raise PaperValidationError("Görünüm modern ya da klasik olmalıdır.")
+    yon = setup.get("yon", "ltr")
+    if yon not in ("ltr", "rtl"):
+        raise PaperValidationError("Yazı yönü ltr (soldan sağa) ya da rtl (sağdan sola) olmalıdır.")
+    out = {"paper_size": _validate_paper_size(setup.get("paper_size", "A4")), "orientation": orientation,
+           "margins_mm": {k: float(v) for k, v in margins.items()}}
+    if gorunum != "modern":
+        out["gorunum"] = gorunum  # view layer only (#52); the blocks are the same as a modern document
+    if yon != "ltr":
+        out["yon"] = yon
+    return out
 
 
 # ----------------------------------------------------------------------------
@@ -254,6 +266,7 @@ TEMPLATES = {
     "teklif": ("Teklif", _tpl_teklif),
     "tutanak": ("Toplantı tutanağı", _tpl_tutanak),
     "ic_yazisma": ("İç yazışma notu", _tpl_ic_yazisma),
+    **{k: (v["ad"], v["fn"]) for k, v in KLASIK.items()},
 }
 
 
@@ -283,6 +296,8 @@ def create_document(
         if template not in TEMPLATES:
             raise PaperValidationError(f"Şablon şunlardan biri olmalıdır: {', '.join(TEMPLATES)}")
         raw_blocks = TEMPLATES[template][1](dict(fields or {}))
+        if template in KLASIK:
+            page_setup = {"gorunum": "klasik", **(page_setup or {})}
     else:
         raw_blocks = blocks or [{"type": "paragraph", "runs": []}]
     now = _now_iso()
@@ -531,6 +546,15 @@ class _Layout:
 
 def export_document_pdf(doc: dict[str, Any]) -> bytes:
     """Lay out the document on its paper size and return a PDF (Helvetica, Windows-1254 text)."""
+    if (doc.get("page_setup") or {}).get("yon") == "rtl":
+        texts = [r.get("text", "") for b in doc.get("blocks") or [] for r in b.get("runs") or []]
+        texts += [c for b in doc.get("blocks") or [] for row in b.get("rows") or [] for c in row]
+        try:
+            "".join(texts).replace("₺", "").encode("cp1254")
+        except UnicodeEncodeError as exc:
+            raise PaperValidationError(
+                "Sağdan sola yazılan Arap harfli metin PDF'e aktarılamıyor (yerleşik yazı tipi desteklemiyor); "
+                "DOCX olarak indirin.") from exc
     lay = _Layout(doc)
     sizes = {1: 16.0, 2: 13.5, 3: 12.0}
     for block in doc.get("blocks") or []:
@@ -657,6 +681,7 @@ def export_document_docx(doc: dict[str, Any]) -> bytes:
     """A Word document with headings, run formatting, lists, tables, footnotes, header/footer and page numbers."""
     footnotes: list[str] = []
     parts: list[str] = []
+    rtl = (doc.get("page_setup") or {}).get("yon") == "rtl"
     for block in doc.get("blocks") or []:
         kind = block.get("type")
         if kind == "page_break":
@@ -681,7 +706,8 @@ def export_document_docx(doc: dict[str, Any]) -> bytes:
             line = "single" if block.get("borders", True) else "nil"
             borders = "".join(f'<w:{s} w:val="{line}" w:sz="4" w:space="0" w:color="000000"/>'
                               for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
-            parts.append(f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>{borders}</w:tblBorders>'
+            bidi = "<w:bidiVisual/>" if rtl else ""
+            parts.append(f'<w:tbl><w:tblPr>{bidi}<w:tblW w:w="5000" w:type="pct"/><w:tblBorders>{borders}</w:tblBorders>'
                          f'</w:tblPr>{"".join(rows_xml)}</w:tbl><w:p/>')
     setup = doc.get("page_setup") or _clean_setup(None)
     size = PAPER_SIZES[setup["paper_size"]]
@@ -703,9 +729,10 @@ def export_document_docx(doc: dict[str, Any]) -> bytes:
     styles_xml = (
         f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{_W}">'
         '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>'
+        + ("<w:rtl/>" if rtl else "") +
         '<w:sz w:val="22"/><w:lang w:val="tr-TR"/></w:rPr></w:rPrDefault></w:docDefaults>'
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>'
-        '<w:pPr><w:spacing w:after="120"/></w:pPr></w:style>'
+        '<w:pPr>' + ("<w:bidi/>" if rtl else "") + '<w:spacing w:after="120"/></w:pPr></w:style>'
         + "".join(f'<w:style w:type="paragraph" w:styleId="Heading{i}"><w:name w:val="heading {i}"/>'
                   f'<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/>'
                   f'<w:outlineLvl w:val="{i - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="{s}"/></w:rPr></w:style>'
