@@ -4,6 +4,9 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+### Added (browser end-to-end tests)
+- `tests/e2e/test_ui_e2e.py` drives two local worlds in headless Chromium (Playwright): the 3D scene draws; a visitor travels from A to B; host and visitor see each other in the 3D scene; the visitor uses a remote desk terminal, which stays restricted; returning home removes the visitor from the host's scene; a document is written, opened and edited at a desk. New CI job `e2e`. Playwright is a test-only dependency; the tests skip without it (#46).
+- `window.__distraScene`: read-only inspection of the 3D scene (people, meshes, desks) and `openDesk(id)`, used by the tests.
 ### Changed (GitHub Pages)
 - `docs/index.html` is now a bilingual (EN/TR) product page: what distRA is, a world diagram, feature cards (3D editor, room board, paper notebooks, travel, agents, Rancher), documents and official correspondence with an honesty note, the stable API, getting started and image build scripts. The Turkish technical report moved to `docs/paper.html` with a link back (#32).
 
