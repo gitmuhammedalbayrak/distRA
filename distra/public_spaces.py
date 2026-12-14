@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
@@ -12,7 +12,7 @@ from .realtime import RoomRealtimeHub
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 PUBLIC_ACCESS_MODES = ("open", "invited", "closed")
 MODERATION_ACTIONS = ("mute", "unmute", "kick", "unban", "invite", "uninvite")

@@ -19,9 +19,9 @@
   </header>
   <main>
     <nav class="arch-nav" id="arch-nav">
-      <h3>Ülke &amp; Arazi</h3>
+      <h3>Ülke &amp; Bölge</h3>
       <div id="sovereignty-box" class="list-item" style="font-size:12px;"></div>
-      <h3 style="margin-top:12px;">Saray, Binalar &amp; Odalar</h3>
+      <h3 style="margin-top:12px;">Yönetim Merkezi, Binalar &amp; Odalar</h3>
       <div id="arch-tree"></div>
     </nav>
     <div class="canvas" id="canvas">
@@ -150,7 +150,7 @@
 
           <div id="twin3d-teleport-modal" style="display:none;position:absolute;top:14px;left:14px;width:320px;max-height:76%;overflow-y:auto;background:rgba(10,14,22,0.92);border:1px solid #a78bfa;border-radius:12px;padding:14px;z-index:10;box-shadow:0 16px 40px rgba(0,0,0,0.65);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <strong style="color:#a78bfa;font-size:13px;">Araziler &amp; Binalara Işınlan (T)</strong>
+              <strong style="color:#a78bfa;font-size:13px;">Bölgeler &amp; Binalara Işınlan (T)</strong>
               <button class="crumb" id="close-teleport-3d">Kapat</button>
             </div>
             <div id="teleport-list" style="display:flex;flex-direction:column;gap:6px;"></div>
@@ -214,7 +214,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
           <h2 style="margin:0;font-size:18px;">Personel, Yetki &amp; AI Entegrasyonu</h2>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="new-btn" id="seed-village-btn" style="border-color:#4ade80;color:#4ade80;">Teknoloji Köyü (Çoklu Arazi) Yükle</button>
+            <button class="new-btn" id="seed-village-btn" style="border-color:#4ade80;color:#4ade80;">Teknoloji Köyü (Çoklu Bölge) Yükle</button>
             <button class="new-btn" id="seed-medicavet-btn">Medicavet 4'lü Ekibi Yükle</button>
           </div>
         </div>
@@ -346,7 +346,7 @@
   <script src="/web/js/paper.js"></script>
   <script src="/web/js/desktop.js"></script>
   <script src="/web/js/furniture3d.js"></script>
-  <script src="/web/js/world3d.js"></script>
+  <script type="module" src="/web/js/world3d.js"></script>
   <script src="/web/js/staff.js"></script>
   <script src="/web/js/social.js"></script>
 </body>

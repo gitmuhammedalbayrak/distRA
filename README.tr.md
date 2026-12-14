@@ -25,6 +25,23 @@ Klasik işletim sistemleri tüm dünyayı sonsuz derinlikteki **iç içe klasör
 - **Disk üzerinde tamamen düz depolama:** `evrak_store/` altında iç içe klasör yoktur; tüm içerik düz `.dat` dosyaları ve SQLite WAL kayıt defteri olarak tutulur.
 - **Sağ-tık kontratı (`allowed_children_for`):** Arayüz hangi mekândaysa yalnızca o mekâna uygun öğelerin üretilmesine izin verir.
 
+### Modern yönetim terimleri (v0.9)
+
+Kayıtlı tür adları değişmez; eski dünyalar aynen açılır. CLI, MCP, arayüz ve yollar (`sehir:istanbul` gibi) modern ülke–şehir terimlerini de kabul eder:
+
+| Kayıtlı | Modern takma ad | Arayüzde |
+|---|---|---|
+| `arazi` | `bolge` | Bölge |
+| `beylik` | `sehir` | Şehir (Kök Yönetim) |
+| `saray` | `yonetim_merkezi` | Yönetim Merkezi |
+| `evrak` | `belge` | Belge |
+| rol `egemen` | `admin` | Sistem Yöneticisi |
+| rol `sahip` | `yonetici` | Yönetici |
+| rol `esya_sahibi` | `sorumlu` | Sorumlu |
+| rol `ziyaretci` | `misafir` | Misafir |
+
+`kernel.transfer_governance()`, `transfer_crown()`'un (taç devri) modern adıdır; `bootstrap_world()` `bolge=`, `sehir=`, `yonetim_merkezi=` ve `admin=` parametrelerini de alır.
+
 Ayrıntılı mimari, yetki/ziyaretçi modeli (`Beylik = Root`, `Saray = Root User`, `Bina = Normal User`, `Kat = Workarea`, `Oda = Oturum`, eşya sahipliği) ve Debian dağıtım yol haritası için: **[docs/ARCHITECTURE.tr.md](docs/ARCHITECTURE.tr.md)** ([English](docs/ARCHITECTURE.md)).
 
 ---

@@ -7,13 +7,15 @@ import sqlite3
 import threading
 import uuid
 import weakref
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
-from .ontology import NodeType, OntologyError, Role, allowed_children, validate_containment
+from .migrations import migrate as migrate_registry
+from .ontology import NodeType, OntologyError, Role, allowed_children, parse_node_type, validate_containment
 
 
 class KernelError(RuntimeError):
@@ -250,6 +252,7 @@ class DistraKernel:
         self._pool_lock = threading.Lock()
         self._holders: weakref.WeakSet[_ThreadConnection] = weakref.WeakSet()
         self._init_schema()
+        self.schema_info = migrate_registry(self._get_conn(), self.db_path)
 
     @property
     def open_connection_count(self) -> int:
@@ -422,8 +425,20 @@ class DistraKernel:
         saray: str = "saray",
         kat: str = "kat-1",
         oda: str = "ana-oda",
+        bolge: str | None = None,
+        sehir: str | None = None,
+        yonetim_merkezi: str | None = None,
+        admin: str | None = None,
     ) -> dict[str, Node]:
-        """Create a complete starter hierarchy if it does not yet exist."""
+        """Create a complete starter hierarchy if it does not yet exist.
+
+        Modern names (#30) are accepted too: ``bolge`` = arazi, ``sehir`` = beylik,
+        ``yonetim_merkezi`` = saray, ``admin`` = egemen.
+        """
+        arazi = bolge or arazi
+        beylik = sehir or beylik
+        saray = yonetim_merkezi or saray
+        egemen = admin or egemen
         ulke_node = self.ensure_node(NodeType.ULKE, ulke, owner=egemen, parent_id=None)
         arazi_node = self.ensure_node(
             NodeType.ARAZI, arazi, owner=egemen, parent_id=ulke_node.id
@@ -793,8 +808,8 @@ class DistraKernel:
             if ":" in part:
                 type_str, name = part.split(":", 1)
                 try:
-                    ntype = NodeType(type_str)
-                except ValueError as exc:
+                    ntype = parse_node_type(type_str)
+                except OntologyError as exc:
                     raise KernelError(f"Bilinmeyen düğüm tipi: {type_str}") from exc
                 match = self.get_child_by_name(cursor_id, name, ntype)
             else:
@@ -1497,6 +1512,10 @@ class DistraKernel:
             ]
         finally:
             conn.close()
+
+    def transfer_governance(self, sehir_id: str, new_admin: str, *, by_actor: str) -> Node:
+        """Modern name (#30) for :meth:`transfer_crown`: hand a city over to a new administrator."""
+        return self.transfer_crown(sehir_id, new_admin, by_actor=by_actor)
 
     def transfer_crown(
         self, beylik_id: str, new_egemen: str, *, by_actor: str

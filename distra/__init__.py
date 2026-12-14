@@ -1,5 +1,8 @@
 """distRA: Spatial, non-recursive OS kernel and filesystem interface."""
 
+# Defined before the submodule imports so they can read it (no import cycle).
+__version__ = "0.7.0"
+
 from .kernel import (
     AuditEntry,
     DistraKernel,
@@ -27,5 +30,4 @@ __all__ = [
     "__version__",
 ]
 
-__version__ = "0.7.0"
 

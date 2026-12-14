@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import ast
 import operator
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from .kernel import DistraKernel, PermissionDeniedError
 from .ontology import NodeType

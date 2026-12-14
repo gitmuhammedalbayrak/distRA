@@ -7,7 +7,7 @@ import math
 from typing import Any
 
 from .furniture_catalog import FURNITURE_CATALOG, MATERIAL_PALETTE, get_furniture_spec
-from .kernel import DistraKernel, KernelError, Node
+from .kernel import DistraKernel, KernelError
 from .ontology import NodeType
 from .village import _decor_path, add_room_decor, load_decor
 

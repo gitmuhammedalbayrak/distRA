@@ -1,0 +1,72 @@
+{
+  "schema": "distra.paper.v1",
+  "doc_kind": "table_notebook",
+  "cover": {
+    "title": "Üretim Defteri",
+    "period": "",
+    "author": "hakan",
+    "binding": "bound",
+    "paper_size": "A4",
+    "created_at": "2026-12-13T23:54:29+00:00"
+  },
+  "default_columns": [
+    {
+      "key": "tarih",
+      "label": "Tarih",
+      "type": "date"
+    },
+    {
+      "key": "urun",
+      "label": "Ürün",
+      "type": "text"
+    },
+    {
+      "key": "planlanan",
+      "label": "Planlanan Adet",
+      "type": "number",
+      "sum": true
+    },
+    {
+      "key": "gerceklesen",
+      "label": "Gerçekleşen Adet",
+      "type": "number",
+      "sum": true
+    }
+  ],
+  "pages": [
+    {
+      "page_no": 1,
+      "date": "2026-12-14",
+      "title": "Sayfa 1",
+      "page_kind": "table",
+      "columns": [
+        {
+          "key": "tarih",
+          "label": "Tarih",
+          "type": "date"
+        },
+        {
+          "key": "urun",
+          "label": "Ürün",
+          "type": "text"
+        },
+        {
+          "key": "planlanan",
+          "label": "Planlanan Adet",
+          "type": "number",
+          "sum": true
+        },
+        {
+          "key": "gerceklesen",
+          "label": "Gerçekleşen Adet",
+          "type": "number",
+          "sum": true
+        }
+      ],
+      "rows": []
+    }
+  ],
+  "suggestions": [],
+  "created_at": "2026-12-13T23:54:29+00:00",
+  "updated_at": "2026-12-13T23:54:29+00:00"
+}

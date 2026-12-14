@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from .kernel import DistraKernel, KernelError
-from .ontology import NodeType, OntologyError, Role
+from .ontology import NodeType, OntologyError, node_type_choices, parse_node_type, parse_role, role_choices
 from .paper import add_suggestion, parse_paper_doc, read_paper_doc
 
 SERVER_NAME = "distra-mcp"
@@ -76,7 +76,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "node_type": {
                     "type": "string",
-                    "enum": [t.value for t in NodeType if t != NodeType.EVRAK],
+                    "enum": [c for c in node_type_choices() if parse_node_type(c) != NodeType.EVRAK],
                 },
                 "name": {"type": "string"},
                 "parent_path": {"type": "string", "default": "/"},
@@ -175,7 +175,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "node_path": {"type": "string"},
                 "target_actor": {"type": "string"},
-                "role": {"type": "string", "enum": [r.value for r in Role]},
+                "role": {"type": "string", "enum": role_choices()},
                 "by_actor": {"type": "string"},
             },
             "required": ["node_path", "target_actor", "role", "by_actor"],
@@ -233,7 +233,7 @@ class DistraMCPServer:
             parent_path = args.get("parent_path", "/")
             pid = None if parent_path == "/" else self.kernel.resolve_path(parent_path).id
             node = self.kernel.create_node(
-                NodeType(args["node_type"]),
+                parse_node_type(args["node_type"]),
                 args["name"],
                 owner=args["actor"],
                 parent_id=pid,
@@ -299,7 +299,7 @@ class DistraMCPServer:
             grant = self.kernel.grant_access(
                 node.id,
                 args["target_actor"],
-                Role(args["role"]),
+                parse_role(args["role"]),
                 by_actor=args["by_actor"],
             )
             return grant.to_dict()

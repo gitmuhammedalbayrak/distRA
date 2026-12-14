@@ -1075,7 +1075,7 @@ function renderPostcardView(container, evrak, doc) {
           <input id="pc-sender" class="paper-field-input" value="${escapeHtml(back.sender || "")}" ${doc.delivered ? "disabled" : ""} />
           <label class="paper-field-label" style="margin-top:6px;">Alıcı</label>
           <input id="pc-recipient" class="paper-field-input" value="${escapeHtml(back.recipient || "")}" ${doc.delivered ? "disabled" : ""} />
-          <label class="paper-field-label" style="margin-top:6px;">Adres (Ülke / Arazi / Oda)</label>
+          <label class="paper-field-label" style="margin-top:6px;">Adres (Ülke / Bölge / Oda)</label>
           <input id="pc-address" class="paper-field-input" value="${escapeHtml(back.address || "")}" ${doc.delivered ? "disabled" : ""} />
           ${!doc.delivered ? `<button class="paper-mini-btn add" id="pc-save-btn" style="margin-top:10px;padding:7px 12px;">Kartpostalı Kaydet</button>` : ""}
         </div>

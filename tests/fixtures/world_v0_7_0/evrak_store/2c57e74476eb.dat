@@ -1,0 +1,5 @@
+12 Katmanlı Mekânsal Ontoloji:
+1. Hiçbir nesne kendi türünden bir nesneyi içeremez.
+2. Bir beylikte en fazla 1 Saray olabilir; birden fazla Bina yapılabilir.
+3. Her oturum bir Odadır; boş, masalı veya dolaplı olabilir.
+4. Sağ-tık menüsü bulunduğunuz mekâna göre dinamik üretilir.

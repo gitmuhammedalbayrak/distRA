@@ -1,0 +1,4 @@
+AI Ajan ve Yetki Yönetimi:
+- İnsanlar ve AI ajanlar aynı odaya katılıp kendi masalarını atabilir.
+- 'Personel & AI' sekmesinden kalıcı ajanlar tanımlayıp ülke/bina/oda yetkileri verebilirsiniz.
+- Yerel Ollama veya MCP (stdio) üzerinden ajanları doğrudan bağlayabilirsiniz.

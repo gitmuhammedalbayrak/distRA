@@ -84,6 +84,83 @@ class OntologyError(ValueError):
     """Raised when an operation violates distRA spatial containment rules."""
 
 
+# ----------------------------------------------------------------------
+# Modern country-city governance vocabulary (#30)
+# ----------------------------------------------------------------------
+# Stored values never change (old registry.db files stay valid); these aliases are
+# accepted on input (CLI, MCP, GUI, paths) and the labels are used for display.
+NODE_TYPE_ALIASES: dict[str, NodeType] = {
+    "bolge": NodeType.ARAZI,
+    "sehir": NodeType.BEYLIK,
+    "yonetim_merkezi": NodeType.SARAY,
+    "yonetim-merkezi": NodeType.SARAY,
+    "belge": NodeType.EVRAK,
+}
+
+ROLE_ALIASES: dict[str, Role] = {
+    "admin": Role.EGEMEN,
+    "yonetici": Role.SAHIP,
+    "sorumlu": Role.ESYA_SAHIBI,
+    "misafir": Role.ZIYARETCI,
+}
+
+MODERN_TYPE_LABELS: dict[NodeType, str] = {
+    NodeType.ULKE: "Ülke",
+    NodeType.ARAZI: "Bölge",
+    NodeType.BEYLIK: "Şehir (Kök Yönetim)",
+    NodeType.SARAY: "Yönetim Merkezi",
+    NodeType.BINA: "Bina",
+    NodeType.KAT: "Kat",
+    NodeType.ODA: "Oda",
+    NodeType.MASA: "Masa",
+    NodeType.DOLAP: "Dolap",
+    NodeType.KLASOR: "Klasör",
+    NodeType.DOSYA: "Dosya",
+    NodeType.EVRAK: "Belge",
+}
+
+MODERN_ROLE_LABELS: dict[Role, str] = {
+    Role.EGEMEN: "Sistem Yöneticisi",
+    Role.SAHIP: "Yönetici",
+    Role.ESYA_SAHIBI: "Sorumlu",
+    Role.ZIYARETCI: "Misafir",
+}
+
+
+def parse_node_type(value: str | NodeType) -> NodeType:
+    """Accept a canonical node type (`beylik`) or its modern alias (`sehir`)."""
+    if isinstance(value, NodeType):
+        return value
+    key = str(value).strip().lower()
+    if key in NODE_TYPE_ALIASES:
+        return NODE_TYPE_ALIASES[key]
+    try:
+        return NodeType(key)
+    except ValueError as exc:
+        raise OntologyError(f"Bilinmeyen öğe türü: {value!r}") from exc
+
+
+def parse_role(value: str | Role) -> Role:
+    """Accept a canonical role (`egemen`) or its modern alias (`admin`)."""
+    if isinstance(value, Role):
+        return value
+    key = str(value).strip().lower()
+    if key in ROLE_ALIASES:
+        return ROLE_ALIASES[key]
+    try:
+        return Role(key)
+    except ValueError as exc:
+        raise OntologyError(f"Bilinmeyen rol: {value!r}") from exc
+
+
+def node_type_choices() -> list[str]:
+    return [t.value for t in NodeType] + list(NODE_TYPE_ALIASES)
+
+
+def role_choices() -> list[str]:
+    return [r.value for r in Role] + list(ROLE_ALIASES)
+
+
 def validate_containment(child_type: NodeType, parent_type: NodeType | None) -> None:
     """Validate that `child_type` may reside directly inside `parent_type`."""
     if parent_type is None:

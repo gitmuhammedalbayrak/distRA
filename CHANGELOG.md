@@ -12,9 +12,17 @@ All notable changes to **distRA** are documented in this file.
 - **Health and logging (#39)**: `/healthz` and `/readyz` on the GUI and federation servers; `DISTRA_LOG_LEVEL` / `--log-level` request logging without query strings.
 - **Container & Rancher package (#33)**: `python -m distra.cluster_bootstrap` (idempotent city node with café, library, sample book and peer routes), `Dockerfile`, `docker-compose.yml` (İstanbul ↔ Taşkent), `deploy/rancher/two-cities.yaml` with PVCs, and a CI job that builds and probes the image.
 - **ISO on releases (#40)**: published releases get `distra-os.iso` and `distra-os.iso.sha256` attached.
+- **Registry migrations (#41)**: versioned `registry.db` schema with a backup before each upgrade, `distra migrate [--dry-run]`, paper schema upgrade hooks, and a v0.7.0 world fixture.
+- **Modern governance names (#30)**: `bolge`/`sehir`/`yonetim_merkezi`/`belge` and roles `admin`/`yonetici`/`sorumlu`/`misafir` are accepted everywhere as aliases; `transfer_governance()`; stored values unchanged.
+- **Lint and type checks (#45)**: ruff, mypy and `node --check` run in CI.
 - **Wall-resize benchmark (#27)**: `scripts/benchmark_wall_resize.py` and a regression test for a loaded desk next to the resized wall.
 
+### Changed
+- **GUI server split (#43)**: `gui.py` (1705 lines) is now a route table over `distra/gui_routes/*`; no module exceeds 400 lines.
+- **3D twin as ES modules (#44)**: textures/nature, people, furniture, transit and presence moved to `web/js/world3d/*.js`; `world3d.js` loads as a native module.
+
 ### Fixed
+- **Denied travel (#45)**: a visit refused by the remote land now reports `denied` instead of failing with `AttributeError`.
 - **Windows consoles (#37)**: the CLI reconfigures stdout/stderr to UTF-8, so Turkish output no longer crashes on cp1252; the Windows CI job now runs without `PYTHONUTF8`.
 
 ## [0.7.0] - 2026-12-11

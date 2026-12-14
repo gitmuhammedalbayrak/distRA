@@ -83,7 +83,7 @@ function render(data) {
   // Render architectural building/floor/room switcher (non-folder spatial navigation)
   if (data.sovereignty) {
     document.getElementById("sovereignty-box").innerHTML =
-      `<strong>${data.sovereignty.ulke}</strong> &bull; ${data.sovereignty.arazi}<br/><span class="hint">Beylik (Root): ${data.sovereignty.beylik}</span>`;
+      `<strong>${data.sovereignty.ulke}</strong> &bull; ${data.sovereignty.arazi}<br/><span class="hint">Şehir (Kök Yönetim): ${data.sovereignty.beylik}</span>`;
   }
   const archEl = document.getElementById("arch-tree");
   if (data.world_map && archEl) {

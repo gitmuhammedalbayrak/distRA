@@ -1,3 +1,11 @@
+// 3D digital twin entry point (native ES module, #44).
+// Self-contained parts live in ./world3d/*.js; render3DTwin is exposed on window for desktop.js.
+import { createWorldTextures, createNature } from "./world3d/scene.js";
+import { makeLabelSprite, makeHumanoid, makeChatBubbleSprite, PERSON_STYLES, createPeople } from "./world3d/people.js";
+import { createFurniturePlacer } from "./world3d/furniture.js";
+import { createTransitModal } from "./world3d/travel.js";
+import { createPresence } from "./world3d/presence.js";
+
 let twinCleanup = null;
 window.__distraTwinView = window.__distraTwinView || {
   camMode: "fps",
@@ -44,7 +52,7 @@ async function render3DTwin() {
   const remoteVisit = data.remote_visit || null;
   statusEl.textContent = remoteVisit && remoteVisit.active
     ? `ZİYARETTE: ${remoteVisit.route_name || "Uzak"} (${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Uzak"})`
-    : `${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Arazi"} (${map.length} yapı)`;
+    : `${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Bölge"} (${map.length} yapı)`;
   const visitBannerEl = document.getElementById("twin3d-visit-banner");
   const visitLabelEl = document.getElementById("twin3d-visit-label");
   const returnHomeBtn = document.getElementById("twin3d-return-home-btn");
@@ -81,70 +89,7 @@ async function render3DTwin() {
   container.appendChild(renderer.domElement);
 
   // Procedural Canvas Textures (Duke Nukem 3D / GTA 3 crisp pixel-art/architectural feel)
-  function makeTex(size, drawFn, repX, repY) {
-    const c = document.createElement("canvas");
-    c.width = size; c.height = size;
-    drawFn(c.getContext("2d"), size);
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    if (repX && repY) tex.repeat.set(repX, repY);
-    return tex;
-  }
-  const grassTex = makeTex(128, (ctx, s) => {
-    ctx.fillStyle = "#2d6a31";
-    ctx.fillRect(0, 0, s, s);
-    for (let i = 0; i < 420; i++) {
-      ctx.fillStyle = i % 3 === 0 ? "#3c8c3f" : (i % 3 === 1 ? "#245526" : "#4ea64b");
-      ctx.fillRect((i * 37) % s, (i * 53) % s, 3, 6);
-    }
-    for (let i = 0; i < 14; i++) {
-      ctx.fillStyle = i % 2 === 0 ? "#fde047" : "#f8fafc";
-      ctx.fillRect((i * 71) % s, (i * 29) % s, 3, 3);
-    }
-  }, 48, 48);
-  const roadTex = makeTex(128, (ctx, s) => {
-    ctx.fillStyle = "#334155";
-    ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = "#475569";
-    for (let y = 0; y < s; y += 16) {
-      for (let x = (y % 32 === 0 ? 0 : 8); x < s; x += 24) {
-        ctx.fillRect(x + 1, y + 1, 20, 12);
-      }
-    }
-  }, 12, 12);
-  const brickTex = makeTex(128, (ctx, s) => {
-    ctx.fillStyle = "#cbd5e1";
-    ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = "#94a3b8";
-    for (let y = 0; y < s; y += 16) {
-      ctx.fillRect(0, y, s, 2);
-      const off = (y / 16) % 2 === 0 ? 0 : 16;
-      for (let x = off; x < s; x += 32) ctx.fillRect(x, y, 2, 16);
-    }
-  }, 3, 2);
-  const sarayTex = makeTex(128, (ctx, s) => {
-    ctx.fillStyle = "#e7d3b0";
-    ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = "#cbb084";
-    for (let y = 0; y < s; y += 24) ctx.fillRect(0, y, s, 2);
-    for (let x = 0; x < s; x += 32) ctx.fillRect(x, 0, 2, s);
-  }, 4, 2);
-  const woodTex = makeTex(128, (ctx, s) => {
-    ctx.fillStyle = "#7c5338";
-    ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = "#5c3a21";
-    for (let y = 0; y < s; y += 16) ctx.fillRect(0, y, s, 2);
-    for (let i = 0; i < 40; i++) ctx.fillRect((i * 43) % s, (i * 19) % s, 14, 1);
-  }, 4, 4);
-  const waterTex = makeTex(128, (ctx, s) => {
-    ctx.fillStyle = "#0284c7";
-    ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = "#38bdf8";
-    for (let i = 0; i < 45; i++) ctx.fillRect((i * 29) % s, (i * 17) % s, 18, 3);
-    ctx.fillStyle = "#bae6fd";
-    for (let i = 0; i < 18; i++) ctx.fillRect((i * 53) % s, (i * 41) % s, 10, 2);
-  }, 24, 3);
+  const { makeTex, grassTex, roadTex, brickTex, sarayTex, woodTex, waterTex } = createWorldTextures();
 
   // Sky Dome, Sun, Drifting Clouds & Natural Daylight
   const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3b6e28, 0.95);
@@ -196,50 +141,7 @@ async function render3DTwin() {
   const transitModal = document.getElementById("twin3d-transit-modal");
   const transitListEl = document.getElementById("transit-3d-list");
   document.getElementById("close-transit-3d").onclick = () => { if (transitModal) transitModal.style.display = "none"; };
-  async function openTransitModal3D() {
-    if (!transitModal || !transitListEl) return;
-    if (document.pointerLockElement === dom) document.exitPointerLock();
-    transitModal.style.display = "block";
-    transitListEl.innerHTML = `<span class="hint">Transit hatları kontrol ediliyor...</span>`;
-    try {
-      const res = await api("/api/gui/travel/routes?probe=1");
-      const routes = res.routes || [];
-      if (!routes.length) {
-        transitListEl.innerHTML = `<span class="hint">Henüz kayıtlı hat yok. "Seyahat &amp; Mekânlar" sekmesinden ekleyebilirsiniz.</span>`;
-        return;
-      }
-      transitListEl.innerHTML = "";
-      routes.forEach(r => {
-        const row = document.createElement("div");
-        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid #25334a;border-radius:8px;background:#090d14;";
-        row.innerHTML = `<div><strong>${r.vehicle === "gemi" ? "⛴️" : "🚌"} ${r.name}</strong><div class="hint" style="font-size:11px;">${r.endpoint} • ${r.online ? "Çevrimiçi" : "Çevrimdışı"}</div></div>`;
-        const goBtn = document.createElement("button");
-        goBtn.className = "new-btn";
-        goBtn.textContent = "Otobüse Bin";
-        goBtn.onclick = async () => {
-          goBtn.disabled = true;
-          goBtn.textContent = "Gidiliyor...";
-          const emb = await api("/api/gui/travel/embark", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ route_id: r.id, actor: state.actor || "guest" })
-          });
-          if (emb.ok) {
-            transitModal.style.display = "none";
-            render3DTwin();
-          } else {
-            alert("Bağlantı başarısız: " + (emb.error || emb.travel_status || "Hata"));
-            goBtn.disabled = false;
-            goBtn.textContent = "Otobüse Bin";
-          }
-        };
-        row.appendChild(goBtn);
-        transitListEl.appendChild(row);
-      });
-    } catch (err) {
-      transitListEl.innerHTML = `<span class="hint">${err.message}</span>`;
-    }
-  }
+  const { openTransitModal3D } = createTransitModal({ getDom: () => dom, transitModal, transitListEl });
   // Wooden/Stone Bridge over the River at X = 0
   const bridgeDeck = new THREE.Mesh(
     new THREE.BoxGeometry(6.2, 0.28, 8.2),
@@ -388,187 +290,14 @@ async function render3DTwin() {
     colliders.push({ minX, maxX, minZ, maxZ, yMin: yMin ?? 0, yMax: yMax ?? 4 });
   }
 
-  function makeLabelSprite(text, color) {
-    const c = document.createElement("canvas");
-    c.width = 320; c.height = 72;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "rgba(10,14,22,0.85)";
-    ctx.fillRect(4, 8, 312, 56);
-    ctx.strokeStyle = color || "#5eead4";
-    ctx.lineWidth = 3;
-    ctx.strokeRect(4, 8, 312, 56);
-    ctx.fillStyle = "#f1f5f9";
-    ctx.font = "bold 22px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text.slice(0, 22), 160, 36);
-    const tex = new THREE.CanvasTexture(c);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
-    sp.scale.set(3.4, 0.78, 1);
-    return sp;
-  }
 
-  function addOfficeDesk(dx, dy, dz, roomLabel, masaId) {
-    const deskGroup = new THREE.Group();
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.7 });
-    const top = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 1.0), woodMat);
-    top.position.y = 0.75;
-    deskGroup.add(top);
-    [[-0.8, -0.4], [0.8, -0.4], [-0.8, 0.4], [0.8, 0.4]].forEach(([lx, lz]) => {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.08), woodMat);
-      leg.position.set(lx, 0.375, lz);
-      deskGroup.add(leg);
-    });
-    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.25, 0.12), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
-    stand.position.set(0, 0.9, -0.2);
-    const screen = new THREE.Mesh(
-      new THREE.BoxGeometry(0.86, 0.52, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x14b8a6, emissiveIntensity: 0.6 })
-    );
-    screen.position.set(0, 1.15, -0.2);
-    screen.userData = {
-      kind: "masa",
-      targetId: masaId,
-      label: roomLabel + " (Otur & Yaz)",
-      sitPos: { x: dx, y: dy, z: dz + 0.95 }
-    };
-    deskGroup.add(stand, screen);
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.55), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
-    seat.position.set(0, 0.45, 0.72);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.08), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
-    back.position.set(0, 0.75, 0.96);
-    deskGroup.add(seat, back);
-    deskGroup.position.set(dx, dy, dz);
-    scene.add(deskGroup);
-    return screen;
-  }
-
-  function addCabinet(cx, cy, cz, roomLabel, dolapId) {
-    const cab = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(1.3, 2.0, 0.65),
-      new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.35, roughness: 0.55 })
-    );
-    body.position.y = 1.0;
-    body.userData = { kind: "dolap", targetId: dolapId, label: roomLabel + " (Dolabı Aç)" };
-    cab.add(body);
-    [0.45, 1.0, 1.55].forEach(hy => {
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 0.06), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
-      handle.position.set(0, hy, 0.34);
-      cab.add(handle);
-    });
-    cab.position.set(cx, cy, cz);
-    scene.add(cab);
-    return body;
-  }
+  const { addOfficeDesk, addCabinet, addDecorMesh } = createFurniturePlacer({ scene });
 
   // Articulated Humanoid Builder (real head, torso, arms, legs, shoes)
-  function makeHumanoid(opts) {
-    const g = new THREE.Group();
-    const skin = new THREE.MeshStandardMaterial({ color: opts.skin || 0xf1c27d, roughness: 0.7 });
-    const shirt = new THREE.MeshStandardMaterial({ color: opts.shirt || 0x2563eb, roughness: 0.7 });
-    const pants = new THREE.MeshStandardMaterial({ color: opts.pants || 0x1e293b, roughness: 0.8 });
-    const shoe = new THREE.MeshStandardMaterial({ color: 0x0f172a });
-    const hair = new THREE.MeshStandardMaterial({ color: opts.hair || 0x291d14 });
-
-    const legL = new THREE.Group();
-    const lMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 0.18), pants);
-    lMesh.position.y = -0.36;
-    const sL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.26), shoe);
-    sL.position.set(0, -0.72, -0.04);
-    legL.add(lMesh, sL);
-    legL.position.set(-0.12, 0.78, 0);
-
-    const legR = new THREE.Group();
-    const rMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 0.18), pants);
-    rMesh.position.y = -0.36;
-    const sR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.26), shoe);
-    sR.position.set(0, -0.72, -0.04);
-    legR.add(rMesh, sR);
-    legR.position.set(0.12, 0.78, 0);
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.58, 0.24), shirt);
-    torso.position.y = 1.08;
-
-    const armL = new THREE.Group();
-    const aL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.54, 0.14), shirt);
-    aL.position.y = -0.24;
-    const hL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.12), skin);
-    hL.position.y = -0.52;
-    armL.add(aL, hL);
-    armL.position.set(-0.31, 1.32, 0);
-
-    const armR = new THREE.Group();
-    const aR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.54, 0.14), shirt);
-    aR.position.y = -0.24;
-    const hR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.12), skin);
-    hR.position.y = -0.52;
-    armR.add(aR, hR);
-    armR.position.set(0.31, 1.32, 0);
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), skin);
-    head.position.y = 1.56;
-    const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.1, 0.30), hair);
-    hairTop.position.y = 1.71;
-    const eyeMat = new THREE.MeshBasicMaterial({ color: opts.isAgent ? 0x5eead4 : 0x0f172a });
-    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.02), eyeMat);
-    eyeL.position.set(-0.07, 1.58, -0.145);
-    const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.02), eyeMat);
-    eyeR.position.set(0.07, 1.58, -0.145);
-
-    g.add(legL, legR, torso, armL, armR, head, hairTop, eyeL, eyeR);
-    g.userData.limbs = { legL, legR, armL, armR, torso };
-    return g;
-  }
 
   const agentAvatars = [];
-  const PERSON_STYLES = {
-    agent: { shirt: 0x059669, color: "#10b981", suffix: "(Aktif)" },
-    human: { shirt: 0x2563eb, color: "#60a5fa", suffix: "" },
-    visitor: { shirt: 0xea580c, color: "#fb923c", suffix: "(Misafir)" }
-  };
-  function addAgentPerson(ax, ay, az, agentName, targetId, roomBounds, actorKind = "agent") {
-    const style = PERSON_STYLES[actorKind] || PERSON_STYLES.agent;
-    const isAgent = !PERSON_STYLES[actorKind] || actorKind === "agent";
-    const ag = makeHumanoid({ shirt: style.shirt, pants: 0x1e293b, hair: 0x0f172a, isAgent });
-    ag.userData.limbs.torso.userData = isAgent
-      ? { kind: "agent", targetId, label: `AI Personel: ${agentName}` }
-      : { kind: "person", targetId, label: `${actorKind === "visitor" ? "Misafir" : "Kişi"}: ${agentName}` };
-    ag.userData.actor = agentName;
-    ag.userData.actorKind = actorKind;
-    const lbl = makeLabelSprite(`${agentName} ${style.suffix}`.trim(), style.color);
-    lbl.scale.set(2.1, 0.48, 1);
-    lbl.position.y = 2.15;
-    ag.add(lbl);
-    ag.position.set(ax, ay, az);
-    ag.userData.patrol = {
-      baseX: ax, baseY: ay, baseZ: az,
-      minX: roomBounds.minX + 0.6, maxX: roomBounds.maxX - 0.6,
-      minZ: roomBounds.minZ + 0.6, maxZ: roomBounds.maxZ - 0.6,
-      targetX: ax, targetZ: az,
-      timer: Math.random() * 3
-    };
-    scene.add(ag);
-    agentAvatars.push(ag);
-    return ag.userData.limbs.torso;
-  }
+  const { addAgentPerson } = createPeople({ scene, agentAvatars });
 
-  function addDecorMesh(rx, ry, rz, dec) {
-    const modelId = dec.model_id || dec.type || "bitki";
-    let g;
-    if (window.buildFurnitureMesh) {
-      g = window.buildFurnitureMesh(modelId, dec.material, dec, {});
-    } else {
-      g = new THREE.Group();
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.8, 0.6), new THREE.MeshStandardMaterial({ color: 0x475569 }));
-      box.position.y = 0.4;
-      g.add(box);
-    }
-    g.position.set(rx + (dec.x || 0), ry + (dec.y || 0), rz + (dec.z || 0));
-    if (dec.rot_y) g.rotation.y = (dec.rot_y * Math.PI) / 180;
-    scene.add(g);
-    return g;
-  }
 
   const clickTargets = [];
   if (!remoteVisit) {
@@ -600,86 +329,10 @@ async function render3DTwin() {
   if (data.viewer_actor) state.actor = data.viewer_actor;
   const presenceAvatars = new Map(); // `${roomId}|${actor}` -> { group, torso, floorIndex }
 
-  function despawnPresenceAvatar(key) {
-    const entry = presenceAvatars.get(key);
-    if (!entry) return;
-    scene.remove(entry.group);
-    const ai = agentAvatars.indexOf(entry.group);
-    if (ai >= 0) agentAvatars.splice(ai, 1);
-    const ci = clickTargets.indexOf(entry.torso);
-    if (ci >= 0) clickTargets.splice(ci, 1);
-    const li = archLayers.floorItems.findIndex(it => it.obj === entry.group);
-    if (li >= 0) archLayers.floorItems.splice(li, 1);
-    presenceAvatars.delete(key);
-  }
-
-  function syncRoomPresence(roomId, people) {
-    const meta = roomLayoutMeta[roomId];
-    if (!meta || !meta.bounds) return;
-    const wanted = new Map();
-    people.forEach(p => {
-      if (!p || !p.actor || p.actor === viewerActor) return;
-      wanted.set(`${roomId}|${p.actor}`, p);
-    });
-    [...presenceAvatars.keys()].forEach(key => {
-      if (key.startsWith(`${roomId}|`) && !wanted.has(key)) despawnPresenceAvatar(key);
-    });
-    let slot = 0;
-    wanted.forEach((p, key) => {
-      slot += 1;
-      if (presenceAvatars.has(key)) return;
-      const agX = meta.rx + (slot % 2 === 0 ? 0.65 : -0.65);
-      const torso = addAgentPerson(
-        agX, meta.ry, meta.rz + 0.4, p.actor, p.masa_id || meta.mainMasaId || roomId, meta.bounds, p.actor_kind || "agent"
-      );
-      const group = agentAvatars[agentAvatars.length - 1];
-      clickTargets.push(torso);
-      archLayers.floorItems.push({ obj: group, floorIndex: meta.floorIndex });
-      presenceAvatars.set(key, { group, torso, floorIndex: meta.floorIndex });
-    });
-  }
-
-  function applyPresenceSnapshot(rooms) {
-    Object.keys(roomLayoutMeta).forEach(roomId => syncRoomPresence(roomId, (rooms || {})[roomId] || []));
-  }
-
-  function roomAtPlayer() {
-    const p = playerRig.position;
-    for (const meta of Object.values(roomLayoutMeta)) {
-      if (Math.abs(p.y - meta.ry) > 1.9) continue;
-      if (Math.abs(p.x - meta.rx) <= meta.width / 2 && Math.abs(p.z - meta.rz) <= meta.depth / 2) return meta.id;
-    }
-    return null;
-  }
-
-  // Remote visitors are already seated in their arrival room by the host; start there.
-  let presenceRoomId = (remoteVisit && remoteVisit.active && remoteVisit.remote_oda) ? remoteVisit.remote_oda.id : null;
-  let presenceSentAt = 0;
-  let presenceBusy = false;
-  async function presenceTick() {
-    if (presenceBusy || document.hidden) return;
-    presenceBusy = true;
-    try {
-      const here = roomAtPlayer();
-      const now = Date.now();
-      // Outdoors keeps the last room so a visitor stays visible at the venue they reached.
-      if ((here && here !== presenceRoomId) || (presenceRoomId && now - presenceSentAt > 15000)) {
-        if (here) presenceRoomId = here;
-        await api("/api/gui/presence", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ room_id: presenceRoomId })
-        });
-        presenceSentAt = now;
-      }
-      const snap = await api("/api/gui/presence");
-      applyPresenceSnapshot(snap.rooms);
-    } catch (err) {
-      // Network blips are expected while traveling; keep the last known avatars.
-    } finally {
-      presenceBusy = false;
-    }
-  }
+  const { despawnPresenceAvatar, syncRoomPresence, applyPresenceSnapshot, roomAtPlayer, presenceTick } = createPresence({
+    scene, agentAvatars, archLayers, clickTargets, presenceAvatars, roomLayoutMeta,
+    viewerActor, playerRig, remoteVisit, addAgentPerson,
+  });
   const presenceTimer = setInterval(presenceTick, 3000);
   const movableGroups = [];
   const floorHitTargets = [];
@@ -726,7 +379,7 @@ async function render3DTwin() {
       const lRoad = new THREE.Mesh(new THREE.BoxGeometry(40, 0.06, 16), new THREE.MeshStandardMaterial({ map: roadTex }));
       lRoad.position.set(0, 0.03, bz + 5);
       scene.add(lRoad);
-      const sign = makeLabelSprite("Arazi: " + (b.arazi_name || "köy"), "#4ade80");
+      const sign = makeLabelSprite("Bölge: " + (b.arazi_name || "köy"), "#4ade80");
       sign.position.set(-10, 2.8, bz + 10);
       scene.add(sign);
     }
@@ -1036,44 +689,7 @@ async function render3DTwin() {
   });
 
   // Varied Trees, Bushes & Grass Tufts (strictly outside building footprints, roads & river)
-  function isClearNature(nx, nz) {
-    if (Math.abs(nx) < 4.5) return false; // main road/bridge
-    if (Math.abs(nz + 15) < 5.0) return false; // river
-    for (const fp of bFootprints) {
-      if (nx >= fp.minX && nx <= fp.maxX && nz >= fp.minZ && nz <= fp.maxZ) return false;
-    }
-    return true;
-  }
-  function addVariedTree(tx, tz, kind, sc) {
-    if (!isClearNature(tx, tz)) return;
-    const tg = new THREE.Group();
-    const barkColor = kind === 2 ? 0xe2e8f0 : 0x5c3a21;
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16 * sc, 0.28 * sc, 2.4 * sc, 7),
-      new THREE.MeshStandardMaterial({ color: barkColor, roughness: 0.9 })
-    );
-    trunk.position.y = 1.2 * sc;
-    tg.add(trunk);
-    if (kind === 0) {
-      // Pine
-      const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.4 * sc, 2.7 * sc, 8), new THREE.MeshStandardMaterial({ color: 0x1b4d24 }));
-      c1.position.y = 3.0 * sc;
-      const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.0 * sc, 2.1 * sc, 8), new THREE.MeshStandardMaterial({ color: 0x256b31 }));
-      c2.position.y = 4.2 * sc;
-      tg.add(c1, c2);
-    } else {
-      // Oak / Birch rounded multi-canopy
-      const leafCol = kind === 2 ? 0x65a30d : 0x2e7d32;
-      const mat = new THREE.MeshStandardMaterial({ color: leafCol, roughness: 0.85 });
-      [[0, 3.1, 0, 1.35], [-0.7, 2.7, 0.5, 0.9], [0.7, 2.8, -0.4, 0.95]].forEach(([cx, cy, cz, cr]) => {
-        const sp = new THREE.Mesh(new THREE.SphereGeometry(cr * sc, 8, 8), mat);
-        sp.position.set(cx * sc, cy * sc, cz * sc);
-        tg.add(sp);
-      });
-    }
-    tg.position.set(tx, 0, tz);
-    scene.add(tg);
-  }
+  const { isClearNature, addVariedTree } = createNature({ scene, bFootprints });
   for (let i = 0; i < 60; i++) {
     const ang = (i / 60) * Math.PI * 2 + (i % 5) * 0.13;
     const dist = 22 + (i % 7) * 8;
@@ -1984,7 +1600,7 @@ async function render3DTwin() {
           })
         });
         if (res.mode === "full") {
-          termBadge.textContent = "Saray: Tam Linux Terminali";
+          termBadge.textContent = "Yönetim Merkezi: Tam Linux Terminali";
           termBadge.style.borderColor = "#33d6a6";
           termBadge.style.color = "#33d6a6";
         } else {
@@ -2790,28 +2406,6 @@ async function render3DTwin() {
   }
 
   const activeChatBubbles = new Map();
-  function makeChatBubbleSprite(actor, text) {
-    const c = document.createElement("canvas");
-    c.width = 420;
-    c.height = 112;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
-    ctx.strokeStyle = "#38bdf8";
-    ctx.lineWidth = 4;
-    ctx.fillRect(6, 6, 408, 86);
-    ctx.strokeRect(6, 6, 408, 86);
-    ctx.fillStyle = "#5eead4";
-    ctx.font = "bold 19px sans-serif";
-    ctx.fillText(String(actor || "misafir").slice(0, 24) + ":", 18, 32);
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "20px sans-serif";
-    ctx.fillText(String(text || "").slice(0, 34), 18, 66);
-    const tex = new THREE.CanvasTexture(c);
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
-    const sp = new THREE.Sprite(mat);
-    sp.scale.set(3.2, 0.88, 1);
-    return sp;
-  }
 
   window.show3DChatBubble = (actor, text, ttlMs = 7000) => {
     const cleanText = String(text || "").trim();
@@ -2871,3 +2465,5 @@ async function render3DTwin() {
   };
 }
 
+
+window.render3DTwin = render3DTwin;

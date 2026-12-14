@@ -829,7 +829,7 @@ function _mountLibraryPanel() {
           <input id="lib-q" class="social-input" style="flex:1;min-width:140px;" value="${_escapeHtml(libraryUiState.query)}" placeholder="Başlık / konu / içerik ara..." />
           <input id="lib-author" class="social-input" style="width:140px;" value="${_escapeHtml(libraryUiState.author)}" placeholder="Yazar" />
           <input id="lib-subject" class="social-input" style="width:140px;" value="${_escapeHtml(libraryUiState.subject)}" placeholder="Konu" />
-          ${canRemote ? `<label class="hint" style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="lib-remote-chk" ${libraryUiState.remote ? "checked" : ""} /> Uzak Arazi Kütüphanesi</label>` : ""}
+          ${canRemote ? `<label class="hint" style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="lib-remote-chk" ${libraryUiState.remote ? "checked" : ""} /> Uzak Bölge Kütüphanesi</label>` : ""}
           <button class="new-btn" id="lib-search-btn">Raflarda Ara</button>
         </div>
         <div id="lib-books-list"></div>
