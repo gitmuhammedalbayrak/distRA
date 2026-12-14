@@ -108,7 +108,8 @@ def _clean_block(block: Any) -> dict[str, Any]:
     if not rows or not all(isinstance(r, list) for r in rows):
         raise PaperValidationError("Tablo en az bir satır içermelidir.")
     width = max(len(r) for r in rows)
-    return {"type": "table", "header": bool(block.get("header", True)),
+    extra = {"role": str(block["role"])} if block.get("role") else {}
+    return {**extra, "type": "table", "header": bool(block.get("header", True)), "borders": bool(block.get("borders", True)),
             "rows": [[str(c) for c in r] + [""] * (width - len(r)) for r in rows]}
 
 
@@ -156,7 +157,7 @@ def _tpl_resmi_yazi(f: dict[str, Any]) -> list[dict[str, Any]]:
     head = ([str(f["ust_baslik"])] if f.get("ust_baslik") else []) + [kurum] + _lines(f.get("birim"))
     for line in head:
         blocks.append(_p(f"**{line}**", "center"))
-    blocks.append({"type": "table", "header": False, "rows": [
+    blocks.append({"type": "table", "header": False, "borders": False, "role": "sayi_tarih", "rows": [
         [f"Sayı : {f.get('sayi') or '...'}", f"{f.get('tarih') or _today_iso()}"]]})
     blocks.append(_p(f"Konu : {f.get('konu') or ''}"))
     blocks.append(_p(""))
@@ -343,6 +344,17 @@ def update_document(
     return saved
 
 
+def apply_document_number(doc: dict[str, Any], number: str) -> bool:
+    """Write an assigned number into an official letter's 'Sayı' line. Returns True if changed."""
+    for block in doc.get("blocks") or []:
+        if block.get("type") == "table" and block.get("role") == "sayi_tarih" and block.get("rows"):
+            block["rows"][0][0] = f"Sayı : {number}"
+            fields = doc.setdefault("fields", {})
+            fields["sayi"] = number
+            return True
+    return False
+
+
 # ----------------------------------------------------------------------------
 # PDF (pure Python, standard Helvetica with a Turkish encoding)
 # ----------------------------------------------------------------------------
@@ -475,7 +487,7 @@ class _Layout:
                 x += ww
         self.y -= after
 
-    def table(self, rows: list[list[str]], header: bool, size: float = 10) -> None:
+    def table(self, rows: list[list[str]], header: bool, size: float = 10, borders: bool = True) -> None:
         ncol = max(len(r) for r in rows)
         colw = (self.right - self.left) / ncol
         pad, leading = 3.0, size * 1.3
@@ -493,10 +505,11 @@ class _Layout:
                     ty -= leading
                     self.text_at(x + pad, ty + 2, ln, size, bold)
             bottom = top - height
-            self.line(self.left, top, self.right, top)
-            self.line(self.left, bottom, self.right, bottom)
-            for ci in range(ncol + 1):
-                self.line(self.left + ci * colw, top, self.left + ci * colw, bottom)
+            if borders:
+                self.line(self.left, top, self.right, top)
+                self.line(self.left, bottom, self.right, bottom)
+                for ci in range(ncol + 1):
+                    self.line(self.left + ci * colw, top, self.left + ci * colw, bottom)
             self.y = bottom
         self.y -= 8
 
@@ -535,7 +548,8 @@ def export_document_pdf(doc: dict[str, Any]) -> bytes:
                 lay.paragraph(item, indent=14, prefix=f"{i}." if block.get("ordered") else "•", after=2)
             lay.y -= 4
         elif kind == "table":
-            lay.table(block.get("rows") or [[""]], bool(block.get("header", True)))
+            lay.table(block.get("rows") or [[""]], bool(block.get("header", True)),
+                      borders=bool(block.get("borders", True)))
     if lay.footnotes:
         lay.ensure(30)
         lay.line(lay.left, lay.y - 4, lay.left + 120, lay.y - 4)
@@ -664,7 +678,8 @@ def export_document_docx(doc: dict[str, Any]) -> bytes:
                     + _para_xml([{"text": c, "bold": bool(block.get("header")) and ri == 0}], footnotes)
                     + "</w:tc>" for c in row)
                 rows_xml.append(f"<w:tr>{cells}</w:tr>")
-            borders = "".join(f'<w:{s} w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+            line = "single" if block.get("borders", True) else "nil"
+            borders = "".join(f'<w:{s} w:val="{line}" w:sz="4" w:space="0" w:color="000000"/>'
                               for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
             parts.append(f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>{borders}</w:tblBorders>'
                          f'</w:tblPr>{"".join(rows_xml)}</w:tbl><w:p/>')

@@ -147,6 +147,7 @@ function renderPaperDocument(container, data) {
   const doc = data.paper_doc;
   const evrak = data.current;
   if (!doc || !evrak) return;
+  if (window.renderExtraPaperDocument && window.renderExtraPaperDocument(container, data)) return;
 
   if (doc.doc_kind === "book") {
     renderBookReader(container, evrak, doc);

@@ -97,6 +97,21 @@ class LeafTests(unittest.TestCase):
             lv.bind_leaves(self.kernel, self._stack(1), self.desk.id, "s.json", actor="ali", title="S",
                            binding="spiral", certify=True)
 
+    def test_leaves_and_notebooks_are_separate_3d_objects_on_the_desk(self) -> None:
+        from distra.spatial_layout import build_world_map
+
+        leaf, _ = lv.create_leaf(self.kernel, self.desk.id, "tek.json", owner="ali")
+        spiral_ids = self._stack(2)
+        spiral, _ = lv.bind_leaves(self.kernel, spiral_ids, self.desk.id, "spiral.json", actor="ali", title="S",
+                                   binding="spiral")
+        bound, _ = lv.bind_leaves(self.kernel, self._stack(1), self.desk.id, "cilt.json", actor="ali", title="C")
+        _, buildings = build_world_map(self.kernel)
+        models = {ev["id"]: ev["model_id"] for b in buildings for fl in b.get("floors", [])
+                  for rm in fl.get("rooms", []) for ev in rm.get("evraks", [])}
+        self.assertEqual(models.get(leaf.id), "evrak-yaprak")
+        self.assertEqual(models.get(spiral.id), "evrak-defter-spiral")
+        self.assertEqual(models.get(bound.id), "evrak-defter-ciltli")
+
     def test_existing_notebook_and_sheet_still_work(self) -> None:
         nb, nb_doc = create_notebook(self.kernel, self.desk.id, "eski.json", owner="ali", title="Eski")
         _, sheet_doc = create_sheet(self.kernel, self.desk.id, "kagit.json", owner="ali", title="Kağıt")

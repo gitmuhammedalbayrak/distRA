@@ -102,6 +102,8 @@ def assign_number(
     flow = _flow(doc)
     if flow.get("number"):
         raise FlowError(f"Bu belgenin zaten sayısı var: {flow['number']}")
+    if flow.get("locked") and doc.get("doc_kind") == "document":
+        raise FlowError("İmzalanmış yazıya sayı verilemez; sayı imzadan önce alınır.")
     unit = _clean_unit(unit_code)
     yr = int(year or datetime.now(UTC).year)
     conn = _conn(kernel)
@@ -122,6 +124,10 @@ def assign_number(
         _log(kernel, conn, evrak_id, "number", actor, number)
     flow["number"] = number
     flow["unit_code"] = unit
+    if doc.get("doc_kind") == "document":
+        from .documents import apply_document_number
+
+        apply_document_number(doc, number)
     flow["events"].append({"action": "number", "actor": actor, "at": _now(), "number": number})
     return _save(kernel, node, doc)
 

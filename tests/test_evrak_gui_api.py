@@ -49,6 +49,8 @@ class EvrakGuiApiTests(unittest.TestCase):
         evrak_id = created["node"]["id"]
         number = self.post("/api/gui/evrak-flow/number", {"actor": "ali", "evrak_id": evrak_id, "unit_code": "YIM"})
         self.assertTrue(number["paper"]["flow"]["number"].startswith("YIM-"))
+        sayi_row = next(b for b in number["paper"]["blocks"] if b.get("role") == "sayi_tarih")["rows"][0][0]
+        self.assertEqual(sayi_row, f"Sayı : {number['paper']['flow']['number']}")
         self.post("/api/gui/evrak-flow/chain", {"actor": "ali", "evrak_id": evrak_id, "chain": ["sef", "mudur"]})
         self.post("/api/gui/evrak-flow/paraf", {"actor": "sef", "evrak_id": evrak_id})
         signed = self.post("/api/gui/evrak-flow/imza", {"actor": "mudur", "evrak_id": evrak_id})

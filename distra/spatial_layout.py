@@ -48,6 +48,42 @@ DEFAULT_PRIMITIVE_SPECS: dict[str, dict[str, Any]] = {
         "supports_tabletop": False,
         "default_material": "beyaz",
     },
+    "evrak-defter-ciltli": {
+        "model_id": "evrak-defter-ciltli",
+        "width": 0.24,
+        "depth": 0.32,
+        "height": 0.05,
+        "surface": "tabletop",
+        "supports_tabletop": False,
+        "default_material": "beyaz",
+    },
+    "evrak-defter-spiral": {
+        "model_id": "evrak-defter-spiral",
+        "width": 0.24,
+        "depth": 0.32,
+        "height": 0.035,
+        "surface": "tabletop",
+        "supports_tabletop": False,
+        "default_material": "beyaz",
+    },
+    "evrak-kareli": {
+        "model_id": "evrak-kareli",
+        "width": 0.34,
+        "depth": 0.26,
+        "height": 0.03,
+        "surface": "tabletop",
+        "supports_tabletop": False,
+        "default_material": "beyaz",
+    },
+    "evrak-yazi": {
+        "model_id": "evrak-yazi",
+        "width": 0.3,
+        "depth": 0.24,
+        "height": 0.03,
+        "surface": "tabletop",
+        "supports_tabletop": False,
+        "default_material": "beyaz",
+    },
     "bitki": {
         "model_id": "bitki",
         "width": 0.5,
@@ -420,7 +456,7 @@ def get_room_layout(
         for ei, ev in enumerate(desk_evraks):
             pl = (ev.metadata or {}).get("placement")
             has_saved = isinstance(pl, dict) and "x" in pl and "z" in pl
-            spec = resolve_geometry_spec("evrak", (pl or {}).get("model_id"))
+            spec = resolve_geometry_spec("evrak", (pl or {}).get("model_id") or paper_model_id(ev.metadata or {}))
             if has_saved:
                 ex = round(float(pl["x"]), 3)
                 ey = round(float(pl.get("y", desk["height"])), 3)
@@ -1376,6 +1412,22 @@ def build_presence(kernel: DistraKernel, *, actor: str | None = None) -> dict[st
             continue
         out[room_id] = [{"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id} for s in sessions]
     return out
+
+
+def paper_model_id(meta: dict[str, Any]) -> str | None:
+    """3D model for a paper document on a desk (#49): leaves, bound/spiral notebooks, sheets, documents."""
+    if not meta.get("paper_v1"):
+        return None
+    kind = meta.get("doc_kind")
+    if kind == "leaf":
+        return "evrak-yaprak"
+    if kind in ("notebook", "table_notebook", "book"):
+        return "evrak-defter-spiral" if meta.get("binding") == "spiral" else "evrak-defter-ciltli"
+    if kind == "workbook":
+        return "evrak-kareli"
+    if kind == "document":
+        return "evrak-yazi"
+    return None
 
 
 def build_world_map(
