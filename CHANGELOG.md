@@ -4,6 +4,13 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+### Added (v0.10.0 — document system)
+- **Document flow (#54)**: document numbers (`BIRIM-YIL-SIRA`), incoming/outgoing registers filled automatically on delivery, referral for action or information with receipt, ordered initials and a final signature that locks the content, an HMAC integrity seal (an internal mark, not a legal e-signature), archive with retention and search. Registry migration 3.
+- **Work sheets with formulas (#50)**: safe formula engine (no `eval`) with Turkish and English function names, cross-sheet references, cycle detection and dependency-based recalculation (one change in a 10,000-cell sheet recalculates in well under 100 ms); number/currency/percent/date formats; XLSX export and import keep formulas.
+- **Loose leaves and binding (#49, API)**: lined/grid/dotted/blank/ledger leaves in A4/A5/A6 with margins; stack ordering, numbering, shuffling and moving; binding into spiral or bound notebooks; bound notebooks refuse tearing and reordering; certified notebooks accept only addenda.
+- **Written documents (#53)**: rich text (headings, bold/italic/underline, lists, tables, footnotes, page breaks, header/footer, page numbers), page setup, templates (official letter, report, contract, offer, minutes, internal memo), pure-Python PDF and DOCX export and DOCX import; suggestions work on rich text.
+- GUI API endpoints for all of the above under `/api/gui/leaf`, `/api/gui/workbook`, `/api/gui/document` and `/api/gui/evrak-flow`.
+
 ### Security
 - **Secure defaults on the network (#38)**: `serve`/`gui` on a non-loopback address enable strict ACL automatically; `--no-strict` opts out with a warning.
 - **GUI API token (#33)**: `DISTRA_GUI_TOKEN` protects `/api/gui/*` (Bearer, `X-Distra-Token` or `?token=`); the web UI carries the token for the session.
