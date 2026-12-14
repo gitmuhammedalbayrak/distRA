@@ -29,6 +29,7 @@ from distra.kernel import DistraKernel  # noqa: E402
 from distra.network import DistraNetServer  # noqa: E402
 from distra.ontology import NodeType  # noqa: E402
 from distra.public_spaces import create_cafe_venue  # noqa: E402
+from distra.spatial_layout import get_room_layout, place_catalog_item  # noqa: E402
 from distra.travel import add_route  # noqa: E402
 
 try:
@@ -86,7 +87,8 @@ class BrowserEndToEnd(unittest.TestCase):
         self.world_a = self.k_a.bootstrap_world(ulke="turkiye", arazi="marmara", beylik="istanbul", egemen="alice")
 
         self.net_b = DistraNetServer(self.k_b, port=0)
-        self.gui_b = DistraGUIServer(self.k_b, port=0)
+        # One hub for both servers of B, as in the cluster deployment (cluster_bootstrap.py).
+        self.gui_b = DistraGUIServer(self.k_b, port=0, realtime_hub=self.net_b.realtime_hub)
         self.gui_a = DistraGUIServer(self.k_a, port=0)
         for srv in (self.net_b, self.gui_b, self.gui_a):
             srv.start_background()
@@ -110,12 +112,12 @@ class BrowserEndToEnd(unittest.TestCase):
         page = self.ctx.new_page()
         page.on("pageerror", lambda exc: self.errors.append(f"{base}: {exc}"))
         page.goto(base + "/")
-        page.wait_for_selector("#tab-3d-btn")
+        page.wait_for_selector("#view-cycle-btn")
         return page
 
     def enter_3d(self, page: Page) -> None:
         page.evaluate("window.__distraScene = undefined")
-        page.click("#tab-3d-btn")
+        page.click("#view-cycle-btn")  # 2B -> 3B
         wait_until(lambda: page.evaluate("!!(window.__distraScene && window.__distraScene.frames > 3)"),
                    "the 3D scene to draw frames")
 
@@ -152,6 +154,26 @@ class BrowserEndToEnd(unittest.TestCase):
         self.assertTrue(box and box["width"] > 300 and box["height"] > 200, box)
         self.assert_no_page_errors()
 
+    def test_one_camera_button_cycles_views(self) -> None:
+        """#29: three clicks go 2B -> 3B -> top-down -> 2B; the label says where you are and what is next."""
+        page = self.open_page(self.a)
+        btn = page.locator("#view-cycle-btn")
+        self.assertIn("Sonraki: 3B", btn.get_attribute("aria-label") or "")
+        self.assertFalse(page.locator("#tab-3d-btn").is_visible())
+        self.enter_3d(page)
+        self.assertIn("Görünüm: 3B", btn.get_attribute("aria-label") or "")
+        frames = page.evaluate("window.__distraScene.frames")
+        btn.focus()
+        page.keyboard.press("Enter")  # keyboard works too
+        wait_until(lambda: page.evaluate("window.__distraTwinView.camMode") == "topdown", "top-down view")
+        self.assertIn("Sonraki: 2B", btn.get_attribute("aria-label") or "")
+        # same scene, not rebuilt: frames keep counting on the same inspection object
+        wait_until(lambda: page.evaluate("window.__distraScene.frames") > frames, "the scene to keep drawing")
+        btn.click()
+        wait_until(lambda: page.locator("#spaces-view").is_visible(), "the 2B desktop")
+        self.assertIn("Görünüm: 2B", btn.get_attribute("aria-label") or "")
+        self.assert_no_page_errors()
+
     def test_travel_see_each_other_and_return(self) -> None:
         giris = self.cafe["giris"]["id"]
         post(self.b, "/api/gui/presence", {"room_id": giris})  # bob is at the cafe entrance
@@ -171,6 +193,69 @@ class BrowserEndToEnd(unittest.TestCase):
         visitor.click("#twin3d-return-home-btn")
         wait_until(lambda: not [p for p in self.people(host) if p["actor"] == "alice"],
                    "the visitor to vanish from the host's 3D scene")
+        self.assert_no_page_errors()
+
+    def test_host_sees_the_visitor_walk_inside_the_room(self) -> None:
+        """#47: positions inside a room are shared live and the other side follows smoothly."""
+        giris = self.cafe["giris"]["id"]
+        post(self.b, "/api/gui/presence", {"room_id": giris})
+        host = self.open_page(self.b)
+        self.enter_3d(host)
+        visitor = self.open_page(self.a)
+        self.travel(visitor)
+        wait_until(lambda: [p for p in self.people(host) if p["actor"] == "alice"], "the visitor in the host's scene")
+        # Each side lays the room out at its own world position; poses travel in room-local metres.
+        room = next(r for r in visitor.evaluate("window.__distraScene.rooms()") if r["id"] == giris)
+        host_room = next(r for r in host.evaluate("window.__distraScene.rooms()") if r["id"] == giris)
+        # both stand in the same room: the host by the door, the visitor walks around
+        host.evaluate("([x, y, z]) => window.__distraScene.movePlayer(x, y, z)",
+                      [host_room["x"] - 1.2, host_room["y"] + 1.6, host_room["z"]])
+        wait_until(lambda: host.evaluate("window.__distraScene.player().room") == giris, "the host inside the room")
+        for step, (dx, dz) in enumerate(((1.0, 0.6), (-0.9, -0.4))):
+            visitor.evaluate("([x, y, z]) => window.__distraScene.movePlayer(x, y, z)",
+                             [room["x"] + dx, room["y"] + 1.6, room["z"] + dz])
+            target = (host_room["x"] + dx, host_room["z"] + dz)
+
+            def close_enough(target: tuple[float, float] = target) -> bool:
+                a = next((p for p in self.people(host) if p["actor"] == "alice"), None)
+                return bool(a and a["live"] and abs(a["x"] - target[0]) < 0.15 and abs(a["z"] - target[1]) < 0.15)
+
+            wait_until(close_enough, f"the host to see the visitor at step {step}", timeout=10)
+        stats = visitor.evaluate("window.__distraScene.poseStats()")
+        self.assertGreater(stats["sent"], 1)
+        self.assert_no_page_errors()
+
+    def test_task_board_on_the_wall(self) -> None:
+        """#28: hang a board, add a card, drag it to "Yapılıyor", reopen the room and find it there."""
+        salon = self.cafe["salon"]["id"]
+        bounds = get_room_layout(self.k_b, salon)["bounds"]
+        board = place_catalog_item(self.k_b, room_id=salon, model_id="gorev-panosu", x=0.0, y=1.5,
+                                   z=bounds["min_z"] + 0.05, actor="bob")
+        page = self.open_page(self.b)
+        self.enter_3d(page)
+        wait_until(lambda: board["id"] in [b["id"] for b in page.evaluate("window.__distraScene.taskBoards()")],
+                   "the board in the 3D room")
+        self.assertTrue(page.evaluate("(id) => window.__distraScene.openTaskBoard(id)", board["id"]))
+        page.wait_for_selector("#gorev-panosu-modal [data-form]")
+        page.fill("#gorev-panosu-modal input[name=baslik]", "Kasa sayımı")
+        page.fill("#gorev-panosu-modal input[name=sorumlu]", "bob")
+        page.click("#gorev-panosu-modal button[type=submit]")
+        page.wait_for_selector('#gorev-panosu-modal .gp-col[data-sutun="yapilacak"] .gp-card')
+        page.locator('#gorev-panosu-modal .gp-col[data-sutun="yapilacak"] .gp-card').drag_to(
+            page.locator('#gorev-panosu-modal .gp-col[data-sutun="yapiliyor"]'))
+        page.wait_for_selector('#gorev-panosu-modal .gp-col[data-sutun="yapiliyor"] .gp-card')
+        page.click("#gorev-panosu-modal [data-close]")
+
+        # close and open the room again: a fresh page and scene
+        page.close()
+        page = self.open_page(self.b)
+        self.enter_3d(page)
+        wait_until(lambda: board["id"] in [b["id"] for b in page.evaluate("window.__distraScene.taskBoards()")],
+                   "the board after reopening")
+        page.evaluate("(id) => window.__distraScene.openTaskBoard(id)", board["id"])
+        moved = page.wait_for_selector('#gorev-panosu-modal .gp-col[data-sutun="yapiliyor"] .gp-card')
+        self.assertIn("Kasa sayımı", moved.inner_text())
+        self.assertIn("bob", moved.inner_text())
         self.assert_no_page_errors()
 
     def test_remote_desk_terminal_is_restricted(self) -> None:

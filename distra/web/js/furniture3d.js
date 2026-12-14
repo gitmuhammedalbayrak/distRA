@@ -60,6 +60,40 @@ window.renderCatalogThumbnailSvg = function renderCatalogThumbnailSvg(spec, colo
   return `<svg viewBox="0 0 72 60" width="58" height="48" style="background:#0a101b;border:1px solid #25334a;border-radius:6px;flex-shrink:0;">${body}</svg>`;
 };
 
+/** Canvas texture of a task board: three columns with the first card titles of each (#28). */
+window.taskBoardTexture = function taskBoardTexture(pano) {
+  const c = document.createElement("canvas");
+  c.width = 768;
+  c.height = 460;
+  const g = c.getContext("2d");
+  g.fillStyle = "#e7d7b8";
+  g.fillRect(0, 0, c.width, c.height);
+  const cols = [["yapilacak", "Yapılacak", "#fde68a"], ["yapiliyor", "Yapılıyor", "#bfdbfe"], ["bitti", "Bitti", "#bbf7d0"]];
+  cols.forEach(([key, title, color], i) => {
+    const x = 12 + i * 252;
+    g.fillStyle = "#334155";
+    g.font = "bold 30px sans-serif";
+    g.fillText(title, x + 8, 40);
+    const cards = (pano && pano[key]) || [];
+    cards.slice(0, 5).forEach((t, j) => {
+      g.fillStyle = color;
+      g.fillRect(x, 56 + j * 78, 236, 68);
+      g.fillStyle = "#0f172a";
+      g.font = "22px sans-serif";
+      const text = String(t);
+      g.fillText(text.length > 18 ? `${text.slice(0, 17)}…` : text, x + 10, 98 + j * 78);
+    });
+    if (cards.length > 5) {
+      g.fillStyle = "#334155";
+      g.font = "20px sans-serif";
+      g.fillText(`+${cards.length - 5} kart`, x + 8, 450);
+    }
+  });
+  const tex = new THREE.CanvasTexture(c);
+  if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+};
+
 window.buildFurnitureMesh = function buildFurnitureMesh(modelId, materialKey, spec, opts) {
   const options = opts || {};
   const grp = new THREE.Group();
@@ -349,6 +383,15 @@ window.buildFurnitureMesh = function buildFurnitureMesh(modelId, materialKey, sp
       }
     }
     hitMesh = sheet;
+  } else if (modelId === "gorev-panosu") {
+    // Task board (#28): a cork-like board whose face shows the card titles of each column.
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.0, 0.05), mainMat);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.9),
+      new THREE.MeshStandardMaterial({ map: window.taskBoardTexture((spec && spec.pano) || {}), roughness: 0.9 }));
+    face.position.z = 0.027;
+    face.name = "gorev-panosu-yuz";
+    grp.add(frame, face);
+    hitMesh = frame;
   } else if (String(modelId).startsWith("tablo-")) {
     const artColor = modelId === "tablo-manzara" ? 0x38bdf8 : (modelId === "tablo-teknoloji" ? 0x8b5cf6 : 0x14b8a6);
     const frame = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 0.07), mainMat);

@@ -78,6 +78,7 @@ opaque. In strict-ACL lands most endpoints require it.
 | POST | `/api/v1/voice/state` | Publish voice state (muted, speaking) |
 | POST | `/api/v1/voice/signal` | Send a WebRTC signalling message |
 | GET | `/api/v1/voice/signals` | Fetch pending signalling messages |
+| POST | `/api/v1/pose` | Share the visitor's position inside a room (room-local metres, heading); see `LIVE_POSE.md` |
 | GET | `/api/v1/library/books` | Published books of the library |
 | GET | `/api/v1/library/book` | One published book (`?evrak_id=`) |
 

@@ -1,0 +1,155 @@
+"""Wall-mounted task boards (#28): cards in To do / Doing / Done columns, kept with the room.
+
+A board is a "gorev-panosu" item hung on a room wall through the furniture catalog; its cards live
+in `gorev_panolari.json` under the world root, keyed by that item's id. Reading needs read access to
+the room; adding or moving cards needs write access, so someone who may only look cannot change it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import uuid
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+from .kernel import DistraKernel, KernelError, PermissionDeniedError
+from .village import load_decor
+
+MODEL_ID = "gorev-panosu"
+SUTUNLAR = {"yapilacak": "Yapılacak", "yapiliyor": "Yapılıyor", "bitti": "Bitti"}
+MAX_KART = 300
+_LOCK = threading.RLock()
+
+
+class PanoError(KernelError):
+    """Raised for an invalid board operation."""
+
+
+def _path(kernel: DistraKernel) -> Path:
+    return Path(kernel.root_dir) / "gorev_panolari.json"
+
+
+def _load_all(kernel: DistraKernel) -> dict[str, Any]:
+    p = _path(kernel)
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_all(kernel: DistraKernel, data: dict[str, Any]) -> None:
+    p = _path(kernel)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _find_board(kernel: DistraKernel, pano_id: str) -> str:
+    """The room a hung board belongs to."""
+    for room_id, items in load_decor(kernel.root_dir).items():
+        for item in items:
+            if str(item.get("id")) == pano_id and (item.get("model_id") or item.get("type")) == MODEL_ID:
+                return room_id
+    raise PanoError(f"Görev panosu bulunamadı: {pano_id}")
+
+
+def _audit(kernel: DistraKernel, actor: str, action: str, room_id: str, details: dict[str, Any]) -> None:
+    with kernel._tx() as conn:  # noqa: SLF001 - same audit trail as every other change
+        kernel._audit(conn, actor, action, room_id, json.dumps(details, ensure_ascii=False))  # noqa: SLF001
+
+
+def _view(pano_id: str, room_id: str, board: dict[str, Any], *, yazabilir: bool) -> dict[str, Any]:
+    kartlar = sorted(board.get("kartlar", []), key=lambda k: (list(SUTUNLAR).index(k["sutun"]), k["sira"]))
+    return {"id": pano_id, "oda_id": room_id, "sutunlar": SUTUNLAR, "kartlar": kartlar, "yazabilir": yazabilir}
+
+
+def pano(kernel: DistraKernel, pano_id: str, *, actor: str) -> dict[str, Any]:
+    room_id = _find_board(kernel, pano_id)
+    if not kernel.can_read(actor, room_id):
+        raise PermissionDeniedError(f"'{actor}' bu odanın panosunu göremez.")
+    try:
+        kernel.require_write_access(actor, room_id)
+        yazabilir = True
+    except PermissionDeniedError:
+        yazabilir = False
+    with _LOCK:
+        board = _load_all(kernel).get(pano_id, {"kartlar": []})
+    return _view(pano_id, room_id, board, yazabilir=yazabilir)
+
+
+def _clean_termin(termin: Any) -> str:
+    if not termin:
+        return ""
+    try:
+        return date.fromisoformat(str(termin)).isoformat()
+    except ValueError as exc:
+        raise PanoError("Termin YYYY-AA-GG biçiminde olmalıdır.") from exc
+
+
+def kart_ekle(kernel: DistraKernel, pano_id: str, *, actor: str, baslik: str, sorumlu: str = "",
+              termin: Any = "", sutun: str = "yapilacak") -> dict[str, Any]:
+    room_id = _find_board(kernel, pano_id)
+    kernel.require_write_access(actor, room_id)
+    baslik = str(baslik or "").strip()
+    if not baslik or len(baslik) > 200:
+        raise PanoError("Kart başlığı 1-200 karakter olmalıdır.")
+    if sutun not in SUTUNLAR:
+        raise PanoError(f"Sütun şunlardan biri olmalıdır: {', '.join(SUTUNLAR)}")
+    with _LOCK:
+        data = _load_all(kernel)
+        board = data.setdefault(pano_id, {"oda_id": room_id, "kartlar": []})
+        if len(board["kartlar"]) >= MAX_KART:
+            raise PanoError("Panoda en fazla 300 kart olabilir.")
+        kart = {"id": uuid.uuid4().hex[:10], "baslik": baslik, "sorumlu": str(sorumlu or "").strip()[:80],
+                "termin": _clean_termin(termin), "sutun": sutun,
+                "sira": 1 + max((k["sira"] for k in board["kartlar"] if k["sutun"] == sutun), default=0),
+                "ekleyen": actor, "eklenme": datetime.now(UTC).isoformat()}
+        board["kartlar"].append(kart)
+        _save_all(kernel, data)
+    _audit(kernel, actor, "gorev_karti_ekle", room_id, {"pano": pano_id, "kart": kart["id"], "baslik": baslik})
+    return pano(kernel, pano_id, actor=actor)
+
+
+def kart_tasi(kernel: DistraKernel, pano_id: str, kart_id: str, *, actor: str, sutun: str,
+              sira: int | None = None) -> dict[str, Any]:
+    """Move a card to a column (and position in it); the other cards close up."""
+    room_id = _find_board(kernel, pano_id)
+    kernel.require_write_access(actor, room_id)
+    if sutun not in SUTUNLAR:
+        raise PanoError(f"Sütun şunlardan biri olmalıdır: {', '.join(SUTUNLAR)}")
+    with _LOCK:
+        data = _load_all(kernel)
+        board = data.get(pano_id) or {"kartlar": []}
+        kart = next((k for k in board["kartlar"] if k["id"] == kart_id), None)
+        if kart is None:
+            raise PanoError("Kart bulunamadı.")
+        eski = kart["sutun"]
+        column = sorted((k for k in board["kartlar"] if k["sutun"] == sutun and k is not kart), key=lambda k: k["sira"])
+        pos = len(column) if sira is None else max(0, min(int(sira), len(column)))
+        column.insert(pos, kart)
+        kart["sutun"] = sutun
+        for i, k in enumerate(column, start=1):
+            k["sira"] = i
+        if eski != sutun:
+            for i, k in enumerate(sorted((k for k in board["kartlar"] if k["sutun"] == eski), key=lambda k: k["sira"]), 1):
+                k["sira"] = i
+        _save_all(kernel, data)
+    _audit(kernel, actor, "gorev_karti_tasi", room_id, {"pano": pano_id, "kart": kart_id, "eski": eski, "yeni": sutun})
+    return pano(kernel, pano_id, actor=actor)
+
+
+def ozet(kernel: DistraKernel, pano_id: str) -> dict[str, Any]:
+    """What the 3D board shows from across the room: card titles per column (no permission check:
+    the board hangs in plain sight of whoever may enter the room)."""
+    with _LOCK:
+        board = _load_all(kernel).get(pano_id, {"kartlar": []})
+    out: dict[str, list[str]] = {k: [] for k in SUTUNLAR}
+    for k in sorted(board.get("kartlar", []), key=lambda k: k["sira"]):
+        out[k["sutun"]].append(k["baslik"])
+    return out
