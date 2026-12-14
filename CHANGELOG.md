@@ -4,6 +4,9 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+### Changed (GitHub Pages)
+- `docs/index.html` is now a bilingual (EN/TR) product page: what distRA is, a world diagram, feature cards (3D editor, room board, paper notebooks, travel, agents, Rancher), documents and official correspondence with an honesty note, the stable API, getting started and image build scripts. The Turkish technical report moved to `docs/paper.html` with a link back (#32).
+
 ### Added (v1.0.0 preparation — API freeze)
 - `docs/API.md`: the stable surfaces (`/api/v1/*`, MCP tools, CLI commands and flags, the `distra.paper.v1` schema), the error and token format, SemVer rules and the deprecation period (two minor releases and at least six months). `/api/gui/*` is documented as internal (#42).
 - Contract tests against a frozen snapshot (`tests/contracts/stable_api.json`): nothing may be removed, MCP tools may not gain required parameters, the docs must list every stable surface, and live `/api/v1` responses keep their keys and error format (#42).
