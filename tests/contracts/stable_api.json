@@ -1,0 +1,331 @@
+{
+  "version": 1,
+  "api_v1": [
+    {
+      "method": "GET",
+      "path": "/api/v1/chat/history"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/evrak"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/identity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/library/book"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/library/books"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ls"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/presence"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/public/places"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/realtime/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/voice/signals"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/world-map"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/visitor"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/send"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/desk/terminal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/evrak/receive"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/presence"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/travel/arrive"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/travel/depart"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/voice/signal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/voice/state"
+    }
+  ],
+  "mcp_tools": {
+    "distra_ls": {
+      "required": [],
+      "properties": [
+        "path"
+      ]
+    },
+    "distra_allowed": {
+      "required": [],
+      "properties": [
+        "path"
+      ]
+    },
+    "distra_join_room": {
+      "required": [
+        "actor",
+        "oda_path"
+      ],
+      "properties": [
+        "actor",
+        "actor_kind",
+        "create_masa",
+        "masa_name",
+        "oda_path"
+      ]
+    },
+    "distra_who": {
+      "required": [
+        "oda_path"
+      ],
+      "properties": [
+        "oda_path"
+      ]
+    },
+    "distra_create": {
+      "required": [
+        "actor",
+        "name",
+        "node_type"
+      ],
+      "properties": [
+        "actor",
+        "empty_room",
+        "name",
+        "node_type",
+        "parent_path"
+      ]
+    },
+    "distra_write_evrak": {
+      "required": [
+        "actor",
+        "content",
+        "evrak_name",
+        "parent_path"
+      ],
+      "properties": [
+        "actor",
+        "content",
+        "evrak_name",
+        "parent_path"
+      ]
+    },
+    "distra_read_evrak": {
+      "required": [
+        "evrak_path"
+      ],
+      "properties": [
+        "evrak_path"
+      ]
+    },
+    "distra_paper_read": {
+      "required": [
+        "evrak_path"
+      ],
+      "properties": [
+        "evrak_path"
+      ]
+    },
+    "distra_paper_suggest": {
+      "required": [
+        "actor",
+        "evrak_path",
+        "note"
+      ],
+      "properties": [
+        "actor",
+        "col_key",
+        "evrak_path",
+        "kind",
+        "note",
+        "page_no",
+        "proposed_value",
+        "row_id"
+      ]
+    },
+    "distra_post_board": {
+      "required": [
+        "actor",
+        "content",
+        "oda_path"
+      ],
+      "properties": [
+        "actor",
+        "actor_kind",
+        "content",
+        "kind",
+        "oda_path"
+      ]
+    },
+    "distra_read_board": {
+      "required": [
+        "oda_path"
+      ],
+      "properties": [
+        "limit",
+        "oda_path"
+      ]
+    },
+    "distra_grant": {
+      "required": [
+        "by_actor",
+        "node_path",
+        "role",
+        "target_actor"
+      ],
+      "properties": [
+        "by_actor",
+        "node_path",
+        "role",
+        "target_actor"
+      ]
+    },
+    "distra_audit": {
+      "required": [],
+      "properties": [
+        "limit"
+      ]
+    }
+  },
+  "cli": {
+    "global": [
+      "--actor",
+      "--json",
+      "--kind",
+      "--log-level",
+      "--no-strict",
+      "--root",
+      "--strict"
+    ],
+    "init": [
+      "--arazi",
+      "--beylik",
+      "--kat",
+      "--oda",
+      "--saray",
+      "--ulke"
+    ],
+    "shell": [
+      "--path"
+    ],
+    "ls": [
+      "<path>"
+    ],
+    "create": [
+      "--empty",
+      "--in",
+      "<name>",
+      "<type>"
+    ],
+    "write": [
+      "<content>",
+      "<dosya_path>",
+      "<evrak_name>"
+    ],
+    "read": [
+      "<evrak_path>"
+    ],
+    "mv": [
+      "<dst_path>",
+      "<src_path>"
+    ],
+    "relocate": [
+      "<arazi_path>",
+      "<ulke_name>"
+    ],
+    "join": [
+      "--create-masa",
+      "--masa",
+      "<oda_path>"
+    ],
+    "who": [
+      "<oda_path>"
+    ],
+    "allowed": [
+      "<path>"
+    ],
+    "grant": [
+      "<node_path>",
+      "<role>",
+      "<target_actor>"
+    ],
+    "audit": [
+      "--limit"
+    ],
+    "say": [
+      "--type",
+      "<content>",
+      "<oda_path>"
+    ],
+    "board": [
+      "--limit",
+      "<oda_path>"
+    ],
+    "mcp": [],
+    "migrate": [
+      "--dry-run"
+    ],
+    "gui": [
+      "--host",
+      "--port"
+    ],
+    "serve": [
+      "--host",
+      "--port"
+    ],
+    "peer-ls": [
+      "<path>",
+      "<remote_url>"
+    ],
+    "send": [
+      "<evrak_path>",
+      "<remote_parent_path>",
+      "<remote_url>"
+    ],
+    "agent": [
+      "--model",
+      "--ollama-url",
+      "<task>"
+    ],
+    "medicavet-run": [
+      "--cooldown",
+      "--model",
+      "--ollama-url"
+    ]
+  },
+  "paper_schema": "distra.paper.v1"
+}

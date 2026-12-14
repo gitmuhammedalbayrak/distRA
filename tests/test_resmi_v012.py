@@ -25,6 +25,7 @@ class Case(unittest.TestCase):
         self.room = self.k.resolve_path(ROOM)
         self.desk = self.k.resolve_path(f"{ROOM}/main")
         resmi.save_settings(self.k, {
+            "ust_baslik": "T.C.",
             "idare": "ÖRNEK KURUMU GENEL MÜDÜRLÜĞÜ", "birim": "Bilgi İşlem Dairesi Başkanlığı",
             "iletisim": {"adres": "Örnek Mah. No:1 Ankara"},
             "kisiler": {"ayse": {"ad": "Ayşe", "soyad": "KAYA", "unvan": "Daire Başkanı"},

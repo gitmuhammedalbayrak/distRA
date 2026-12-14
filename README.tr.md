@@ -44,6 +44,8 @@ Kayıtlı tür adları değişmez; eski dünyalar aynen açılır. CLI, MCP, ara
 
 Ayrıntılı mimari, yetki/ziyaretçi modeli (`Beylik = Root`, `Saray = Root User`, `Bina = Normal User`, `Kat = Workarea`, `Oda = Oturum`, eşya sahipliği) ve Debian dağıtım yol haritası için: **[docs/ARCHITECTURE.tr.md](docs/ARCHITECTURE.tr.md)** ([English](docs/ARCHITECTURE.md)).
 
+Kararlı entegrasyon yüzeyleri (`/api/v1`, MCP araçları, CLI, evrak şeması) ile sürümleme ve kullanımdan kaldırma politikası: **[docs/API.md](docs/API.md)**. `/api/gui/*` iç kullanımdır, kararlı API değildir.
+
 ---
 
 ## Hızlı Başlangıç

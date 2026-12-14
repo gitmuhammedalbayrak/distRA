@@ -87,7 +87,7 @@ async function renderResmiView(container, evrak) {
       <div class="hint">${escapeHtml(RESMI_TURLER[r.tur] || r.tur)} • Sayı: <strong>${escapeHtml(r.sayi || "alınmadı")}</strong> • Tarih: ${escapeHtml(r.tarih || "imzada verilir")}${info.kilitli ? " • <span style='color:#fbbf24'>İmzalı, kilitli</span>" : ""}</div>
       <div style="margin:8px 0;">${findings.length ? findings.map(f => `<div style="color:${f.seviye === "hata" ? "#f87171" : "#fbbf24"};font-size:12px;">md. ${escapeHtml(f.md)}: ${escapeHtml(f.mesaj)}</div>`).join("") : "<div style='color:#4ade80;font-size:12px;'>Kurallara uygun.</div>"}</div>
       <div class="paper-sheet" style="background:#fff;color:#0f172a;padding:24px 30px;max-width:780px;font-family:Arial,Helvetica,sans-serif;font-size:13px;">
-        <div style="text-align:center;font-weight:700;">T.C.<br>${escapeHtml(r.baslik.idare)}</div>
+        <div style="text-align:center;font-weight:700;">${r.baslik.ust ? escapeHtml(r.baslik.ust) + "<br>" : ""}${escapeHtml(r.baslik.idare)}</div>
         <div style="text-align:center;">${escapeHtml(r.baslik.birim)}</div><br>
         <div style="display:flex;justify-content:space-between;"><span>Sayı&nbsp;&nbsp;: ${escapeHtml(r.sayi || "...")}</span><span>${escapeHtml(r.tarih || "")}</span></div>
         <div>Konu&nbsp;: ${escapeHtml(r.konu)}</div><br>

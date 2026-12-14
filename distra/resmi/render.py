@@ -236,8 +236,10 @@ def _standard(p: _Pages, r: dict[str, Any], tur: str, spec: dict[str, Any], flow
         iv = r["ivedilik"] + (f" ({r['sure_gun']} gün)" if r["ivedilik"] == "GÜNLÜDÜR" else "")
         p.text(p.right - text_width(iv, SIZE, True), p.top - LEAD, iv, SIZE, True)
     p.mark("baslik", p.width / 2, p.y - LEAD)
-    for i, ln in enumerate(x for x in ("T.C.", b["idare"], b["birim"], b["alt_birim"]) if x):
-        p.row(ln, align="center", bold=i < 2)
+    head = [x for x in (b.get("ust", ""), b["idare"], b["birim"], b["alt_birim"]) if x]
+    bold_lines = 2 if b.get("ust") else 1
+    for i, ln in enumerate(head):
+        p.row(ln, align="center", bold=i < bold_lines)
     if tur == "bilgi_notu":
         p.skip(1)
         p.row("BİLGİ NOTU", align="center", bold=True)
