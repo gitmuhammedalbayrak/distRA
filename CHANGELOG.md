@@ -4,6 +4,15 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+### Added (v0.11.0 — official correspondence)
+- `distra.resmi`: official letters as structured fields; the page (PDF) is always produced from them, so the printed number and date equal the metadata. A4, 1,5 cm margins, Arial-metric 11 pt, sections in the Yönetmelik order; contact block, verification lines and `n/N` page numbers on every page; urgency only on the first page, signature, attachments and distribution only on the last (#56).
+- Rule checker: each finding names its article (md. 10–19, 24, 26); errors block signing (#56).
+- Types with required fields and rules: üst yazı, olur, dağıtımlı, talep, tekit, tutanak, dilekçe, ret/iade, aslı gibidir, genelge, bilgi notu (#57).
+- Numbers `E|Z|O-<kurum no>-<dosya planı>-<kayıt no>` from one counter per medium, unique under parallel requests; incoming and outgoing registers, referral, working-day deadlines with holidays, overdue warnings and reminder (tekit) drafts; bound register books on the registry desk, visible in 3D (#58).
+- Initial chain, coordination, signature authority table, delegation ("a.") and proxy ("V."), 'olur' with intermediate opinions; every step in the flow log and audit log; the recipient copy never carries initials (#59).
+- Institution numbers are distRA unit ids (default `DST00001`), not DETSİS numbers; the seal is distRA's integrity mark and the page says it is not a legal electronic signature.
+- Desk UI: new official letter, check findings, number, route, step buttons, PDF (recipient / institution copy), registry service panel and register book view.
+
 ### Added (v0.10.0 — document system)
 - **Document flow (#54)**: document numbers (`BIRIM-YIL-SIRA`), incoming/outgoing registers filled automatically on delivery, referral for action or information with receipt, ordered initials and a final signature that locks the content, an HMAC integrity seal (an internal mark, not a legal e-signature), archive with retention and search. Registry migration 3.
 - **Work sheets with formulas (#50)**: safe formula engine (no `eval`) with Turkish and English function names, cross-sheet references, cycle detection and dependency-based recalculation (one change in a 10,000-cell sheet recalculates in well under 100 ms); number/currency/percent/date formats; XLSX export and import keep formulas.

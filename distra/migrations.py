@@ -102,10 +102,66 @@ def _evrak_registers(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_evrak_flow_evrak ON evrak_flow(evrak_id, id)")
 
 
+def _resmi_yazisma(conn: sqlite3.Connection) -> None:
+    """v4 (#58): official numbers (E/Z/O per unit), incoming/outgoing registers, referrals and deadlines."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS resmi_sayac (
+            ortam TEXT NOT NULL CHECK (ortam IN ('E', 'Z', 'O')),
+            kurum_no TEXT NOT NULL,
+            last_seq INTEGER NOT NULL,
+            PRIMARY KEY (ortam, kurum_no)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS resmi_kayit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            yon TEXT NOT NULL CHECK (yon IN ('gelen', 'giden')),
+            ortam TEXT NOT NULL,
+            kurum_no TEXT NOT NULL,
+            kayit_no INTEGER NOT NULL,
+            sayi TEXT NOT NULL DEFAULT '',
+            evrak_id TEXT,
+            konu TEXT NOT NULL DEFAULT '',
+            karsi_taraf TEXT NOT NULL DEFAULT '',
+            belge_sayisi TEXT NOT NULL DEFAULT '',
+            belge_tarihi TEXT NOT NULL DEFAULT '',
+            ek_sayisi INTEGER NOT NULL DEFAULT 0,
+            gonderim_yolu TEXT NOT NULL DEFAULT '',
+            ivedilik TEXT NOT NULL DEFAULT '',
+            son_tarih TEXT,
+            kisiye_ozel INTEGER NOT NULL DEFAULT 0,
+            kaydeden TEXT NOT NULL,
+            kayit_zamani TEXT NOT NULL,
+            cevap_kayit_id INTEGER,
+            kapandi_at TEXT,
+            UNIQUE (ortam, kurum_no, kayit_no)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_resmi_kayit_yon ON resmi_kayit(yon, kayit_zamani)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS resmi_havale (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kayit_id INTEGER NOT NULL REFERENCES resmi_kayit(id),
+            hedef TEXT NOT NULL,
+            amac TEXT NOT NULL CHECK (amac IN ('geregi', 'bilgi')),
+            not_ TEXT NOT NULL DEFAULT '',
+            havale_eden TEXT NOT NULL,
+            at TEXT NOT NULL
+        )
+        """
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline-v0.7.0", _baseline),
     Migration(2, "schema-migrations-log", _migration_log),
     Migration(3, "evrak-registers", _evrak_registers),
+    Migration(4, "resmi-yazisma", _resmi_yazisma),
 )
 
 SCHEMA_VERSION = MIGRATIONS[-1].version
