@@ -4,6 +4,12 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+### Added (v0.12.0 — official correspondence: carriers, electronic medium, archive)
+- Physical carriers (#60): the envelope face is produced from the letter (top left: header, address, date and number; middle: recipient; top right: ACELE / GÜNLÜDÜR / KİŞİYE ÖZEL in red capitals), drawn as PDF, in the desk view and as a 3D envelope on the desk. Envelope size (DL, C5, C4, bag) is suggested from the page count. A physical document reaches its recipient only through a courier standing in the recipient's room; every hand-over is recorded. A 'kişiye özel' envelope is opened only by its addressee. 'Hizmete özel' documents are not put in envelopes.
+- Electronic medium (#61): letter metadata (sender, recipient, subject, date, number, classification, urgency, references, attachments, file plan code, initial chain), always equal to the page. Verification by code looks the document up and checks its seal. The flow log is a hash chain sealed daily; deleted or changed rows are reported. Viewing a PDF is logged.
+- Archive (#62): file plan with retention periods and final action, CSV import and export; weeding list for files whose retention has run out; transfer from the unit to the institution archive with a hand-over list; destruction only with a commission decision and a signed record, logged; filing into the cabinet folder of the file plan code; search by number, date, subject, recipient, code and full text.
+- Migration 5 (resmi-eortam): verification codes and daily log seals.
+
 ### Added (v0.11.0 — official correspondence)
 - `distra.resmi`: official letters as structured fields; the page (PDF) is always produced from them, so the printed number and date equal the metadata. A4, 1,5 cm margins, Arial-metric 11 pt, sections in the Yönetmelik order; contact block, verification lines and `n/N` page numbers on every page; urgency only on the first page, signature, attachments and distribution only on the last (#56).
 - Rule checker: each finding names its article (md. 10–19, 24, 26); errors block signing (#56).

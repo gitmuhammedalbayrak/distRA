@@ -21,6 +21,8 @@ from .kurallar import blocking, lint
 from .model import INTEGRITY_NOTICE, format_tarih, kisi_bilgisi, load_settings
 from .turler import TURLER
 
+KENDI_IMZALI = ("tutanak", "dilekce", "bilgi_notu")  # signed by their own makers, not by an office
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -45,7 +47,7 @@ def imza_yetkisi(settings: dict[str, Any], actor: str, r: dict[str, Any], *, bug
     who = kisi_bilgisi(settings, actor)
     makam = yetkili_makam(settings, r)
     base = {"ad": who["ad"], "soyad": who["soyad"], "unvan": who["unvan"], "yetki": "", "makam": ""}
-    if makam is None or who["unvan"] == makam:
+    if makam is None or who["unvan"] == makam or r["tur"] in KENDI_IMZALI:
         return base
     today = (bugun or date.today()).isoformat()
     for v in settings.get("vekalet") or []:
@@ -106,10 +108,10 @@ def akis_baslat(
     signer_role = olur_makami if r["tur"] == "olur" else imzaci
     assert signer_role is not None
     imza_yetkisi(settings, signer_role, r)  # refuse a route whose final signer has no authority
-    proposer = kisi_bilgisi(settings, imzaci)
-    r["imzacilar"] = [{**proposer, "yetki": "", "makam": ""}]
-    if r["tur"] != "olur":
-        r["imzacilar"] = [{k: v for k, v in imza_yetkisi(settings, imzaci, r).items()}]
+    if r["tur"] == "olur":
+        r["imzacilar"] = [{**kisi_bilgisi(settings, imzaci), "yetki": "", "makam": ""}]
+    elif not (r["tur"] == "tutanak" and len(r.get("imzacilar") or []) >= 2):  # members' lines stay as written
+        r["imzacilar"] = [dict(imza_yetkisi(settings, imzaci, r))]
     akis.update({"parafcilar": list(parafcilar or []), "koordinasyon": list(koordinasyon or []),
                  "gorus": list(gorus or []), "imzaci": imzaci, "olur_makami": olur_makami, "adimlar": []})
     doc["flow"]["events"].append({"action": "resmi_akis", "actor": actor, "at": _now()})
@@ -182,6 +184,9 @@ def _seal(kernel: DistraKernel, node_id: str, doc: dict[str, Any], signer: str) 
     akis["dogrulama"] = {"kod": f"{value[:4]}-{value[4:8]}".upper(), "value": value, "digest": digest,
                          "signer": signer, "at": at, "notice": INTEGRITY_NOTICE}
     doc["flow"]["locked"] = True
+    from .eortam import kod_kaydet
+
+    kod_kaydet(kernel, akis["dogrulama"]["kod"], node_id)
 
 
 def imzala(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:

@@ -107,11 +107,17 @@ def _flow_view(doc: dict[str, Any]) -> dict[str, Any]:
             "seal": akis.get("dogrulama")}
 
 
-def pdf(kernel: DistraKernel, evrak_id: str, *, nusha: str = "muhatap") -> tuple[bytes, dict[str, Any]]:
-    """PDF of the letter. The recipient copy carries no initials (md. 21)."""
+def pdf(kernel: DistraKernel, evrak_id: str, *, nusha: str = "muhatap", actor: str | None = None
+        ) -> tuple[bytes, dict[str, Any]]:
+    """PDF of the letter. The recipient copy carries no initials (md. 21). Viewing by a person is logged."""
     if nusha not in ("muhatap", "idare"):
         raise PaperValidationError("Nüsha 'muhatap' ya da 'idare' olmalıdır.")
     _, doc = load(kernel, evrak_id)
+    if actor:
+        from ..evrak_flow import _log
+
+        with kernel._tx():  # noqa: SLF001
+            _log(kernel, kernel._get_conn(), evrak_id, "resmi_goruntuleme", actor, nusha)  # noqa: SLF001
     r = effective(doc)
     if r["tur"] == "asli_gibidir":
         _, src = load(kernel, r["ek_alanlar"]["kaynak_evrak_id"])

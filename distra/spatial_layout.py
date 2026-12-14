@@ -48,6 +48,15 @@ DEFAULT_PRIMITIVE_SPECS: dict[str, dict[str, Any]] = {
         "supports_tabletop": False,
         "default_material": "beyaz",
     },
+    "evrak-zarf-resmi": {
+        "model_id": "evrak-zarf-resmi",
+        "width": 0.33,
+        "depth": 0.23,
+        "height": 0.02,
+        "surface": "tabletop",
+        "supports_tabletop": False,
+        "default_material": "beyaz",
+    },
     "evrak-defter-ciltli": {
         "model_id": "evrak-defter-ciltli",
         "width": 0.24,
@@ -488,6 +497,7 @@ def get_room_layout(
                 "depth": float(spec["depth"]),
                 "height": float(spec["height"]),
                 "explicit_placement": has_saved,
+                **({"zarf_yuzu": (ev.metadata or {})["zarf_yuzu"]} if (ev.metadata or {}).get("zarf_yuzu") else {}),
             })
 
     resolved_decor = decor_map if decor_map is not None else load_decor(kernel.root_dir)
@@ -1421,6 +1431,8 @@ def paper_model_id(meta: dict[str, Any]) -> str | None:
     kind = meta.get("doc_kind")
     if kind == "leaf":
         return "evrak-yaprak"
+    if kind == "resmi_zarf":
+        return "evrak-zarf-resmi"
     if kind == "kayit_defteri":
         return "evrak-defter-ciltli"
     if kind in ("notebook", "table_notebook", "book"):
