@@ -69,5 +69,54 @@ class GuiRouteSplitTests(unittest.TestCase):
                 kernel.close()
 
 
+class ModernTerminologyTests(unittest.TestCase):
+    """#30: modern aliases on every input surface, stored values unchanged."""
+
+    def test_aliases_parse_to_canonical_types_and_roles(self) -> None:
+        from distra.ontology import NodeType, OntologyError, Role, parse_node_type, parse_role
+
+        self.assertEqual(parse_node_type("sehir"), NodeType.BEYLIK)
+        self.assertEqual(parse_node_type("BOLGE"), NodeType.ARAZI)
+        self.assertEqual(parse_node_type("yonetim_merkezi"), NodeType.SARAY)
+        self.assertEqual(parse_node_type("belge"), NodeType.EVRAK)
+        self.assertEqual(parse_node_type("oda"), NodeType.ODA)
+        self.assertEqual(parse_role("admin"), Role.EGEMEN)
+        self.assertEqual(parse_role("misafir"), Role.ZIYARETCI)
+        with self.assertRaises(OntologyError):
+            parse_node_type("kale")
+
+    def test_modern_bootstrap_paths_and_governance_transfer(self) -> None:
+        from distra.ontology import NodeType
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            kernel = DistraKernel(Path(tmp), strict_acl=True)
+            try:
+                world = kernel.bootstrap_world(ulke="turkiye", bolge="marmara", sehir="istanbul",
+                                               yonetim_merkezi="valilik", admin="ayse")
+                self.assertEqual(world["beylik"].node_type, NodeType.BEYLIK)  # stored value unchanged
+                self.assertEqual(world["beylik"].owner, "ayse")
+                node = kernel.resolve_path("/ulke:turkiye/bolge:marmara/sehir:istanbul/yonetim_merkezi:valilik")
+                self.assertEqual(node.id, world["saray"].id)
+                moved = kernel.transfer_governance(world["beylik"].id, "mehmet", by_actor="ayse")
+                self.assertEqual(moved.owner, "mehmet")
+            finally:
+                kernel.close()
+
+    def test_cli_accepts_aliases(self) -> None:
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            def run(*a):
+                return subprocess.run([sys.executable, "-m", "distra", "--root", tmp, "--actor", "ayse", "--json", *a],
+                                                        cwd=ROOT, capture_output=True, timeout=60)
+            self.assertEqual(run("init").returncode, 0)
+            proc = run("create", "bina", "kutuphane", "--in", "/turkiye/disk0/sehir:ana-beylik")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            proc = run("grant", "/turkiye/disk0/ana-beylik/kutuphane", "mehmet", "yonetici")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("sahip", proc.stdout.decode("utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

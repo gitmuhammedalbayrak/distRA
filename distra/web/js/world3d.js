@@ -44,7 +44,7 @@ async function render3DTwin() {
   const remoteVisit = data.remote_visit || null;
   statusEl.textContent = remoteVisit && remoteVisit.active
     ? `ZİYARETTE: ${remoteVisit.route_name || "Uzak"} (${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Uzak"})`
-    : `${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Arazi"} (${map.length} yapı)`;
+    : `${data.sovereignty ? data.sovereignty.ulke + " • " + data.sovereignty.arazi : "Bölge"} (${map.length} yapı)`;
   const visitBannerEl = document.getElementById("twin3d-visit-banner");
   const visitLabelEl = document.getElementById("twin3d-visit-label");
   const returnHomeBtn = document.getElementById("twin3d-return-home-btn");
@@ -726,7 +726,7 @@ async function render3DTwin() {
       const lRoad = new THREE.Mesh(new THREE.BoxGeometry(40, 0.06, 16), new THREE.MeshStandardMaterial({ map: roadTex }));
       lRoad.position.set(0, 0.03, bz + 5);
       scene.add(lRoad);
-      const sign = makeLabelSprite("Arazi: " + (b.arazi_name || "köy"), "#4ade80");
+      const sign = makeLabelSprite("Bölge: " + (b.arazi_name || "köy"), "#4ade80");
       sign.position.set(-10, 2.8, bz + 10);
       scene.add(sign);
     }
@@ -1984,7 +1984,7 @@ async function render3DTwin() {
           })
         });
         if (res.mode === "full") {
-          termBadge.textContent = "Saray: Tam Linux Terminali";
+          termBadge.textContent = "Yönetim Merkezi: Tam Linux Terminali";
           termBadge.style.borderColor = "#33d6a6";
           termBadge.style.color = "#33d6a6";
         } else {

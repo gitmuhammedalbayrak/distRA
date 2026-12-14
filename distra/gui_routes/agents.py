@@ -9,7 +9,7 @@ from typing import Any
 from ..gui_common import run_demo_agent
 from ..medicavet_team import MEDICAVET_ROLES, ensure_medicavet_building
 from ..ollama_agent import generate_with_provider, run_ollama_agent
-from ..ontology import Role
+from ..ontology import Role, parse_role
 from ..village import (
     add_room_decor,
     collect_recent_agent_outputs,
@@ -126,7 +126,7 @@ def post_staff(self: Any, ctx: RouteContext) -> None:
     )
     if data.get("scope_path") and data.get("role"):
         target = kernel.resolve_path(data["scope_path"])
-        kernel.grant_access(target.id, staff.name, Role(data["role"]), by_actor="egemen")
+        kernel.grant_access(target.id, staff.name, parse_role(data["role"]), by_actor="egemen")
     self._send_json(200, staff.to_dict())
     return
 

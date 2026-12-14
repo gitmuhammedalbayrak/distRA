@@ -18,7 +18,7 @@ from .medicavet_team import run_medicavet_department
 from .migrations import MigrationError, inspect_world
 from .network import DistraNetClient, DistraNetServer, NetworkError
 from .ollama_agent import OllamaError, run_ollama_agent
-from .ontology import NodeType, OntologyError, Role
+from .ontology import NodeType, OntologyError, node_type_choices, parse_node_type, parse_role, role_choices
 from .runtime import (
     LOG_LEVELS,
     configure_logging,
@@ -686,7 +686,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # create
     cr_p = sub.add_parser("create", help="Yeni mekânsal öğe oluştur")
-    cr_p.add_argument("type", choices=[t.value for t in NodeType if t != NodeType.EVRAK])
+    cr_p.add_argument("type", choices=[c for c in node_type_choices() if parse_node_type(c) != NodeType.EVRAK])
     cr_p.add_argument("name")
     cr_p.add_argument("--in", dest="parent", default=None, help="Üst düğüm yolu")
     cr_p.add_argument("--empty", action="store_true", help="Oda için main masa olmadan boş oda oluştur")
@@ -729,7 +729,7 @@ def build_parser() -> argparse.ArgumentParser:
     gr_p = sub.add_parser("grant", help="Bir düğüm üzerinde aktöre rol/yetki ver")
     gr_p.add_argument("node_path")
     gr_p.add_argument("target_actor")
-    gr_p.add_argument("role", choices=[r.value for r in Role])
+    gr_p.add_argument("role", choices=role_choices())
 
     # audit
     au_p = sub.add_parser("audit", help="Son denetim kayıtlarını listele")
@@ -896,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "create":
-            ntype = NodeType(args.type)
+            ntype = parse_node_type(args.type)
             parent_id = (
                 kernel.resolve_path(args.parent).id
                 if args.parent and args.parent != "/"
@@ -991,7 +991,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "grant":
             node = kernel.resolve_path(args.node_path)
             grant = kernel.grant_access(
-                node.id, args.target_actor, Role(args.role), by_actor=args.actor
+                node.id, args.target_actor, parse_role(args.role), by_actor=args.actor
             )
             if args.json:
                 _print_json(grant.to_dict())

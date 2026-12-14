@@ -7,7 +7,7 @@ from typing import Any
 
 from ..gui_common import _build_world_map, _default_desk_id, _local_actor
 from ..kernel import KernelError
-from ..ontology import NodeType, OntologyError
+from ..ontology import NodeType, OntologyError, parse_node_type
 from ..paper import read_paper_for_actor
 from ..travel import get_travel_state, remote_world_map
 from ..village import DECOR_CATALOG, collect_recent_agent_outputs, load_ai_providers
@@ -113,7 +113,7 @@ def post_create(self: Any, ctx: RouteContext) -> None:
     data = ctx.data
     kernel = ctx.kernel
     node = kernel.create_node(
-        NodeType(data["node_type"]),
+        parse_node_type(data["node_type"]),
         data["name"],
         owner=data.get("actor", "egemen"),
         parent_id=data.get("parent_id"),
