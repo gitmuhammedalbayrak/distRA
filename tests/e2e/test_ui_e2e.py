@@ -110,12 +110,12 @@ class BrowserEndToEnd(unittest.TestCase):
         page = self.ctx.new_page()
         page.on("pageerror", lambda exc: self.errors.append(f"{base}: {exc}"))
         page.goto(base + "/")
-        page.wait_for_selector("#tab-3d-btn")
+        page.wait_for_selector("#view-cycle-btn")
         return page
 
     def enter_3d(self, page: Page) -> None:
         page.evaluate("window.__distraScene = undefined")
-        page.click("#tab-3d-btn")
+        page.click("#view-cycle-btn")  # 2B -> 3B
         wait_until(lambda: page.evaluate("!!(window.__distraScene && window.__distraScene.frames > 3)"),
                    "the 3D scene to draw frames")
 
@@ -150,6 +150,26 @@ class BrowserEndToEnd(unittest.TestCase):
         self.assertTrue(canvas.is_visible())
         box = canvas.bounding_box()
         self.assertTrue(box and box["width"] > 300 and box["height"] > 200, box)
+        self.assert_no_page_errors()
+
+    def test_one_camera_button_cycles_views(self) -> None:
+        """#29: three clicks go 2B -> 3B -> top-down -> 2B; the label says where you are and what is next."""
+        page = self.open_page(self.a)
+        btn = page.locator("#view-cycle-btn")
+        self.assertIn("Sonraki: 3B", btn.get_attribute("aria-label") or "")
+        self.assertFalse(page.locator("#tab-3d-btn").is_visible())
+        self.enter_3d(page)
+        self.assertIn("Görünüm: 3B", btn.get_attribute("aria-label") or "")
+        frames = page.evaluate("window.__distraScene.frames")
+        btn.focus()
+        page.keyboard.press("Enter")  # keyboard works too
+        wait_until(lambda: page.evaluate("window.__distraTwinView.camMode") == "topdown", "top-down view")
+        self.assertIn("Sonraki: 2B", btn.get_attribute("aria-label") or "")
+        # same scene, not rebuilt: frames keep counting on the same inspection object
+        wait_until(lambda: page.evaluate("window.__distraScene.frames") > frames, "the scene to keep drawing")
+        btn.click()
+        wait_until(lambda: page.locator("#spaces-view").is_visible(), "the 2B desktop")
+        self.assertIn("Görünüm: 2B", btn.get_attribute("aria-label") or "")
         self.assert_no_page_errors()
 
     def test_travel_see_each_other_and_return(self) -> None:

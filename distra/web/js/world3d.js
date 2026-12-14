@@ -819,9 +819,11 @@ async function render3DTwin() {
     if (hudEditCancel) hudEditCancel.style.display = editMode ? "inline-block" : "none";
   }
 
+  window.__distraSetCamMode = (mode) => setCamMode(mode);
   function setCamMode(mode) {
     camMode = mode;
     savedView.camMode = mode;
+    if (typeof window.updateViewCycleButton === "function") window.updateViewCycleButton();
     const isFps = mode === "fps";
     const isTop = mode === "topdown";
     avatarGroup.visible = !isFps;

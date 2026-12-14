@@ -422,7 +422,43 @@ function switchTab(tab) {
     sp.style.display = "block";
     b1.style.borderColor = "var(--accent)"; b1.style.color = "var(--accent)";
   }
+  document.body.classList.toggle("view-3d", tab === "3d");
+  if (typeof updateViewCycleButton === "function") updateViewCycleButton();
 }
+// One camera button cycles 2B -> 3B -> top-down -> 2B (#29). The view changes; positions and layouts do not.
+const VIEW_NAMES = { "2b": "2B masaüstü", "3b": "3B", "tepe": "tepeden" };
+const VIEW_NEXT = { "2b": "3b", "3b": "tepe", "tepe": "2b" };
+function currentView() {
+  const d3 = document.getElementById("twin3d-view");
+  if (!d3 || d3.style.display === "none") return "2b";
+  return (window.__distraTwinView && window.__distraTwinView.camMode === "topdown") ? "tepe" : "3b";
+}
+function updateViewCycleButton() {
+  const btn = document.getElementById("view-cycle-btn");
+  if (!btn) return;
+  const now = currentView();
+  const label = `Görünüm: ${VIEW_NAMES[now]}. Sonraki: ${VIEW_NAMES[VIEW_NEXT[now]]}`;
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  document.getElementById("view-cycle-badge").textContent = { "2b": "2B", "3b": "3B", "tepe": "⬒" }[now];
+}
+window.updateViewCycleButton = updateViewCycleButton;
+function cycleView() {
+  const next = VIEW_NEXT[currentView()];
+  window.__distraTwinView = window.__distraTwinView || {};
+  if (next === "3b") {
+    window.__distraTwinView.camMode = "fps";
+    switchTab("3d");
+  } else if (next === "tepe") {
+    if (typeof window.__distraSetCamMode === "function") window.__distraSetCamMode("topdown");
+    else window.__distraTwinView.camMode = "topdown";
+  } else {
+    window.__distraTwinView.camMode = "fps";
+    switchTab("spaces");
+  }
+  updateViewCycleButton();
+}
+document.getElementById("view-cycle-btn").onclick = cycleView;
 document.getElementById("tab-spaces-btn").onclick = () => switchTab("spaces");
 document.getElementById("tab-3d-btn").onclick = () => switchTab("3d");
 document.getElementById("tab-staff-btn").onclick = () => switchTab("staff");
