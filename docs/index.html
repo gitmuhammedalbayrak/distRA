@@ -1,403 +1,275 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>distRA: Mekânsal Ontolojiye Sahip Kiosk-Modlu Linux Dağıtımı ve Çoklu-Ajan Sistemi</title>
-  <meta name="description" content="distRA Linux Dağıtımı teknik raporu: kendi kendini kapsamayan mekânsal ontoloji, kiosk-modlu 3D/WebXR masaüstü, iki kademeli yetki terminali ve termal yönetişimli yapay zekâ ajan mimarisi." />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="distRA: Mekânsal Ontolojiye Sahip Kiosk-Modlu Linux Dağıtımı ve Çoklu-Ajan Sistemi" />
-  <meta property="og:description" content="Kendi kendini kapsamayan 10 katmanlı mekânsal ontoloji, Saray/oda iki kademeli terminal ve termal korumalı yerel AI ajanlarına sahip kiosk-modlu Linux dağıtımı." />
-  <meta property="og:url" content="https://gitmuhammedalbayrak.github.io/distRA/" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>distRA — a spatial operating system for people and AI agents</title>
+  <meta name="description" content="distRA turns files into rooms, desks and paper. People and AI agents work side by side in a 3D world that spans computers. Pure Python, open source." />
   <style>
     :root {
-      --paper: #fcfbf8;
-      --surface: #f4f2ec;
-      --ink: #18181b;
-      --muted: #52525b;
-      --rule: #e4e2da;
-      --accent: #1e40af;
-      --code-bg: #f3f4f6;
-      --serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
-      --sans: 'Inter', system-ui, -apple-system, sans-serif;
-      --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      --bg: #0f1419; --panel: #161d25; --line: #263241; --ink: #e6edf3; --muted: #9fb0c2;
+      --accent: #4fb3a9; --accent-2: #e0a458; --paper: #f6f1e6; --paper-ink: #2b2b2b;
     }
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      background: var(--paper);
-      color: var(--ink);
-      font-family: var(--serif);
-      font-size: 18px;
-      line-height: 1.72;
-      -webkit-font-smoothing: antialiased;
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    a { color: var(--accent); }
+    code { font: 0.92em ui-monospace, "Cascadia Code", Consolas, monospace; background: #0b1016; padding: 1px 5px; border-radius: 4px; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+    header.top { position: sticky; top: 0; z-index: 5; background: rgba(15, 20, 25, 0.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+    header.top .wrap { display: flex; align-items: center; gap: 20px; height: 60px; }
+    .brand { font-weight: 700; font-size: 20px; letter-spacing: 0.3px; color: var(--ink); text-decoration: none; }
+    .brand span { color: var(--accent); }
+    nav.links { display: flex; gap: 18px; margin-left: auto; font-size: 14px; }
+    nav.links a { color: var(--muted); text-decoration: none; }
+    nav.links a:hover { color: var(--ink); }
+    .lang { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .lang button { background: transparent; color: var(--muted); border: 0; padding: 6px 10px; cursor: pointer; font: inherit; font-size: 13px; }
+    .lang button[aria-pressed="true"] { background: var(--accent); color: #062421; font-weight: 600; }
+    .hero { padding: 72px 0 40px; display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 40px; align-items: center; }
+    .hero h1 { font-size: clamp(32px, 4.4vw, 52px); line-height: 1.1; margin: 0 0 18px; }
+    .hero p.lead { font-size: 19px; color: var(--muted); margin: 0 0 26px; }
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+    .btn { display: inline-block; padding: 11px 18px; border-radius: 9px; text-decoration: none; font-weight: 600; font-size: 15px; }
+    .btn.primary { background: var(--accent); color: #062421; }
+    .btn.ghost { border: 1px solid var(--line); color: var(--ink); }
+    .badge { display: inline-block; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; margin-bottom: 18px; }
+    .install { margin-top: 22px; background: #0b1016; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; font: 14px/1.7 ui-monospace, Consolas, monospace; color: #c9d6e2; overflow-x: auto; white-space: pre; }
+    section { padding: 56px 0; border-top: 1px solid var(--line); }
+    section h2 { font-size: 30px; margin: 0 0 8px; }
+    section p.sub { color: var(--muted); margin: 0 0 30px; max-width: 760px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+    .card h3 { margin: 0 0 8px; font-size: 18px; }
+    .card p { margin: 0; color: var(--muted); font-size: 15px; }
+    .card .icon { font-size: 26px; margin-bottom: 10px; display: block; }
+    .card .tag { display: inline-block; margin-top: 12px; font-size: 12px; color: var(--accent-2); }
+    .diagram { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+    .diagram svg { width: 100%; height: auto; display: block; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+    .paper { background: var(--paper); color: var(--paper-ink); border-radius: 4px; padding: 22px 26px; box-shadow: 0 10px 30px rgba(0,0,0,0.35); font: 14px/1.55 Georgia, "Times New Roman", serif; transform: rotate(-0.6deg); }
+    .paper .hdr { text-align: center; font-weight: 700; }
+    .paper .row { display: flex; justify-content: space-between; margin: 12px 0; font-size: 13px; }
+    .paper .seal { margin-top: 16px; font-size: 11px; color: #555; border-top: 1px solid #ccc; padding-top: 8px; }
+    table.cmp { width: 100%; border-collapse: collapse; font-size: 15px; }
+    table.cmp th, table.cmp td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    table.cmp th { color: var(--muted); font-weight: 600; }
+    .note { font-size: 14px; color: var(--muted); border-left: 3px solid var(--accent-2); padding: 6px 14px; margin-top: 22px; }
+    footer { border-top: 1px solid var(--line); padding: 34px 0 50px; color: var(--muted); font-size: 14px; }
+    footer .wrap { display: flex; flex-wrap: wrap; gap: 18px; justify-content: space-between; }
+    [data-tr] { }
+    @media (max-width: 900px) {
+      .hero, .two { grid-template-columns: 1fr; }
+      .grid { grid-template-columns: 1fr 1fr; }
+      nav.links { display: none; }
     }
-    a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(30, 64, 175, 0.25); }
-    a:hover { border-bottom-color: var(--accent); }
-
-    /* Top scholarly bar */
-    .topbar {
-      border-bottom: 1px solid var(--rule);
-      background: rgba(252, 251, 248, 0.94);
-      position: sticky; top: 0; z-index: 40;
-      backdrop-filter: blur(8px);
-    }
-    .topbar-inner {
-      max-width: 980px; margin: 0 auto; padding: 11px 24px;
-      display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
-      font-family: var(--sans); font-size: 13px; color: var(--muted);
-    }
-    .topbar-title { font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
-    .topbar-nav { display: flex; gap: 18px; flex-wrap: wrap; }
-    .topbar-nav a { color: var(--muted); border-bottom: none; }
-    .topbar-nav a:hover { color: var(--ink); }
-
-    /* Layout */
-    .page { max-width: 820px; margin: 0 auto; padding: 52px 24px 84px; }
-
-    /* Paper Header */
-    .paper-meta {
-      font-family: var(--sans); font-size: 12.5px; text-transform: uppercase;
-      letter-spacing: 0.08em; color: var(--muted); margin-bottom: 12px;
-    }
-    h1 {
-      font-size: clamp(28px, 4.2vw, 40px); line-height: 1.18; font-weight: 700;
-      letter-spacing: -0.02em; margin: 0 0 18px;
-    }
-    .authors {
-      font-family: var(--sans); font-size: 14.5px; color: var(--muted);
-      margin-bottom: 22px; line-height: 1.6;
-    }
-    .authors strong { color: var(--ink); font-weight: 600; }
-    .artifact-links {
-      display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 34px;
-      font-family: var(--sans); font-size: 13px;
-    }
-    .artifact-links a {
-      padding: 5px 12px; border: 1px solid var(--rule); border-radius: 5px;
-      background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--rule);
-    }
-    .artifact-links a:hover { border-color: var(--ink); }
-
-    /* Abstract */
-    .abstract {
-      border-top: 1.5px solid var(--ink);
-      border-bottom: 1px solid var(--rule);
-      padding: 20px 0 22px;
-      margin-bottom: 40px;
-      font-size: 17px;
-    }
-    .abstract-label {
-      font-family: var(--sans); font-size: 12px; font-weight: 600;
-      text-transform: uppercase; letter-spacing: 0.09em; color: var(--ink);
-      display: block; margin-bottom: 8px;
-    }
-
-    /* Sections */
-    h2 {
-      font-size: 24px; font-weight: 700; margin: 44px 0 14px;
-      padding-bottom: 6px; border-bottom: 1px solid var(--rule);
-      letter-spacing: -0.015em;
-    }
-    h3 { font-size: 19px; font-weight: 600; margin: 28px 0 10px; }
-    p { margin: 0 0 16px; text-align: justify; hyphens: auto; }
-
-    /* Formal Definition / Theorem Boxes */
-    .formal {
-      margin: 24px 0; padding: 16px 20px;
-      background: var(--surface); border-left: 3px solid var(--ink);
-      font-size: 16px;
-    }
-    .formal-title {
-      font-family: var(--sans); font-size: 12px; font-weight: 600;
-      text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink);
-      margin-bottom: 6px;
-    }
-    code {
-      font-family: var(--mono); font-size: 0.84em; background: var(--code-bg);
-      padding: 1.5px 5px; border-radius: 3px;
-    }
-    pre {
-      font-family: var(--mono); font-size: 13px; line-height: 1.55;
-      background: #f6f6f3; border: 1px solid var(--rule); border-radius: 4px;
-      padding: 14px 16px; overflow-x: auto; margin: 18px 0; color: #1f2937;
-    }
-
-    /* Figures & Tables */
-    figure {
-      margin: 28px 0; padding: 18px; border: 1px solid var(--rule);
-      background: #ffffff; border-radius: 4px;
-    }
-    figcaption {
-      font-family: var(--sans); font-size: 13px; color: var(--muted);
-      margin-top: 12px; line-height: 1.5;
-    }
-    table {
-      width: 100%; border-collapse: collapse; margin: 22px 0;
-      font-family: var(--sans); font-size: 13.5px;
-    }
-    th, td {
-      text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule);
-      vertical-align: top;
-    }
-    th {
-      border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink);
-      font-weight: 600; color: var(--ink);
-    }
-
-    /* Interactive Formal Inspector (Subtle, Academic) */
-    .inspector-bar {
-      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;
-      font-family: var(--sans);
-    }
-    .onto-btn {
-      font-family: var(--mono); font-size: 12px; padding: 4px 10px;
-      border: 1px solid var(--rule); background: var(--surface); color: var(--ink);
-      border-radius: 3px; cursor: pointer;
-    }
-    .onto-btn.active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-    .onto-panel {
-      font-family: var(--sans); font-size: 14px; padding: 12px 14px;
-      border: 1px solid var(--rule); background: var(--paper); line-height: 1.55;
-    }
-
-    /* References */
-    .refs { font-size: 15px; padding-left: 22px; }
-    .refs li { margin-bottom: 10px; }
-
-    footer {
-      border-top: 1px solid var(--rule); margin-top: 56px; padding-top: 22px;
-      font-family: var(--sans); font-size: 12.5px; color: var(--muted);
-      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
-    }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
-  <div class="topbar">
-    <div class="topbar-inner">
-      <span class="topbar-title">distRA Technical Monograph &middot; v0.7.0</span>
-      <nav class="topbar-nav">
-        <a href="#motivation">1. Felsefe</a>
-        <a href="#ontology">2. Ontoloji</a>
-        <a href="#capability">3. Yetki Modeli</a>
-        <a href="#agents">4. Ajanlar &amp; Termal</a>
-        <a href="#evaluation">5. Linux Distrosu</a>
-        <a href="#related">6. İlişkili Çalışmalar</a>
-        <a href="ARCHITECTURE.tr.md">Tam Mimari</a>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="#">dist<span>RA</span></a>
+      <nav class="links">
+        <a href="#how" data-en="How it works" data-tr="Nasıl çalışır">How it works</a>
+        <a href="#features" data-en="Features" data-tr="Özellikler">Features</a>
+        <a href="#documents" data-en="Documents" data-tr="Evrak">Documents</a>
+        <a href="#start" data-en="Get started" data-tr="Başlangıç">Get started</a>
+        <a href="paper.html" data-en="Technical report" data-tr="Teknik rapor">Technical report</a>
       </nav>
+      <div class="lang" role="group" aria-label="Language">
+        <button type="button" data-set-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="tr" aria-pressed="false">TR</button>
+      </div>
     </div>
-  </div>
+  </header>
 
-  <main class="page">
-    <div class="paper-meta">Sistem Mimarisi ve Linux Dağıtımı Teknik Raporu &bull; Aralık 2026 &bull; Sürüm 0.7.0</div>
-    <h1>distRA: Kendi Kendini Kapsamayan Mekânsal Ontolojiye Sahip Kiosk-Modlu Linux Dağıtımı ve Çoklu-Ajan Sistemi</h1>
-    <div class="authors">
-      <strong>Muhammed Albayrak</strong> &middot; distRA Systems Project<br/>
-      Depo: <a href="https://github.com/gitmuhammedalbayrak/distRA" target="_blank" rel="noopener">github.com/gitmuhammedalbayrak/distRA</a>
+  <main>
+    <div class="wrap hero">
+      <div>
+        <span class="badge" data-en="Open source · Pure Python · Latest release 0.7.0" data-tr="Açık kaynak · Saf Python · Son sürüm 0.7.0">Open source · Pure Python · Latest release 0.7.0</span>
+        <h1 data-en="Your files live in rooms. Your agents work at desks." data-tr="Dosyalarınız odalarda yaşar. Ajanlarınız masalarda çalışır.">Your files live in rooms. Your agents work at desks.</h1>
+        <p class="lead" data-en="distRA is a spatial operating system: instead of nested folders you get countries, cities, buildings, rooms, desks and paper. People and AI agents share the same rooms, follow the same rules, and can travel between computers."
+           data-tr="distRA mekânsal bir işletim sistemidir: iç içe klasörler yerine ülkeler, şehirler, binalar, odalar, masalar ve kâğıtlar vardır. İnsanlar ve yapay zekâ ajanları aynı odaları paylaşır, aynı kurallara uyar ve bilgisayarlar arasında seyahat edebilir.">distRA is a spatial operating system: instead of nested folders you get countries, cities, buildings, rooms, desks and paper. People and AI agents share the same rooms, follow the same rules, and can travel between computers.</p>
+        <div class="cta">
+          <a class="btn primary" href="#start" data-en="Get started" data-tr="Hemen başla">Get started</a>
+          <a class="btn ghost" href="https://github.com/gitmuhammedalbayrak/distRA">GitHub</a>
+          <a class="btn ghost" href="paper.html" data-en="Read the technical report" data-tr="Teknik raporu oku">Read the technical report</a>
+        </div>
+      </div>
+      <div class="diagram" aria-label="distRA world diagram">
+        <svg viewBox="0 0 420 330" role="img">
+          <title>Country, city, building, room, desk, document</title>
+          <defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4fb3a9"/></marker></defs>
+          <rect x="10" y="10" width="400" height="310" rx="14" fill="#0f1419" stroke="#263241"/>
+          <text x="26" y="36" fill="#9fb0c2" font-size="13" data-en="Country · one computer's world" data-tr="Ülke · bir bilgisayarın dünyası">Country · one computer's world</text>
+          <rect x="26" y="48" width="368" height="258" rx="10" fill="#131a22" stroke="#263241"/>
+          <text x="40" y="72" fill="#9fb0c2" font-size="13" data-en="City · administered by its admin" data-tr="Şehir · yöneticisinin yetkisinde">City · administered by its admin</text>
+          <rect x="40" y="84" width="200" height="206" rx="8" fill="#18212b" stroke="#2f3d4d"/>
+          <text x="54" y="106" fill="#e6edf3" font-size="13" data-en="Building" data-tr="Bina">Building</text>
+          <rect x="54" y="116" width="172" height="160" rx="6" fill="#1d2833" stroke="#35475a"/>
+          <text x="66" y="136" fill="#e6edf3" font-size="12" data-en="Room = session" data-tr="Oda = oturum">Room = session</text>
+          <rect x="66" y="146" width="70" height="44" rx="4" fill="#6b4f3a"/>
+          <text x="74" y="172" fill="#f6f1e6" font-size="11" data-en="Desk" data-tr="Masa">Desk</text>
+          <rect x="146" y="146" width="66" height="74" rx="4" fill="#4d5b69"/>
+          <text x="152" y="172" fill="#f6f1e6" font-size="11" data-en="Cabinet" data-tr="Dolap">Cabinet</text>
+          <rect x="80" y="200" width="34" height="44" fill="#f6f1e6" transform="rotate(-6 97 222)"/>
+          <rect x="88" y="204" width="34" height="44" fill="#fbf8f1" transform="rotate(4 105 226)"/>
+          <text x="70" y="266" fill="#9fb0c2" font-size="11" data-en="Paper documents" data-tr="Kâğıt evrak">Paper documents</text>
+          <circle cx="180" cy="248" r="9" fill="#e0a458"/><text x="194" y="252" fill="#9fb0c2" font-size="11" data-en="person" data-tr="insan">person</text>
+          <circle cx="180" cy="268" r="9" fill="#4fb3a9"/><text x="194" y="272" fill="#9fb0c2" font-size="11" data-en="AI agent" data-tr="YZ ajanı">AI agent</text>
+          <rect x="262" y="84" width="118" height="92" rx="8" fill="#18212b" stroke="#2f3d4d"/>
+          <text x="274" y="106" fill="#e6edf3" font-size="12" data-en="Public library" data-tr="Halk kütüphanesi">Public library</text>
+          <text x="274" y="126" fill="#9fb0c2" font-size="11" data-en="visitors welcome" data-tr="ziyaretçiye açık">visitors welcome</text>
+          <rect x="262" y="198" width="118" height="92" rx="8" fill="#18212b" stroke="#2f3d4d" stroke-dasharray="4 3"/>
+          <text x="274" y="220" fill="#e6edf3" font-size="12" data-en="Another computer" data-tr="Başka bilgisayar">Another computer</text>
+          <text x="274" y="240" fill="#9fb0c2" font-size="11" data-en="travel via /api/v1" data-tr="/api/v1 ile seyahat">travel via /api/v1</text>
+          <path d="M226 230 C 245 230, 245 244, 260 244" stroke="#4fb3a9" stroke-width="2" fill="none" marker-end="url(#arr)"/>
+        </svg>
+      </div>
     </div>
 
-    <div class="artifact-links">
-      <a href="https://github.com/gitmuhammedalbayrak/distRA/releases/tag/v0.7.0" target="_blank" rel="noopener">[Artifact] Canlı Linux ISO (v0.7.0)</a>
-      <a href="ARCHITECTURE.tr.md">[Doküman] Mimari Spesifikasyon (TR)</a>
-      <a href="ARCHITECTURE.md">[Paper] Architecture (EN)</a>
-      <a href="PROMPT_ENGINEERING.md">[Not] Küçük Yerel Modeller İçin Bağlam Mühendisliği</a>
-    </div>
+    <section id="how">
+      <div class="wrap">
+        <h2 data-en="How it works" data-tr="Nasıl çalışır">How it works</h2>
+        <p class="sub" data-en="Every file has a place, and every place has an owner. Permissions follow the building you are in, so the rules are something you can see."
+           data-tr="Her dosyanın bir yeri, her yerin bir sahibi vardır. Yetkiler içinde bulunduğunuz binayı izler; kurallar gözle görülür.">Every file has a place, and every place has an owner. Permissions follow the building you are in, so the rules are something you can see.</p>
+        <table class="cmp">
+          <thead><tr><th data-en="distRA" data-tr="distRA">distRA</th><th data-en="What it means" data-tr="Anlamı">What it means</th></tr></thead>
+          <tbody>
+            <tr><td data-en="Country → land" data-tr="Ülke → arazi">Country → land</td><td data-en="One computer and its disks" data-tr="Bir bilgisayar ve diskleri">One computer and its disks</td></tr>
+            <tr><td data-en="City (beylik)" data-tr="Şehir (beylik)">City (beylik)</td><td data-en="Administrative root, run by its admin" data-tr="Yönetim kökü; yöneticisi yönetir">Administrative root, run by its admin</td></tr>
+            <tr><td data-en="Palace / building" data-tr="Saray / bina">Palace / building</td><td data-en="A user's home; floors are work areas" data-tr="Kullanıcının evi; katlar çalışma alanıdır">A user's home; floors are work areas</td></tr>
+            <tr><td data-en="Room" data-tr="Oda">Room</td><td data-en="A session: who is here can see and work together" data-tr="Oturum: buradakiler birbirini görür, birlikte çalışır">A session: who is here can see and work together</td></tr>
+            <tr><td data-en="Desk, cabinet, folder" data-tr="Masa, dolap, klasör">Desk, cabinet, folder</td><td data-en="Where documents rest; owned by people" data-tr="Evrakın durduğu yer; kişilere aittir">Where documents rest; owned by people</td></tr>
+            <tr><td data-en="Document (evrak)" data-tr="Evrak">Document (evrak)</td><td data-en="A file that behaves like paper: pages, signatures, binding" data-tr="Kâğıt gibi davranan dosya: sayfa, imza, ciltleme">A file that behaves like paper: pages, signatures, binding</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
-    <div class="abstract">
-      <span class="abstract-label">Öz (Abstract)</span>
-      Geleneksel POSIX ve hiyerarşik dosya sistemleri, 1970'lerin teletayp soyutlamalarından miras kalan sınırsız iç içe dizin (<code>folder-in-folder</code>) yapısına dayanır. Bu soyutlama hem insan bilişi açısından mekânsal yönelim kaybına yol açmakta, hem de otonom yapay zekâ ajanları için sınırları belirsiz bir yetki ve bağlam alanı üretmektedir. Bu çalışmada, doğrudan kiosk-modlu 3D/WebXR mekânsal kabuğa önyüklenen bağımsız bir <strong>Linux dağıtımı</strong> olan <strong>distRA</strong> sunulmaktadır: (i) hiçbir varlığın kendi türünü kapsayamadığı katı 10 katmanlı bir <em>mekânsal ontoloji</em>, (ii) fiziksel konumla belirlenen iki kademeli bir <em>yetki ve terminal modeli</em> (<code>Saray</code> içi tam Linux kabuğu vs. çalışma odası içi kısıtlı mekânsal kabuk) ve (iii) donanım sıcaklık eşiklerini kapalı döngüde gözeten <em>temsili çoklu-ajan yürütme katmanı</em>. Sistem; önyüklenebilir canlı Linux ISO imajı (<code>distra-os.iso</code>), Fedora tabanlı QEMU/Boxes ve Podman görüntüleri, sıfır dış bağımlılıklı Python çekirdeği ve MCP sunucusu olarak doğrulanmıştır.
-    </div>
+    <section id="features">
+      <div class="wrap">
+        <h2 data-en="What you can do" data-tr="Neler yapabilirsiniz">What you can do</h2>
+        <p class="sub" data-en="One kernel, many ways in: a 3D world, a desk view, a shell, an MCP server for agents and a federation API."
+           data-tr="Tek çekirdek, birçok giriş: 3B dünya, masa görünümü, kabuk, ajanlar için MCP sunucusu ve federasyon API'si.">One kernel, many ways in: a 3D world, a desk view, a shell, an MCP server for agents and a federation API.</p>
+        <div class="grid">
+          <div class="card"><span class="icon">🏠</span><h3 data-en="3D world editor" data-tr="3B dünya düzenleyici">3D world editor</h3>
+            <p data-en="Walk through your buildings, place and move furniture from a catalogue, and see who is in each room." data-tr="Binalarınızda dolaşın, katalogdan eşya yerleştirip taşıyın, hangi odada kim var görün.">Walk through your buildings, place and move furniture from a catalogue, and see who is in each room.</p></div>
+          <div class="card"><span class="icon">📌</span><h3 data-en="Room board" data-tr="Oda panosu">Room board</h3>
+            <p data-en="A resizable wall board where people and agents post notes, tasks and decisions for the room." data-tr="İnsanların ve ajanların not, görev ve karar astığı, boyutu ayarlanabilen duvar panosu.">A resizable wall board where people and agents post notes, tasks and decisions for the room.</p></div>
+          <div class="card"><span class="icon">📓</span><h3 data-en="Paper notebooks" data-tr="Kâğıt defterler">Paper notebooks</h3>
+            <p data-en="Documents with pages, margins and binding: notebooks, sheets, workbooks with formulas, letters, minutes and petitions." data-tr="Sayfası, kenar boşluğu ve cildi olan evrak: defter, yaprak, formüllü çalışma kâğıdı, mektup, tutanak, dilekçe.">Documents with pages, margins and binding: notebooks, sheets, workbooks with formulas, letters, minutes and petitions.</p></div>
+          <div class="card"><span class="icon">🧳</span><h3 data-en="Travel between computers" data-tr="Bilgisayarlar arası seyahat">Travel between computers</h3>
+            <p data-en="Visit another distRA world as a guest. You arrive in its entry room, others see you, and you can use a remote desk terminal with limited rights." data-tr="Başka bir distRA dünyasını misafir olarak ziyaret edin. Giriş odasına varırsınız, sizi görürler, uzak masada sınırlı yetkili terminal kullanırsınız.">Visit another distRA world as a guest. You arrive in its entry room, others see you, and you can use a remote desk terminal with limited rights.</p></div>
+          <div class="card"><span class="icon">🤖</span><h3 data-en="AI agents as colleagues" data-tr="İş arkadaşı YZ ajanları">AI agents as colleagues</h3>
+            <p data-en="Agents join rooms through MCP or a local model, follow the same permissions as people and leave an audit trail." data-tr="Ajanlar MCP ya da yerel modelle odalara katılır, insanlarla aynı yetkilere uyar ve denetim izi bırakır.">Agents join rooms through MCP or a local model, follow the same permissions as people and leave an audit trail.</p></div>
+          <div class="card"><span class="icon">☸️</span><h3 data-en="Rancher / Kubernetes" data-tr="Rancher / Kubernetes">Rancher / Kubernetes</h3>
+            <p data-en="A container image and a two-city Kubernetes example: two worlds on one cluster, visiting each other." data-tr="Konteyner imajı ve iki şehirli Kubernetes örneği: tek kümede iki dünya, birbirini ziyaret eder.">A container image and a two-city Kubernetes example: two worlds on one cluster, visiting each other.</p>
+            <a class="tag" href="https://github.com/gitmuhammedalbayrak/distRA/tree/main/deploy/rancher">deploy/rancher →</a></div>
+        </div>
+      </div>
+    </section>
 
-    <h2 id="motivation">1. Giriş ve Epistemolojik Motivasyon</h2>
-    <p>
-      Modern işletim sistemleri, bilgiyi saklarken insan belleğinin doğasına aykırı bir varsayımla hareket eder: her şey sınırsız derinlikte birbirinin içine yerleştirilebilen soyut "dizin" düğümleridir. Oysa insan zihni bilgiyi <em>yerler, odalar, masalar ve fiziksel sınırlar</em> üzerinden örgütler (loci yöntemi). Bir mühendisin zihninde "arşiv odasındaki mavi dolabın içindeki proje dosyası" somut bir adrestir; buna karşın <code>/var/lib/app/data/v2/tmp/old/</code> gibi bir yol, anlamsal sınırlarını kaybetmiş derin bir ağaçtır.
-    </p>
-    <p>
-      Büyük dil modellerinin (LLM) işletim sistemine aktör olarak girmesiyle bu sorun derinleşmiştir. Geleneksel bir kabukta çalışan ajan, dosya sisteminin neresinin kendisine ait olduğunu, hangi dizinde kalıcı artifact bırakması gerektiğini ve hangi sınırların dışına çıkamayacağını yapısal olarak bilemez; sonuç olarak <code>/tmp</code> içinde sahipsiz dosyalar üretir veya yanlış dizinleri değiştirir.
-    </p>
-    <p>
-      <strong>distRA'nın temel tezi</strong> şudur: <em>Dosya sistemi yalnızca depolama katmanı değil, hem insan hem yapay zekâ aktörleri için ortak bir mekânsal sözleşme olmalıdır.</em> Bu sözleşme iki ilkeye dayanır: (1) kapsama ilişkisi katı bir kısmi sıralamadır ve kendi türünü kapsamak yasaktır; (2) çalışma ortamı ile yetki sınırı, aktörün bulunduğu mekânsal düğümden türetilir.
-    </p>
+    <section id="documents">
+      <div class="wrap two">
+        <div>
+          <h2 data-en="Documents that move like paper" data-tr="Kâğıt gibi dolaşan evrak">Documents that move like paper</h2>
+          <p class="sub" data-en="A document is drafted at a desk, initialled, signed, numbered and sealed. Envelopes are carried by a courier who has to walk into the recipient's room; nothing teleports. Every step is written to a sealed log."
+             data-tr="Evrak masada hazırlanır, paraflanır, imzalanır, sayı alır ve mühürlenir. Zarfı, muhatabın odasına yürüyen kurye taşır; hiçbir şey ışınlanmaz. Her adım mühürlü günlüğe yazılır.">A document is drafted at a desk, initialled, signed, numbered and sealed. Envelopes are carried by a courier who has to walk into the recipient's room; nothing teleports. Every step is written to a sealed log.</p>
+          <div class="grid" style="grid-template-columns: 1fr 1fr;">
+            <div class="card"><h3 data-en="Official correspondence" data-tr="Resmî yazışma">Official correspondence</h3>
+              <p data-en="A digital twin of Turkish official letter rules: layout, 11 document types, registers, approval chains, envelopes, file plan and archive." data-tr="Resmî yazışma kurallarının dijital ikizi: sayfa düzeni, 11 belge türü, kayıt defterleri, onay zinciri, zarf, dosya planı ve arşiv.">A digital twin of Turkish official letter rules: layout, 11 document types, registers, approval chains, envelopes, file plan and archive.</p></div>
+            <div class="card"><h3 data-en="Export" data-tr="Dışa aktarma">Export</h3>
+              <p data-en="Letters and documents render to PDF and DOCX with the standard library only; no extra packages." data-tr="Yazı ve belgeler yalnızca standart kütüphaneyle PDF ve DOCX olarak çıkar; ek paket gerekmez.">Letters and documents render to PDF and DOCX with the standard library only; no extra packages.</p></div>
+          </div>
+          <p class="note" data-en="Honesty note: distRA's seal is an internal integrity mark. It is not a qualified electronic signature, and its verification codes never imitate e-Devlet or any real government system."
+             data-tr="Dürüstlük notu: distRA mührü bir iç bütünlük işaretidir. Nitelikli elektronik imza değildir; doğrulama kodları e-Devlet'i ya da gerçek bir devlet sistemini taklit etmez.">Honesty note: distRA's seal is an internal integrity mark. It is not a qualified electronic signature, and its verification codes never imitate e-Devlet or any real government system.</p>
+        </div>
+        <div class="paper" aria-label="Example letter">
+          <div class="hdr">ÖRNEK KURUMU GENEL MÜDÜRLÜĞÜ<br><span style="font-weight:400">Bilgi İşlem Dairesi Başkanlığı</span></div>
+          <div class="row"><span>Sayı : E-DST00001-903.07.02-1</span><span>14.12.2026</span></div>
+          <div>Konu : Sunucu Odası Bakımı</div>
+          <div style="text-align:center;font-weight:700;margin:16px 0;">ÖRNEK BAKANLIĞINA</div>
+          <p style="text-indent:2em;margin:0 0 10px;">Sunucu odasının yıllık bakımı 20.12.2026 tarihinde yapılacaktır.</p>
+          <p style="text-indent:2em;margin:0;">Bilgilerinize arz ederim.</p>
+          <div style="text-align:right;margin-top:18px;">Ayşe KAYA<br>Daire Başkanı</div>
+          <div class="seal">Bu belge distRA iç bütünlük mührüyle mühürlenmiştir; yasal elektronik imza değildir. Doğrulama kodu: 7K2Q-XM4P</div>
+        </div>
+      </div>
+    </section>
 
-    <h2 id="ontology">2. Biçimsel Mekânsal Ontoloji ve Değişmezler</h2>
-    <p>
-      distRA çekirdeği (<code>distra/kernel.py</code>, <code>distra/ontology.py</code>), tüm varlıkları on ayrık düğüm türüne ayırır. Her düğümün kabul edebileceği alt düğüm kümesi <code>allowed_children_for(node_type)</code> fonksiyonu ile derleme/çalışma zamanında sabitlenmiştir.
-    </p>
+    <section id="developers">
+      <div class="wrap">
+        <h2 data-en="For developers" data-tr="Geliştiriciler için">For developers</h2>
+        <p class="sub" data-en="Stable surfaces are written down and guarded by contract tests: nothing listed there is removed within a major version."
+           data-tr="Kararlı yüzeyler yazılı ve sözleşme testleriyle korunuyor: listelenen hiçbir şey bir ana sürüm içinde kaldırılmaz.">Stable surfaces are written down and guarded by contract tests: nothing listed there is removed within a major version.</p>
+        <div class="grid">
+          <div class="card"><h3><code>/api/v1</code></h3><p data-en="Federation and visits: identity, places, presence, travel, documents, chat, voice signalling, library." data-tr="Federasyon ve ziyaret: kimlik, yerler, varlık, seyahat, evrak, sohbet, ses sinyali, kütüphane.">Federation and visits: identity, places, presence, travel, documents, chat, voice signalling, library.</p></div>
+          <div class="card"><h3>MCP</h3><p data-en="13 tools for agents: list, join a room, create, read and write documents, suggest edits, post to the board, grant, audit." data-tr="Ajanlar için 13 araç: listele, odaya katıl, oluştur, evrak oku ve yaz, öneri ver, panoya yaz, yetki ver, denetle.">13 tools for agents: list, join a room, create, read and write documents, suggest edits, post to the board, grant, audit.</p></div>
+          <div class="card"><h3>CLI</h3><p data-en="Scriptable commands with JSON output, numbered migrations with a backup before each run, and a shell." data-tr="JSON çıktılı komutlar, her çalıştırmadan önce yedek alan numaralı göçler ve kabuk.">Scriptable commands with JSON output, numbered migrations with a backup before each run, and a shell.</p></div>
+        </div>
+        <p style="margin-top:20px;"><a href="https://github.com/gitmuhammedalbayrak/distRA/blob/main/docs/API.md" data-en="Read the API and versioning policy →" data-tr="API ve sürümleme politikasını oku →">Read the API and versioning policy →</a></p>
+      </div>
+    </section>
 
-    <div class="formal">
-      <div class="formal-title">Tanım 1 (Katı Kapsama Değişmezi)</div>
-      Herhangi iki düğüm <code>u, v</code> için <code>v ∈ children(u)</code> ise <code>type(u) ≠ type(v)</code> olmak zorundadır. Ayrıca her <code>Beylik</code> düğümü altında en fazla bir adet <code>Saray</code> düğümü bulunabilir; buna karşın birden fazla <code>Bina</code> oluşturulabilir. Yaprak belge birimi olan <code>Evrak</code> düz (flat) içerik taşır ve alt düğüm alamaz.
-    </div>
-
-    <figure>
-      <div class="inspector-bar" id="onto-buttons"></div>
-      <div class="onto-panel" id="onto-panel"></div>
-      <figcaption><strong>Şekil 1.</strong> distRA mekânsal hiyerarşisi. Bir düğüm türü seçildiğinde ontolojik rolü ve izin verilen doğrudan alt düğümleri görüntülenir.</figcaption>
-    </figure>
-
-    <p>
-      Bu kısıtlama, klasik "içi boş klasör cehennemi" ve "dosya içinde dosya" anomalilerini ontoloji düzeyinde imkânsız kılar. Örneğin bir <code>Masa</code> üzerinde doğrudan <code>Evrak</code> veya <code>Dosya</code> bulunabilir; ancak bir <code>Oda</code> içinde doğrudan <code>Evrak</code> bırakılamaz — önce bir <code>Masa</code> veya <code>Dolap</code> tanımlanmalıdır. Böylece hem 2D masaüstü hem de 3D/WebXR dünyası aynı veri modelini yorumlayarak deterministik bir mekân oluşturur.
-    </p>
-
-    <h2 id="capability">3. Yetki Sınırı ve İki Kademeli Terminal Modeli</h2>
-    <p>
-      Bir işletim sisteminde programlama ve çekirdek etkileşimi kaçınılmazdır; ancak her çalışma masasına tam kök/kabuk erişimi (ambient authority) vermek en temel güvenlik ilkesini ihlal eder. distRA bu çelişkiyi, yetkiyi mekânsal konuma bağlayarak çözer (bkz. Tablo 1).
-    </p>
-
-    <table>
-      <thead>
-        <tr>
-          <th>Mekânsal Bağlam</th>
-          <th>Yürütme Modu</th>
-          <th>İzin Verilen İşlemler</th>
-          <th>Mimari Gerekçe</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td><code>Saray</code> altındaki masalar (Egemen)</td>
-          <td><code>full</code> (Tam Linux Kabuğu)</td>
-          <td><code>bash -lc</code> üzerinden tüm sistem, derleyici, test ve paket araçları</td>
-          <td>Egemenlik düğümü tekildir; işletim sisteminin kendisiyle konuşma ve programlama yetkisi burada toplanır.</td>
-        </tr>
-        <tr>
-          <td><code>Bina</code> / <code>Oda</code> masaları (Çalışan / Ajan)</td>
-          <td><code>restricted</code> (Kısıtlı Mekânsal Kabuk)</td>
-          <td><code>help</code>, <code>whoami</code>, <code>pwd</code>, <code>ls</code>, <code>read</code>, <code>write</code>, <code>calc</code> (AST doğrulamalı aritmetik)</td>
-          <td>İzolasyon ve en az yetki ilkesi; işletim sistemi komutları (<code>uname</code>, <code>rm</code> vb.) <code>[YETKİ SINIRI]</code> ile reddedilir.</td>
-        </tr>
-      </tbody>
-    </table>
-
-    <p>
-      Sunucu tarafında <code>POST /api/gui/terminal</code> uç noktası, istemciden gelen bildirime güvenmek yerine düğümün ata zincirini (<code>kernel.get_ancestors(node_id)</code>) doğrular. Yalnızca zincirde <code>NodeType.SARAY</code> varsa sistem kabuğu çağrılır; aksi hâlde komut yalnızca sandbox içi mekânsal yorumlayıcıda değerlendirilir.
-    </p>
-
-    <h2 id="agents">4. Temsili Çoklu-Ajan Koordinasyonu ve Termal Yönetişim</h2>
-    <p>
-      distRA'da yapay zekâ ajanları arka planda görünmez süreçler olarak değil, kendi odalarında ve masalarında oturan <em>temsili aktörler</em> olarak modellenir. Her departman ajanı (örneğin <code>ajan-kg</code>, <code>ajan-kkl</code>, <code>ajan-uretim-arge</code>, <code>ajan-ihracat</code>), kendisinden önceki ajanın ürettiği gerçek evrak özetini okuyarak zincirleme rapor yazar ve çıktıyı kendi masasına kaydeder.
-    </p>
-
-    <h3>4.1 Küçük Yerel Modeller ve Bağlam Hijyeni</h3>
-    <p>
-      Yerel GPU üzerinde çalışan küçük parametre boyutlu modellerle (<code>qwen2.5:3b</code>) yapılan deneylerimiz, istem (prompt) içine sızan HTML/menü gürültüsünün doğrudan çıktı kalitesini bozduğunu göstermiştir. Bu nedenle bağlam enjeksiyonu, ham web sayfaları yerine damıtılmış alan özetleri ve odak ürün seçimi üzerinden yapılır; bu bulgu ayrıca <a href="PROMPT_ENGINEERING.md">PROMPT_ENGINEERING.md</a> notunda belgelenmiştir.
-    </p>
-
-    <h3>4.2 Kapalı Döngü Termal Koruma</h3>
-    <p>
-      Yerel çıkarım (inference) iş yükleri dizüstü donanımlarda hızla termal daralmaya yol açar. <code>distra/thermals.py</code> modülü, her ajan adımından önce ve sonra <code>sysfs</code> / <code>hwmon</code> sensörlerinden GPU ve CPU sıcaklıklarını örnekler (varsayılan eşikler: GPU &lt; 72°C, CPU &lt; 78°C). Eşik aşıldığında boru hattı otomatik soğuma penceresine girer.
-    </p>
-
-    <h2 id="evaluation">5. Linux Dağıtımı, Sistem Mimarisi ve Doğrulama</h2>
-    <p>
-      distRA yalnızca masaüstü üstünde çalışan bir uygulama değil; Linux çekirdeği üzerinde doğrudan tam ekran <strong>kiosk-modlu</strong> mekânsal kabuğa önyüklenen (<code>distro/</code>) bağımsız bir <strong>Linux dağıtımıdır</strong>. Çekirdek katmanı sıfır dış Python bağımlılığıyla çalışır; ağ federasyonu (<code>distra-net</code>) ülkeler arası evrak aktarımını sağlar ve yerleşik JSON-RPC <strong>MCP</strong> sunucusu harici araçların aynı ontoloji kurallarıyla odaya/masaya erişmesine olanak tanır.
-    </p>
-
-<pre># 1. Kaynak koddan deterministik test paketini çalıştırma
-node --check distra/web/js/*.js
-python3 -m unittest discover -s tests -v
-
-# 2. Mekânsal masaüstü ve 3D/WebXR arayüzünü başlatma
-./bin/distra --root ./distra_world gui --port 8484
-
-# 3. Termal korumalı çoklu-ajan boru hattını çalıştırma
-./bin/distra --root ./distra_world medicavet-run --model qwen2.5:3b --cooldown 6</pre>
-
-    <p>
-      Sürekli bütünleşme katmanı (<code>.github/workflows/build-distro.yml</code>), her ana dal güncellemesinde birim testlerini çalıştırır ve önyüklenebilir Linux canlı ISO imajını (<code>distra-os.iso</code>) üretir. Güncel dağıtım yapısı <a href="https://github.com/gitmuhammedalbayrak/distRA/releases/tag/v0.7.0" target="_blank" rel="noopener">v0.7.0</a> sürümünde yayınlanmıştır.
-    </p>
-
-    <h2 id="related">6. İlişkili Çalışmalar ve Konumlandırma</h2>
-    <p>
-      distRA üç ayrı araştırma hattının kesişiminde yer alır: (a) 3D/mekânsal pencere yöneticileri, (b) ajan odaklı işletim sistemleri ve (c) kiosk-modlu Linux dağıtımları.
-    </p>
-    <table>
-      <thead>
-        <tr>
-          <th>Sistem / Proje</th>
-          <th>Temel Yaklaşım</th>
-          <th>distRA'dan Farkı</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td><strong>Project Looking Glass / BumpTop</strong></td>
-          <td>Klasik 2D pencereleri veya dosyaları 3D uzaya/fizik masasına taşır.</td>
-          <td>Altta geleneksel iç içe POSIX/NTFS klasörlerini korur; çoklu-ajan yürütme veya ontolojik kapsama sınırı yoktur.</td>
-        </tr>
-        <tr>
-          <td><strong>Croquet OS (Alan Kay vd.)</strong></td>
-          <td>Masaüstü metaforunu terk edip eşler arası (P2P) paylaşımlı 3D dünya kurar.</td>
-          <td>Eşzamanlı iş birliğine odaklanır; Linux dağıtımı, iki kademeli yetki terminali ve LLM ajan yönetişimi içermez.</td>
-        </tr>
-        <tr>
-          <td><strong>SimulaVR</strong></td>
-          <td>Godot ve wlroots üzerinde çalışan Linux VR pencere yöneticisidir.</td>
-          <td>Mevcut X11/Wayland pencerelerini VR'a yansıtır; kendi dosya sistemi ontolojisi veya gömülü ajan katmanı tanımlamaz.</td>
-        </tr>
-        <tr>
-          <td><strong>AIOS (Rutgers) &amp; AI-Native Distrolar</strong></td>
-          <td>LLM zamanlaması, bellek yönetimi veya ön-yüklü CLI ajanları sunan Linux dağıtımları (ör. Omarchy, Gnoppix AI).</td>
-          <td>Klasik terminal ve POSIX dizin ağacı üzerinde çalışırlar; ajanları ve insanları aynı 3D mekânsal odalarda buluşturmazlar.</td>
-        </tr>
-      </tbody>
-    </table>
-
-    <h2>Kaynakça ve Ek Dokümanlar</h2>
-    <ol class="refs">
-      <li><a href="ARCHITECTURE.tr.md">distRA Mekânsal Mimari ve Ontoloji Spesifikasyonu (Türkçe)</a> — Düğüm tipleri, ACL kuralları ve disk düzeni.</li>
-      <li><a href="ARCHITECTURE.md">distRA Spatial Architecture Specification (English)</a> — System invariants and protocol overview.</li>
-      <li><a href="PROMPT_ENGINEERING.md">Yerel Küçük Modellerde Bağlam ve Format Mühendisliği</a> — 3B parametre sınıfı modeller için gözlemler.</li>
-      <li>Pike, R., Presotto, D., et al. <em>Plan 9 from Bell Labs</em> (1995) — Süreç başına ad uzayları ve kaynakların dosya olarak temsili.</li>
-      <li>Klein, G., et al. <em>seL4: Formal Verification of an OS Kernel</em> (2009) — Yetenek (capability) temelli erişim kontrolü.</li>
-      <li>Smith, D. A., Kay, A., et al. <em>Croquet — A Collaboration System Architecture</em> (2003) — Paylaşımlı mekânsal çalışma uzayları.</li>
-      <li>Mei, K., et al. <em>AIOS: LLM Agent Operating System</em> (Rutgers, 2024) — Büyük dil modeli ajanları için çekirdek zamanlama soyutlamaları.</li>
-    </ol>
-
-    <footer>
-      <span>distRA Systems Project &bull; Açık Kaynak Teknik Raporu</span>
-      <span><a href="https://github.com/gitmuhammedalbayrak/distRA" target="_blank" rel="noopener">github.com/gitmuhammedalbayrak/distRA</a></span>
-    </footer>
+    <section id="start">
+      <div class="wrap two">
+        <div>
+          <h2 data-en="Get started" data-tr="Hemen başla">Get started</h2>
+          <p class="sub" data-en="distRA needs Python 3.11 or newer and nothing else." data-tr="distRA yalnızca Python 3.11 veya üstünü ister.">distRA needs Python 3.11 or newer and nothing else.</p>
+          <div class="install">git clone https://github.com/gitmuhammedalbayrak/distRA
+cd distRA
+python -m distra init
+python -m distra gui        # http://127.0.0.1:8484</div>
+        </div>
+        <div>
+          <h2 data-en="Run it as an OS" data-tr="İşletim sistemi olarak çalıştır">Run it as an OS</h2>
+          <p class="sub" data-en="distRA can boot as a kiosk-mode Linux image. Build scripts for the image and a QEMU runner are in the repository; there is no prebuilt live ISO download yet."
+             data-tr="distRA kiosk modlu bir Linux imajı olarak açılabilir. İmajın derleme betikleri ve QEMU çalıştırıcısı depoda; henüz hazır bir canlı ISO indirmesi yok.">distRA can boot as a kiosk-mode Linux image. Build scripts for the image and a QEMU runner are in the repository; there is no prebuilt live ISO download yet.</p>
+          <div class="cta">
+            <a class="btn ghost" href="https://github.com/gitmuhammedalbayrak/distRA/tree/main/distro" data-en="Image build scripts" data-tr="İmaj derleme betikleri">Image build scripts</a>
+            <a class="btn ghost" href="https://github.com/gitmuhammedalbayrak/distRA/releases" data-en="Releases" data-tr="Sürümler">Releases</a>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
+  <footer>
+    <div class="wrap">
+      <span>distRA · <span data-en="latest release" data-tr="son sürüm">latest release</span> 0.7.0 · MIT</span>
+      <span>
+        <a href="paper.html" data-en="Technical report (TR)" data-tr="Teknik rapor">Technical report (TR)</a> ·
+        <a href="https://github.com/gitmuhammedalbayrak/distRA/blob/main/docs/ARCHITECTURE.md" data-en="Architecture" data-tr="Mimari">Architecture</a> ·
+        <a href="https://github.com/gitmuhammedalbayrak/distRA/blob/main/CHANGELOG.md">CHANGELOG</a> ·
+        <a href="https://github.com/gitmuhammedalbayrak/distRA">GitHub</a>
+      </span>
+    </div>
+  </footer>
+
   <script>
-    const ONTOLOGY = [
-      { n: "ulke", children: ["arazi"], desc: "Egemenlik ve kimlik sınırı. Ülkeler arası belge federasyonu (distra-net) bu düzeyde tanımlanır." },
-      { n: "arazi", children: ["beylik"], desc: "Fiziksel disk bölümü veya 3D Teknoloji Köyü bölgesi (ör. disk0, ar-ge-koyu)." },
-      { n: "beylik", children: ["saray", "bina"], desc: "Yönetim ve kiracı sınırı. Her beylikte en fazla 1 Saray ve N adet Bina bulunabilir." },
-      { n: "saray", children: ["kat"], desc: "Tekil egemenlik yapısı. Altındaki masalar tam Linux kabuğu (mode: full) yetkisine sahiptir." },
-      { n: "bina", children: ["kat"], desc: "Departman ve ajan çalışma yapısı. Altındaki masalar kısıtlı mekânsal terminal (mode: restricted) kullanır." },
-      { n: "kat", children: ["oda"], desc: "Yapı içi dikey katman; odaları gruplar." },
-      { n: "oda", children: ["masa", "dolap"], desc: "İnsan ve yapay zekâ aktörlerinin buluştuğu etkileşim birimi; pano ve oda eşyaları burada yaşar." },
-      { n: "masa", children: ["klasor", "dosya", "evrak"], desc: "Aktif çalışma yüzeyi ve iki kademeli bilgisayar terminali barındıran düğüm." },
-      { n: "dolap", children: ["klasor", "dosya"], desc: "Salt arşivleme düğümü; yalnızca dolap içeren odalar 3D sahnede arşiv odası olarak çizilir." },
-      { n: "klasor / dosya / evrak", children: ["evrak (yaprak)"], desc: "İç içe klasör/dosya yasaktır. Evrak, düz içerik taşıyan son yaprak düğümdür." }
-    ];
-
-    const btnBar = document.getElementById("onto-buttons");
-    const panel = document.getElementById("onto-panel");
-
-    function selectOnto(idx) {
-      document.querySelectorAll(".onto-btn").forEach((b, i) => b.classList.toggle("active", i === idx));
-      const item = ONTOLOGY[idx];
-      panel.innerHTML =
-        `<strong>Düğüm Türü:</strong> <code>${item.n}</code> &nbsp;|&nbsp; ` +
-        `<strong>İzinli Alt Düğümler:</strong> <code>${item.children.join(", ")}</code><br/>` +
-        `<span style="color:#52525b;">${item.desc}</span>`;
-    }
-
-    ONTOLOGY.forEach((item, idx) => {
-      const b = document.createElement("button");
-      b.className = "onto-btn";
-      b.textContent = item.n;
-      b.onclick = () => selectOnto(idx);
-      btnBar.appendChild(b);
-    });
-    selectOnto(0);
+    (function () {
+      var KEY = "distra-lang";
+      function apply(lang) {
+        document.documentElement.lang = lang;
+        document.querySelectorAll("[data-en]").forEach(function (el) {
+          var text = el.getAttribute("data-" + lang);
+          if (text !== null) el.textContent = text;
+        });
+        document.querySelectorAll("[data-set-lang]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-set-lang") === lang));
+        });
+        try { localStorage.setItem(KEY, lang); } catch (e) { /* private mode */ }
+      }
+      document.querySelectorAll("[data-set-lang]").forEach(function (b) {
+        b.addEventListener("click", function () { apply(b.getAttribute("data-set-lang")); });
+      });
+      var saved = null;
+      try { saved = localStorage.getItem(KEY); } catch (e) { /* private mode */ }
+      var lang = saved || ((navigator.language || "en").toLowerCase().indexOf("tr") === 0 ? "tr" : "en");
+      apply(lang);
+    })();
   </script>
 </body>
 </html>
