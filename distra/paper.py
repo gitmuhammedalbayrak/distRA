@@ -7,6 +7,7 @@ with schema `distra.paper.v1`, keeping full compatibility with plain-text Evrak.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -132,6 +133,20 @@ def enrich_paper_doc(doc: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Fields that record what happened to a document rather than what it says (#54).
+FLOW_FIELDS = frozenset({"flow", "updated_at"})
+
+
+def paper_content_digest(doc: dict[str, Any]) -> str:
+    """SHA-256 over the document's content, ignoring flow/audit fields and derived totals."""
+    body = {k: v for k, v in doc.items() if k not in FLOW_FIELDS}
+    body = json.loads(json.dumps(body))
+    for page in body.get("pages") or []:
+        page.pop("totals", None)
+    canonical = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _sync_node_metadata(doc: dict[str, Any]) -> dict[str, Any]:
     cover = doc.get("cover") or {}
     meta: dict[str, Any] = {
@@ -158,6 +173,14 @@ def _save_paper_doc(
     clean_doc = json.loads(json.dumps(doc))
     for page in clean_doc.get("pages") or []:
         page.pop("totals", None)
+    existing = kernel.get_child_by_name(parent_id, name, NodeType.EVRAK)
+    if existing is not None:
+        previous = parse_paper_doc(kernel.read_evrak(existing.id))
+        if previous and (previous.get("flow") or {}).get("locked"):
+            if paper_content_digest(previous) != paper_content_digest(clean_doc):
+                raise PaperError(
+                    f"'{name}' imzalandı; içeriği artık değiştirilemez. Değişiklik için yeni bir belge düzenleyin."
+                )
     clean_doc["updated_at"] = _now_iso()
     raw = json.dumps(clean_doc, ensure_ascii=False, indent=2)
     node = kernel.write_evrak(
@@ -1227,6 +1250,21 @@ def deliver_correspondence(
             delivered_node.id,
             f"kind={kind} to={recipient_name}",
         )
+    # Incoming/outgoing registers (#54).
+    from .evrak_flow import record_delivery
+
+    enclosed = src_doc.get("enclosed_doc") if isinstance(src_doc.get("enclosed_doc"), dict) else {}
+    number = ((enclosed.get("flow") or {}).get("number")) or ((src_doc.get("flow") or {}).get("number"))
+    subject = str(enclosed.get("subject") or (enclosed.get("cover") or {}).get("title") or src_node.name)
+    record_delivery(
+        kernel,
+        src_node.id,
+        delivered_node.id,
+        actor=actor,
+        recipient=str(recipient_name or ""),
+        subject=subject,
+        number=number,
+    )
     return delivered_node, saved_doc
 
 

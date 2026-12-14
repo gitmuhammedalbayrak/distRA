@@ -60,9 +60,52 @@ def _migration_log(conn: sqlite3.Connection) -> None:
     )
 
 
+def _evrak_registers(conn: sqlite3.Connection) -> None:
+    """v3 (#54): document numbers, incoming/outgoing registers and the document flow log."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS evrak_counters (
+            unit_code TEXT NOT NULL,
+            year INTEGER NOT NULL,
+            last_seq INTEGER NOT NULL,
+            PRIMARY KEY (unit_code, year)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS evrak_register (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            direction TEXT NOT NULL CHECK (direction IN ('gelen', 'giden')),
+            number TEXT,
+            evrak_id TEXT NOT NULL,
+            subject TEXT NOT NULL DEFAULT '',
+            counterpart TEXT NOT NULL DEFAULT '',
+            actor TEXT NOT NULL,
+            recorded_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_evrak_register_dir ON evrak_register(direction, recorded_at)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS evrak_flow (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            evrak_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_evrak_flow_evrak ON evrak_flow(evrak_id, id)")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline-v0.7.0", _baseline),
     Migration(2, "schema-migrations-log", _migration_log),
+    Migration(3, "evrak-registers", _evrak_registers),
 )
 
 SCHEMA_VERSION = MIGRATIONS[-1].version
