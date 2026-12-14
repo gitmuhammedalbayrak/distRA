@@ -149,6 +149,7 @@ function renderPaperDocument(container, data) {
   if (!doc || !evrak) return;
   if (window.renderExtraPaperDocument && window.renderExtraPaperDocument(container, data)) return;
   if (window.renderResmiPaper && window.renderResmiPaper(container, data)) return;
+  if (window.renderMuhasebePaper && window.renderMuhasebePaper(container, data)) return;
 
   if (doc.doc_kind === "book") {
     renderBookReader(container, evrak, doc);

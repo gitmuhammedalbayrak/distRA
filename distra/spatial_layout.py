@@ -1433,7 +1433,7 @@ def paper_model_id(meta: dict[str, Any]) -> str | None:
         return "evrak-yaprak"
     if kind == "resmi_zarf":
         return "evrak-zarf-resmi"
-    if kind == "kayit_defteri":
+    if kind in ("kayit_defteri", "muhasebe"):
         return "evrak-defter-ciltli"
     if kind in ("notebook", "table_notebook", "book"):
         return "evrak-defter-spiral" if meta.get("binding") == "spiral" else "evrak-defter-ciltli"
