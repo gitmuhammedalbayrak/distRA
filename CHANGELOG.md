@@ -4,6 +4,10 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+### Added (browser end-to-end tests)
+- `tests/e2e/test_ui_e2e.py` drives two local worlds in headless Chromium (Playwright): the 3D scene draws; a visitor travels from A to B; host and visitor see each other in the 3D scene; the visitor uses a remote desk terminal, which stays restricted; returning home removes the visitor from the host's scene; a document is written, opened and edited at a desk. New CI job `e2e`. Playwright is a test-only dependency; the tests skip without it (#46).
+- `window.__distraScene`: read-only inspection of the 3D scene (people, meshes, desks) and `openDesk(id)`, used by the tests.
+
 ### Added (v1.0.0 preparation — API freeze)
 - `docs/API.md`: the stable surfaces (`/api/v1/*`, MCP tools, CLI commands and flags, the `distra.paper.v1` schema), the error and token format, SemVer rules and the deprecation period (two minor releases and at least six months). `/api/gui/*` is documented as internal (#42).
 - Contract tests against a frozen snapshot (`tests/contracts/stable_api.json`): nothing may be removed, MCP tools may not gain required parameters, the docs must list every stable surface, and live `/api/v1` responses keep their keys and error format (#42).

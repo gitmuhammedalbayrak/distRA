@@ -1,0 +1,209 @@
+"""#46: browser end-to-end tests for the 3D interface (Playwright, headless Chromium).
+
+Two local distRA worlds run in this process: A (İstanbul, the traveller's home) and B (Taşkent,
+strict ACL, with an open cafe). Each test drives the real web pages and checks what the 3D scene
+shows, not only what the API returns.
+
+Not part of the normal test run: needs `pip install playwright && python -m playwright install
+chromium`. Run with `python tests/e2e/test_ui_e2e.py`; without Playwright the tests skip.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from distra.gui import DistraGUIServer  # noqa: E402
+from distra.kernel import DistraKernel  # noqa: E402
+from distra.network import DistraNetServer  # noqa: E402
+from distra.ontology import NodeType  # noqa: E402
+from distra.public_spaces import create_cafe_venue  # noqa: E402
+from distra.travel import add_route  # noqa: E402
+
+try:
+    from playwright.sync_api import Page, sync_playwright
+except ImportError:  # pragma: no cover - optional dependency
+    sync_playwright = None  # type: ignore[assignment]
+
+TIMEOUT = 30.0
+
+
+def wait_until(check: Callable[[], Any], what: str, timeout: float = TIMEOUT) -> Any:
+    end = time.monotonic() + timeout
+    last: Any = None
+    while time.monotonic() < end:
+        try:
+            last = check()
+        except Exception as exc:  # noqa: BLE001 - page may be navigating
+            last = exc
+        if last and not isinstance(last, Exception):
+            return last
+        time.sleep(0.25)
+    raise AssertionError(f"timed out waiting for {what}; last value: {last!r}")
+
+
+def post(base: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    req = urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as res:
+        return json.loads(res.read() or b"{}")
+
+
+@unittest.skipIf(sync_playwright is None, "playwright is not installed")
+class BrowserEndToEnd(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch(args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader",
+                                                    "--ignore-gpu-blocklist"])
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.browser.close()
+        cls.pw.stop()
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        root = Path(self.tmp.name)
+        self.k_b = DistraKernel(root / "b", strict_acl=True)
+        self.k_b.bootstrap_world(ulke="ozbekistan", arazi="taskent-b", beylik="taskent", egemen="bob")
+        self.cafe = create_cafe_venue(self.k_b, name="chorsu-kafe", access="open", owner="bob")
+        self.cafe_desk = self.k_b.create_node(NodeType.MASA, "kafe-masasi", owner="bob",
+                                              parent_id=self.cafe["salon"]["id"])
+        self.k_b.write_evrak(self.cafe_desk.id, "menu.txt", "cay 10", owner="bob")
+        self.k_a = DistraKernel(root / "a", strict_acl=False)
+        self.world_a = self.k_a.bootstrap_world(ulke="turkiye", arazi="marmara", beylik="istanbul", egemen="alice")
+
+        self.net_b = DistraNetServer(self.k_b, port=0)
+        self.gui_b = DistraGUIServer(self.k_b, port=0)
+        self.gui_a = DistraGUIServer(self.k_a, port=0)
+        for srv in (self.net_b, self.gui_b, self.gui_a):
+            srv.start_background()
+        self.a = f"http://127.0.0.1:{self.gui_a.port}"
+        self.b = f"http://127.0.0.1:{self.gui_b.port}"
+        self.route = add_route(self.k_a, name="Taskent Otobusu", endpoint=f"http://127.0.0.1:{self.net_b.port}",
+                               vehicle="otobus")
+        self.errors: list[str] = []
+        self.ctx = self.browser.new_context(viewport={"width": 1280, "height": 800})
+
+    def tearDown(self) -> None:
+        self.ctx.close()
+        for srv in (self.gui_a, self.gui_b, self.net_b):
+            srv.stop()
+        self.k_a.close()
+        self.k_b.close()
+        self.tmp.cleanup()
+
+    # -- helpers -----------------------------------------------------------------------------
+    def open_page(self, base: str) -> Page:
+        page = self.ctx.new_page()
+        page.on("pageerror", lambda exc: self.errors.append(f"{base}: {exc}"))
+        page.goto(base + "/")
+        page.wait_for_selector("#tab-3d-btn")
+        return page
+
+    def enter_3d(self, page: Page) -> None:
+        page.evaluate("window.__distraScene = undefined")
+        page.click("#tab-3d-btn")
+        wait_until(lambda: page.evaluate("!!(window.__distraScene && window.__distraScene.frames > 3)"),
+                   "the 3D scene to draw frames")
+
+    def people(self, page: Page) -> list[dict[str, str]]:
+        return page.evaluate("window.__distraScene ? window.__distraScene.people() : []")
+
+    def travel(self, page: Page) -> None:
+        page.click("#tab-social-btn")
+        page.click(".route-embark-btn")
+        page.wait_for_selector("#travel-enter-3d-btn", timeout=TIMEOUT * 1000)
+        page.click("#travel-enter-3d-btn")
+        wait_until(lambda: page.evaluate("!!(window.__distraScene && window.__distraScene.frames > 3)"),
+                   "the remote 3D scene")
+
+    def run_terminal(self, page: Page, cmd: str) -> str:
+        before = page.inner_text("#desk-term-out")
+        page.fill("#desk-term-input", cmd)
+        page.click("#desk-term-run")
+        return wait_until(lambda: (t := page.inner_text("#desk-term-out")) != before and f"$ {cmd}" in t and t,
+                          f"terminal output of {cmd!r}")
+
+    def assert_no_page_errors(self) -> None:
+        self.assertEqual(self.errors, [], "uncaught errors in the page")
+
+    # -- scenarios ---------------------------------------------------------------------------
+    def test_3d_scene_draws(self) -> None:
+        page = self.open_page(self.a)
+        self.enter_3d(page)
+        self.assertGreater(page.evaluate("window.__distraScene.meshes()"), 50)
+        self.assertIn(self.world_a["masa"].id, page.evaluate("window.__distraScene.desks()"))
+        canvas = page.locator("#twin3d-canvas canvas")
+        self.assertTrue(canvas.is_visible())
+        box = canvas.bounding_box()
+        self.assertTrue(box and box["width"] > 300 and box["height"] > 200, box)
+        self.assert_no_page_errors()
+
+    def test_travel_see_each_other_and_return(self) -> None:
+        giris = self.cafe["giris"]["id"]
+        post(self.b, "/api/gui/presence", {"room_id": giris})  # bob is at the cafe entrance
+        host = self.open_page(self.b)
+        self.enter_3d(host)
+        visitor = self.open_page(self.a)
+        self.travel(visitor)
+
+        seen_by_host = wait_until(lambda: [p for p in self.people(host) if p["actor"] == "alice"],
+                                  "the host to see the visitor in 3D")
+        self.assertEqual(seen_by_host[0]["kind"], "visitor")
+        self.assertEqual(seen_by_host[0]["room"], giris)
+        wait_until(lambda: [p for p in self.people(visitor) if p["actor"] == "bob"], "the visitor to see the host in 3D")
+
+        # Back home with the visit banner's button: the visitor disappears from the host's scene.
+        self.assertIn("Ziyarette", visitor.inner_text("#twin3d-visit-banner"))
+        visitor.click("#twin3d-return-home-btn")
+        wait_until(lambda: not [p for p in self.people(host) if p["actor"] == "alice"],
+                   "the visitor to vanish from the host's 3D scene")
+        self.assert_no_page_errors()
+
+    def test_remote_desk_terminal_is_restricted(self) -> None:
+        visitor = self.open_page(self.a)
+        self.travel(visitor)
+        self.assertTrue(visitor.evaluate("id => window.__distraScene.openDesk(id)", self.cafe_desk.id))
+        wait_until(lambda: "Kısıtlı" in visitor.inner_text("#desk-term-badge"), "the restricted terminal badge")
+        self.assertIn("menu.txt", self.run_terminal(visitor, "ls"))
+        self.assertIn("cay 10", self.run_terminal(visitor, "read menu.txt"))
+        out = self.run_terminal(visitor, "uname -a")
+        self.assertIn("YETKİ SINIRI", out)
+        self.assertIn("Kısıtlı", visitor.inner_text("#desk-term-badge"))
+        self.assert_no_page_errors()
+
+    def test_document_opens_and_is_edited_at_a_desk(self) -> None:
+        page = self.open_page(self.a)
+        self.enter_3d(page)
+        desk = self.world_a["masa"].id
+        self.assertTrue(page.evaluate("id => window.__distraScene.openDesk(id)", desk))
+        page.fill("#desk-modal-evrak-name", "not.txt")
+        page.fill("#desk-modal-evrak-body", "ilk satır")
+        page.click("#desk-modal-save-btn")
+        button = page.locator("#desk-modal-docs button", has_text="not")
+        button.wait_for(timeout=TIMEOUT * 1000)
+        page.fill("#desk-modal-evrak-body", "")
+        button.click()
+        wait_until(lambda: page.input_value("#desk-modal-evrak-body") == "ilk satır", "the document to open")
+        page.fill("#desk-modal-evrak-body", "ilk satır\nikinci satır")
+        page.click("#desk-modal-save-btn")
+        evrak = self.k_a.resolve_path(self.k_a.format_path(desk) + "/not.txt")
+        wait_until(lambda: self.k_a.read_evrak(evrak.id) == "ilk satır\nikinci satır", "the edit to be saved")
+        self.assert_no_page_errors()
+
+
+if __name__ == "__main__":
+    unittest.main()

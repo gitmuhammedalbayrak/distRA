@@ -328,6 +328,16 @@ async function render3DTwin() {
   const viewerActor = data.viewer_actor || state.actor;
   if (data.viewer_actor) state.actor = data.viewer_actor;
   const presenceAvatars = new Map(); // `${roomId}|${actor}` -> { group, torso, floorIndex }
+  // Read-only inspection for end-to-end tests (#46): what the 3D scene shows, not what the API says.
+  window.__distraScene = {
+    ready: false,
+    frames: 0,
+    people: () => [...presenceAvatars.keys()].map(k => {
+      const [room, actor] = k.split("|");
+      return { room, actor, kind: presenceAvatars.get(k).group.userData.actorKind || "" };
+    }),
+    meshes: () => { let n = 0; scene.traverse(o => { if (o.isMesh) n += 1; }); return n; },
+  };
 
   const { despawnPresenceAvatar, syncRoomPresence, applyPresenceSnapshot, roomAtPlayer, presenceTick } = createPresence({
     scene, agentAvatars, archLayers, clickTargets, presenceAvatars, roomLayoutMeta,
@@ -1537,6 +1547,16 @@ async function render3DTwin() {
   };
   document.getElementById("close-decor-3d").onclick = () => { decModal.style.display = "none"; };
 
+  if (window.__distraScene) {
+    // Sit at a desk by node id, as pressing E at it would (#46 end-to-end tests).
+    window.__distraScene.desks = () => clickTargets.filter(t => t.userData.kind === "masa").map(t => t.userData.targetId);
+    window.__distraScene.openDesk = (nodeId) => {
+      const t = clickTargets.find(c => c.userData.kind === "masa" && c.userData.targetId === nodeId);
+      if (!t) return false;
+      openDeskModal(t);
+      return true;
+    };
+  }
   async function openDeskModal(target) {
     if (document.pointerLockElement === dom) document.exitPointerLock();
     sittingAt = target.userData.sitPos || null;
@@ -2403,6 +2423,7 @@ async function render3DTwin() {
     }
 
     renderer.render(scene, camera);
+    if (window.__distraScene) { window.__distraScene.frames += 1; window.__distraScene.ready = true; }
   }
 
   const activeChatBubbles = new Map();
