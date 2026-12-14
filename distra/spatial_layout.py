@@ -1421,11 +1421,13 @@ def paper_model_id(meta: dict[str, Any]) -> str | None:
     kind = meta.get("doc_kind")
     if kind == "leaf":
         return "evrak-yaprak"
+    if kind == "kayit_defteri":
+        return "evrak-defter-ciltli"
     if kind in ("notebook", "table_notebook", "book"):
         return "evrak-defter-spiral" if meta.get("binding") == "spiral" else "evrak-defter-ciltli"
     if kind == "workbook":
         return "evrak-kareli"
-    if kind == "document":
+    if kind in ("document", "resmi_yazi"):
         return "evrak-yazi"
     return None
 
