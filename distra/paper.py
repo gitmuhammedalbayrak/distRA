@@ -184,6 +184,13 @@ def _save_paper_doc(
             after = paper_content_digest({k: v for k, v in clean_doc.items() if k not in strip})
             if before != after:
                 raise PaperError(f"'{name}' tasdikli bir defter; yalnızca ek kayıt eklenebilir.")
+        if previous and previous.get("doc_kind") == "muhasebe":
+            # Bound accounting books (#51): registers only grow; corrections are reversing entries.
+            for key in ("yevmiye", "envanter", "isletme_defteri"):
+                old_rows = previous.get(key) or []
+                if (clean_doc.get(key) or [])[: len(old_rows)] != old_rows:
+                    raise PaperError(f"'{name}' ciltli muhasebe defteri; kayıt silinemez ya da değiştirilemez, "
+                                     "düzeltme ters kayıtla yapılır.")
         if previous and (previous.get("flow") or {}).get("locked"):
             if paper_content_digest(previous) != paper_content_digest(clean_doc):
                 raise PaperError(

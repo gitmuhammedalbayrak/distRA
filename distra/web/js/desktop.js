@@ -163,6 +163,9 @@ function render(data) {
   if (data.allowed.includes("evrak") && window.renderResmiToolbar) {
     window.renderResmiToolbar(tb, data);
   }
+  if (data.allowed.includes("evrak") && window.renderMuhasebeToolbar) {
+    window.renderMuhasebeToolbar(tb, data);
+  }
 
   document.getElementById("allowed-box").textContent =
     data.allowed.length ? data.allowed.join(", ") : "(Burada yeni öğe açılamaz)";
