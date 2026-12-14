@@ -522,6 +522,7 @@ def get_room_layout(
             "depth": float(spec["depth"]),
             "height": float(spec["height"]),
             "explicit_placement": True,
+            **({"pano": _task_board_summary(kernel, str(dec.get("id") or ""))} if spec["model_id"] == "gorev-panosu" else {}),
         })
 
     all_items = masas_out + dolaps_out + evraks_out + decor_out
@@ -1422,6 +1423,12 @@ def build_presence(kernel: DistraKernel, *, actor: str | None = None) -> dict[st
             continue
         out[room_id] = [{"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id} for s in sessions]
     return out
+
+
+def _task_board_summary(kernel: DistraKernel, board_id: str) -> dict[str, list[str]]:
+    from .gorev_panosu import ozet
+
+    return ozet(kernel, board_id)
 
 
 def paper_model_id(meta: dict[str, Any]) -> str | None:

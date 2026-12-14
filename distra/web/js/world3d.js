@@ -354,8 +354,16 @@ async function render3DTwin() {
     window.__distraScene.player = () => ({ x: playerRig.position.x, y: playerRig.position.y, z: playerRig.position.z, room: roomAtPlayer() });
     window.__distraScene.movePlayer = (x, y, z) => { playerRig.position.set(x, y, z); };
     window.__distraScene.poseStats = () => ({ ...livePose.stats });
+    window.__distraScene.taskBoards = () => taskBoards.map(b => ({ id: b.id, room: b.room }));
+    window.__distraScene.openTaskBoard = (id) => {
+      const hit = clickTargets.find(c => c.userData.kind === "gorev_panosu" && c.userData.targetId === id);
+      if (!hit) return false;
+      openTarget(hit);
+      return true;
+    };
   }
   const movableGroups = [];
+  const taskBoards = [];
   const floorHitTargets = [];
   const tableHitTargets = [];
   const teleportTargets = [];
@@ -679,6 +687,12 @@ async function render3DTwin() {
           };
           movableGroups.push(dg);
           archLayers.floorItems.push({ obj: dg, floorIndex: fi });
+          if ((dec.model_id || dec.type) === "gorev-panosu" && dg.userData.hitMesh) {
+            const hit = dg.userData.hitMesh;
+            Object.assign(hit.userData, { kind: "gorev_panosu", targetId: dec.id, label: `${rm.name}: Görev Panosu (Aç)` });
+            clickTargets.push(hit);
+            taskBoards.push({ id: dec.id, room: rm.id, group: dg });
+          }
         });
 
         const rLabel = makeLabelSprite(rm.name, "#5eead4");
@@ -1804,6 +1818,20 @@ async function render3DTwin() {
     }
     if (target.userData.kind === "masa") {
       openDeskModal(target);
+      return;
+    }
+    if (target.userData.kind === "gorev_panosu") {
+      if (window.openGorevPanosu) window.openGorevPanosu(target.userData.targetId, {
+        onChange: (pano) => {
+          const b = taskBoards.find(t => t.id === target.userData.targetId);
+          const face = b && b.group.getObjectByName("gorev-panosu-yuz");
+          if (face && window.taskBoardTexture) {
+            face.material.map.dispose();
+            face.material.map = window.taskBoardTexture(pano);
+            face.material.needsUpdate = true;
+          }
+        },
+      });
       return;
     }
     if (target.userData.kind === "transit_stop") {

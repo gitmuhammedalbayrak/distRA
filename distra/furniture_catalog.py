@@ -23,6 +23,7 @@ FURNITURE_CATEGORIES: dict[str, str] = {
     "dolap": "Dolaplar",
     "raf": "Raflar",
     "aydinlatma": "Aydınlatma & Dekor",
+    "ofis": "Ofis",
 }
 
 FURNITURE_CATALOG: dict[str, dict[str, Any]] = {
@@ -277,6 +278,20 @@ FURNITURE_CATALOG: dict[str, dict[str, Any]] = {
         "node_type": None,
         "shape": "decor-coffee",
         "description": "Sehpalı espresso / kahve makinesi ünitesi.",
+    },
+    "gorev-panosu": {
+        "label": "Görev Panosu",
+        "category": "ofis",
+        "width": 1.6,
+        "depth": 0.06,
+        "height": 1.0,
+        "surface": "wall",
+        "supports_tabletop": False,
+        "default_material": "mese",
+        "materials": ["mese", "ceviz", "beyaz", "antrasit"],
+        "node_type": None,
+        "shape": "task-board",
+        "description": "Duvara asılan görev panosu: Yapılacak / Yapılıyor / Bitti sütunlarında kartlar (#28).",
     },
     "tablo-manzara": {
         "label": "Duvar Tablosu: Doğa",

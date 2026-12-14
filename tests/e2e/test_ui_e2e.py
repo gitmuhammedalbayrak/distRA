@@ -29,6 +29,7 @@ from distra.kernel import DistraKernel  # noqa: E402
 from distra.network import DistraNetServer  # noqa: E402
 from distra.ontology import NodeType  # noqa: E402
 from distra.public_spaces import create_cafe_venue  # noqa: E402
+from distra.spatial_layout import get_room_layout, place_catalog_item  # noqa: E402
 from distra.travel import add_route  # noqa: E402
 
 try:
@@ -222,6 +223,39 @@ class BrowserEndToEnd(unittest.TestCase):
             wait_until(close_enough, f"the host to see the visitor at step {step}", timeout=10)
         stats = visitor.evaluate("window.__distraScene.poseStats()")
         self.assertGreater(stats["sent"], 1)
+        self.assert_no_page_errors()
+
+    def test_task_board_on_the_wall(self) -> None:
+        """#28: hang a board, add a card, drag it to "Yapılıyor", reopen the room and find it there."""
+        salon = self.cafe["salon"]["id"]
+        bounds = get_room_layout(self.k_b, salon)["bounds"]
+        board = place_catalog_item(self.k_b, room_id=salon, model_id="gorev-panosu", x=0.0, y=1.5,
+                                   z=bounds["min_z"] + 0.05, actor="bob")
+        page = self.open_page(self.b)
+        self.enter_3d(page)
+        wait_until(lambda: board["id"] in [b["id"] for b in page.evaluate("window.__distraScene.taskBoards()")],
+                   "the board in the 3D room")
+        self.assertTrue(page.evaluate("(id) => window.__distraScene.openTaskBoard(id)", board["id"]))
+        page.wait_for_selector("#gorev-panosu-modal [data-form]")
+        page.fill("#gorev-panosu-modal input[name=baslik]", "Kasa sayımı")
+        page.fill("#gorev-panosu-modal input[name=sorumlu]", "bob")
+        page.click("#gorev-panosu-modal button[type=submit]")
+        page.wait_for_selector('#gorev-panosu-modal .gp-col[data-sutun="yapilacak"] .gp-card')
+        page.locator('#gorev-panosu-modal .gp-col[data-sutun="yapilacak"] .gp-card').drag_to(
+            page.locator('#gorev-panosu-modal .gp-col[data-sutun="yapiliyor"]'))
+        page.wait_for_selector('#gorev-panosu-modal .gp-col[data-sutun="yapiliyor"] .gp-card')
+        page.click("#gorev-panosu-modal [data-close]")
+
+        # close and open the room again: a fresh page and scene
+        page.close()
+        page = self.open_page(self.b)
+        self.enter_3d(page)
+        wait_until(lambda: board["id"] in [b["id"] for b in page.evaluate("window.__distraScene.taskBoards()")],
+                   "the board after reopening")
+        page.evaluate("(id) => window.__distraScene.openTaskBoard(id)", board["id"])
+        moved = page.wait_for_selector('#gorev-panosu-modal .gp-col[data-sutun="yapiliyor"] .gp-card')
+        self.assertIn("Kasa sayımı", moved.inner_text())
+        self.assertIn("bob", moved.inner_text())
         self.assert_no_page_errors()
 
     def test_remote_desk_terminal_is_restricted(self) -> None:

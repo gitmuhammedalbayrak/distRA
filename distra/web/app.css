@@ -169,3 +169,18 @@ textarea { width: 100%; min-height: 240px; background: #090d14; color: var(--tex
 .view-cycle-badge { font-size: 11px; font-weight: 700; min-width: 18px; text-align: center; }
 /* In 3D the scene covers the page header; the same button floats at the top left above it. */
 body.view-3d .view-cycle { position: fixed; top: 12px; left: 12px; z-index: 1000; background: rgba(10,14,22,0.86); padding: 6px 10px; }
+
+/* Wall-mounted task board (#28) */
+.gp-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.gp-col { background: #0b1220; border: 1px solid var(--border); border-radius: 8px; padding: 8px; min-height: 180px; }
+.gp-col.gp-over { border-color: var(--gold); }
+.gp-col h4 { margin: 0 0 8px; font-size: 13px; color: var(--gold); display: flex; justify-content: space-between; }
+.gp-count { color: var(--muted, #94a3b8); font-weight: normal; }
+.gp-card { background: #111a2b; border: 1px solid #22314a; border-radius: 6px; padding: 7px 8px; margin-bottom: 6px; cursor: grab; }
+.gp-title { font-size: 13px; }
+.gp-meta { font-size: 11px; color: #94a3b8; margin-top: 3px; }
+.gp-moves { display: flex; gap: 4px; justify-content: flex-end; margin-top: 4px; }
+.gp-moves .crumb { padding: 1px 7px; font-size: 11px; }
+.gp-form { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.gp-form input { flex: 1 1 140px; background: #090d14; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+@media (max-width: 720px) { .gp-board { grid-template-columns: 1fr; } }
