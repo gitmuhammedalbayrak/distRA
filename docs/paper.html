@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>distRA: Mekânsal Ontolojiye Sahip Kiosk-Modlu Linux Dağıtımı ve Çoklu-Ajan Sistemi</title>
+  <meta name="description" content="distRA Linux Dağıtımı teknik raporu: kendi kendini kapsamayan mekânsal ontoloji, kiosk-modlu 3D/WebXR masaüstü, iki kademeli yetki terminali ve termal yönetişimli yapay zekâ ajan mimarisi." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="distRA: Mekânsal Ontolojiye Sahip Kiosk-Modlu Linux Dağıtımı ve Çoklu-Ajan Sistemi" />
+  <meta property="og:description" content="Kendi kendini kapsamayan 10 katmanlı mekânsal ontoloji, Saray/oda iki kademeli terminal ve termal korumalı yerel AI ajanlarına sahip kiosk-modlu Linux dağıtımı." />
+  <meta property="og:url" content="https://gitmuhammedalbayrak.github.io/distRA/" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #fcfbf8;
+      --surface: #f4f2ec;
+      --ink: #18181b;
+      --muted: #52525b;
+      --rule: #e4e2da;
+      --accent: #1e40af;
+      --code-bg: #f3f4f6;
+      --serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+      --sans: 'Inter', system-ui, -apple-system, sans-serif;
+      --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 18px;
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(30, 64, 175, 0.25); }
+    a:hover { border-bottom-color: var(--accent); }
+
+    /* Top scholarly bar */
+    .topbar {
+      border-bottom: 1px solid var(--rule);
+      background: rgba(252, 251, 248, 0.94);
+      position: sticky; top: 0; z-index: 40;
+      backdrop-filter: blur(8px);
+    }
+    .topbar-inner {
+      max-width: 980px; margin: 0 auto; padding: 11px 24px;
+      display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+      font-family: var(--sans); font-size: 13px; color: var(--muted);
+    }
+    .topbar-title { font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
+    .topbar-nav { display: flex; gap: 18px; flex-wrap: wrap; }
+    .topbar-nav a { color: var(--muted); border-bottom: none; }
+    .topbar-nav a:hover { color: var(--ink); }
+
+    /* Layout */
+    .page { max-width: 820px; margin: 0 auto; padding: 52px 24px 84px; }
+
+    /* Paper Header */
+    .paper-meta {
+      font-family: var(--sans); font-size: 12.5px; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-bottom: 12px;
+    }
+    h1 {
+      font-size: clamp(28px, 4.2vw, 40px); line-height: 1.18; font-weight: 700;
+      letter-spacing: -0.02em; margin: 0 0 18px;
+    }
+    .authors {
+      font-family: var(--sans); font-size: 14.5px; color: var(--muted);
+      margin-bottom: 22px; line-height: 1.6;
+    }
+    .authors strong { color: var(--ink); font-weight: 600; }
+    .artifact-links {
+      display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 34px;
+      font-family: var(--sans); font-size: 13px;
+    }
+    .artifact-links a {
+      padding: 5px 12px; border: 1px solid var(--rule); border-radius: 5px;
+      background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--rule);
+    }
+    .artifact-links a:hover { border-color: var(--ink); }
+
+    /* Abstract */
+    .abstract {
+      border-top: 1.5px solid var(--ink);
+      border-bottom: 1px solid var(--rule);
+      padding: 20px 0 22px;
+      margin-bottom: 40px;
+      font-size: 17px;
+    }
+    .abstract-label {
+      font-family: var(--sans); font-size: 12px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.09em; color: var(--ink);
+      display: block; margin-bottom: 8px;
+    }
+
+    /* Sections */
+    h2 {
+      font-size: 24px; font-weight: 700; margin: 44px 0 14px;
+      padding-bottom: 6px; border-bottom: 1px solid var(--rule);
+      letter-spacing: -0.015em;
+    }
+    h3 { font-size: 19px; font-weight: 600; margin: 28px 0 10px; }
+    p { margin: 0 0 16px; text-align: justify; hyphens: auto; }
+
+    /* Formal Definition / Theorem Boxes */
+    .formal {
+      margin: 24px 0; padding: 16px 20px;
+      background: var(--surface); border-left: 3px solid var(--ink);
+      font-size: 16px;
+    }
+    .formal-title {
+      font-family: var(--sans); font-size: 12px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink);
+      margin-bottom: 6px;
+    }
+    code {
+      font-family: var(--mono); font-size: 0.84em; background: var(--code-bg);
+      padding: 1.5px 5px; border-radius: 3px;
+    }
+    pre {
+      font-family: var(--mono); font-size: 13px; line-height: 1.55;
+      background: #f6f6f3; border: 1px solid var(--rule); border-radius: 4px;
+      padding: 14px 16px; overflow-x: auto; margin: 18px 0; color: #1f2937;
+    }
+
+    /* Figures & Tables */
+    figure {
+      margin: 28px 0; padding: 18px; border: 1px solid var(--rule);
+      background: #ffffff; border-radius: 4px;
+    }
+    figcaption {
+      font-family: var(--sans); font-size: 13px; color: var(--muted);
+      margin-top: 12px; line-height: 1.5;
+    }
+    table {
+      width: 100%; border-collapse: collapse; margin: 22px 0;
+      font-family: var(--sans); font-size: 13.5px;
+    }
+    th, td {
+      text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule);
+      vertical-align: top;
+    }
+    th {
+      border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink);
+      font-weight: 600; color: var(--ink);
+    }
+
+    /* Interactive Formal Inspector (Subtle, Academic) */
+    .inspector-bar {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;
+      font-family: var(--sans);
+    }
+    .onto-btn {
+      font-family: var(--mono); font-size: 12px; padding: 4px 10px;
+      border: 1px solid var(--rule); background: var(--surface); color: var(--ink);
+      border-radius: 3px; cursor: pointer;
+    }
+    .onto-btn.active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+    .onto-panel {
+      font-family: var(--sans); font-size: 14px; padding: 12px 14px;
+      border: 1px solid var(--rule); background: var(--paper); line-height: 1.55;
+    }
+
+    /* References */
+    .refs { font-size: 15px; padding-left: 22px; }
+    .refs li { margin-bottom: 10px; }
+
+    footer {
+      border-top: 1px solid var(--rule); margin-top: 56px; padding-top: 22px;
+      font-family: var(--sans); font-size: 12.5px; color: var(--muted);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <p style="max-width:860px;margin:16px auto 0;padding:0 24px;font:14px/1.5 system-ui,sans-serif;"><a href="index.html">← distRA ana sayfa / home</a> · Teknik rapor, sürüm 0.7.0 dönemi; güncel yüzeyler için <a href="API.md">API.md</a> ve <a href="https://github.com/gitmuhammedalbayrak/distRA/blob/main/CHANGELOG.md">CHANGELOG</a>.</p>
+  <div class="topbar">
+    <div class="topbar-inner">
+      <span class="topbar-title">distRA Technical Monograph &middot; v0.7.0</span>
+      <nav class="topbar-nav">
+        <a href="#motivation">1. Felsefe</a>
+        <a href="#ontology">2. Ontoloji</a>
+        <a href="#capability">3. Yetki Modeli</a>
+        <a href="#agents">4. Ajanlar &amp; Termal</a>
+        <a href="#evaluation">5. Linux Distrosu</a>
+        <a href="#related">6. İlişkili Çalışmalar</a>
+        <a href="ARCHITECTURE.tr.md">Tam Mimari</a>
+      </nav>
+    </div>
+  </div>
+
+  <main class="page">
+    <div class="paper-meta">Sistem Mimarisi ve Linux Dağıtımı Teknik Raporu &bull; Aralık 2026 &bull; Sürüm 0.7.0</div>
+    <h1>distRA: Kendi Kendini Kapsamayan Mekânsal Ontolojiye Sahip Kiosk-Modlu Linux Dağıtımı ve Çoklu-Ajan Sistemi</h1>
+    <div class="authors">
+      <strong>Muhammed Albayrak</strong> &middot; distRA Systems Project<br/>
+      Depo: <a href="https://github.com/gitmuhammedalbayrak/distRA" target="_blank" rel="noopener">github.com/gitmuhammedalbayrak/distRA</a>
+    </div>
+
+    <div class="artifact-links">
+      <a href="https://github.com/gitmuhammedalbayrak/distRA/releases/tag/v0.7.0" target="_blank" rel="noopener">[Artifact] Canlı Linux ISO (v0.7.0)</a>
+      <a href="ARCHITECTURE.tr.md">[Doküman] Mimari Spesifikasyon (TR)</a>
+      <a href="ARCHITECTURE.md">[Paper] Architecture (EN)</a>
+      <a href="PROMPT_ENGINEERING.md">[Not] Küçük Yerel Modeller İçin Bağlam Mühendisliği</a>
+    </div>
+
+    <div class="abstract">
+      <span class="abstract-label">Öz (Abstract)</span>
+      Geleneksel POSIX ve hiyerarşik dosya sistemleri, 1970'lerin teletayp soyutlamalarından miras kalan sınırsız iç içe dizin (<code>folder-in-folder</code>) yapısına dayanır. Bu soyutlama hem insan bilişi açısından mekânsal yönelim kaybına yol açmakta, hem de otonom yapay zekâ ajanları için sınırları belirsiz bir yetki ve bağlam alanı üretmektedir. Bu çalışmada, doğrudan kiosk-modlu 3D/WebXR mekânsal kabuğa önyüklenen bağımsız bir <strong>Linux dağıtımı</strong> olan <strong>distRA</strong> sunulmaktadır: (i) hiçbir varlığın kendi türünü kapsayamadığı katı 10 katmanlı bir <em>mekânsal ontoloji</em>, (ii) fiziksel konumla belirlenen iki kademeli bir <em>yetki ve terminal modeli</em> (<code>Saray</code> içi tam Linux kabuğu vs. çalışma odası içi kısıtlı mekânsal kabuk) ve (iii) donanım sıcaklık eşiklerini kapalı döngüde gözeten <em>temsili çoklu-ajan yürütme katmanı</em>. Sistem; önyüklenebilir canlı Linux ISO imajı (<code>distra-os.iso</code>), Fedora tabanlı QEMU/Boxes ve Podman görüntüleri, sıfır dış bağımlılıklı Python çekirdeği ve MCP sunucusu olarak doğrulanmıştır.
+    </div>
+
+    <h2 id="motivation">1. Giriş ve Epistemolojik Motivasyon</h2>
+    <p>
+      Modern işletim sistemleri, bilgiyi saklarken insan belleğinin doğasına aykırı bir varsayımla hareket eder: her şey sınırsız derinlikte birbirinin içine yerleştirilebilen soyut "dizin" düğümleridir. Oysa insan zihni bilgiyi <em>yerler, odalar, masalar ve fiziksel sınırlar</em> üzerinden örgütler (loci yöntemi). Bir mühendisin zihninde "arşiv odasındaki mavi dolabın içindeki proje dosyası" somut bir adrestir; buna karşın <code>/var/lib/app/data/v2/tmp/old/</code> gibi bir yol, anlamsal sınırlarını kaybetmiş derin bir ağaçtır.
+    </p>
+    <p>
+      Büyük dil modellerinin (LLM) işletim sistemine aktör olarak girmesiyle bu sorun derinleşmiştir. Geleneksel bir kabukta çalışan ajan, dosya sisteminin neresinin kendisine ait olduğunu, hangi dizinde kalıcı artifact bırakması gerektiğini ve hangi sınırların dışına çıkamayacağını yapısal olarak bilemez; sonuç olarak <code>/tmp</code> içinde sahipsiz dosyalar üretir veya yanlış dizinleri değiştirir.
+    </p>
+    <p>
+      <strong>distRA'nın temel tezi</strong> şudur: <em>Dosya sistemi yalnızca depolama katmanı değil, hem insan hem yapay zekâ aktörleri için ortak bir mekânsal sözleşme olmalıdır.</em> Bu sözleşme iki ilkeye dayanır: (1) kapsama ilişkisi katı bir kısmi sıralamadır ve kendi türünü kapsamak yasaktır; (2) çalışma ortamı ile yetki sınırı, aktörün bulunduğu mekânsal düğümden türetilir.
+    </p>
+
+    <h2 id="ontology">2. Biçimsel Mekânsal Ontoloji ve Değişmezler</h2>
+    <p>
+      distRA çekirdeği (<code>distra/kernel.py</code>, <code>distra/ontology.py</code>), tüm varlıkları on ayrık düğüm türüne ayırır. Her düğümün kabul edebileceği alt düğüm kümesi <code>allowed_children_for(node_type)</code> fonksiyonu ile derleme/çalışma zamanında sabitlenmiştir.
+    </p>
+
+    <div class="formal">
+      <div class="formal-title">Tanım 1 (Katı Kapsama Değişmezi)</div>
+      Herhangi iki düğüm <code>u, v</code> için <code>v ∈ children(u)</code> ise <code>type(u) ≠ type(v)</code> olmak zorundadır. Ayrıca her <code>Beylik</code> düğümü altında en fazla bir adet <code>Saray</code> düğümü bulunabilir; buna karşın birden fazla <code>Bina</code> oluşturulabilir. Yaprak belge birimi olan <code>Evrak</code> düz (flat) içerik taşır ve alt düğüm alamaz.
+    </div>
+
+    <figure>
+      <div class="inspector-bar" id="onto-buttons"></div>
+      <div class="onto-panel" id="onto-panel"></div>
+      <figcaption><strong>Şekil 1.</strong> distRA mekânsal hiyerarşisi. Bir düğüm türü seçildiğinde ontolojik rolü ve izin verilen doğrudan alt düğümleri görüntülenir.</figcaption>
+    </figure>
+
+    <p>
+      Bu kısıtlama, klasik "içi boş klasör cehennemi" ve "dosya içinde dosya" anomalilerini ontoloji düzeyinde imkânsız kılar. Örneğin bir <code>Masa</code> üzerinde doğrudan <code>Evrak</code> veya <code>Dosya</code> bulunabilir; ancak bir <code>Oda</code> içinde doğrudan <code>Evrak</code> bırakılamaz — önce bir <code>Masa</code> veya <code>Dolap</code> tanımlanmalıdır. Böylece hem 2D masaüstü hem de 3D/WebXR dünyası aynı veri modelini yorumlayarak deterministik bir mekân oluşturur.
+    </p>
+
+    <h2 id="capability">3. Yetki Sınırı ve İki Kademeli Terminal Modeli</h2>
+    <p>
+      Bir işletim sisteminde programlama ve çekirdek etkileşimi kaçınılmazdır; ancak her çalışma masasına tam kök/kabuk erişimi (ambient authority) vermek en temel güvenlik ilkesini ihlal eder. distRA bu çelişkiyi, yetkiyi mekânsal konuma bağlayarak çözer (bkz. Tablo 1).
+    </p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Mekânsal Bağlam</th>
+          <th>Yürütme Modu</th>
+          <th>İzin Verilen İşlemler</th>
+          <th>Mimari Gerekçe</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>Saray</code> altındaki masalar (Egemen)</td>
+          <td><code>full</code> (Tam Linux Kabuğu)</td>
+          <td><code>bash -lc</code> üzerinden tüm sistem, derleyici, test ve paket araçları</td>
+          <td>Egemenlik düğümü tekildir; işletim sisteminin kendisiyle konuşma ve programlama yetkisi burada toplanır.</td>
+        </tr>
+        <tr>
+          <td><code>Bina</code> / <code>Oda</code> masaları (Çalışan / Ajan)</td>
+          <td><code>restricted</code> (Kısıtlı Mekânsal Kabuk)</td>
+          <td><code>help</code>, <code>whoami</code>, <code>pwd</code>, <code>ls</code>, <code>read</code>, <code>write</code>, <code>calc</code> (AST doğrulamalı aritmetik)</td>
+          <td>İzolasyon ve en az yetki ilkesi; işletim sistemi komutları (<code>uname</code>, <code>rm</code> vb.) <code>[YETKİ SINIRI]</code> ile reddedilir.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>
+      Sunucu tarafında <code>POST /api/gui/terminal</code> uç noktası, istemciden gelen bildirime güvenmek yerine düğümün ata zincirini (<code>kernel.get_ancestors(node_id)</code>) doğrular. Yalnızca zincirde <code>NodeType.SARAY</code> varsa sistem kabuğu çağrılır; aksi hâlde komut yalnızca sandbox içi mekânsal yorumlayıcıda değerlendirilir.
+    </p>
+
+    <h2 id="agents">4. Temsili Çoklu-Ajan Koordinasyonu ve Termal Yönetişim</h2>
+    <p>
+      distRA'da yapay zekâ ajanları arka planda görünmez süreçler olarak değil, kendi odalarında ve masalarında oturan <em>temsili aktörler</em> olarak modellenir. Her departman ajanı (örneğin <code>ajan-kg</code>, <code>ajan-kkl</code>, <code>ajan-uretim-arge</code>, <code>ajan-ihracat</code>), kendisinden önceki ajanın ürettiği gerçek evrak özetini okuyarak zincirleme rapor yazar ve çıktıyı kendi masasına kaydeder.
+    </p>
+
+    <h3>4.1 Küçük Yerel Modeller ve Bağlam Hijyeni</h3>
+    <p>
+      Yerel GPU üzerinde çalışan küçük parametre boyutlu modellerle (<code>qwen2.5:3b</code>) yapılan deneylerimiz, istem (prompt) içine sızan HTML/menü gürültüsünün doğrudan çıktı kalitesini bozduğunu göstermiştir. Bu nedenle bağlam enjeksiyonu, ham web sayfaları yerine damıtılmış alan özetleri ve odak ürün seçimi üzerinden yapılır; bu bulgu ayrıca <a href="PROMPT_ENGINEERING.md">PROMPT_ENGINEERING.md</a> notunda belgelenmiştir.
+    </p>
+
+    <h3>4.2 Kapalı Döngü Termal Koruma</h3>
+    <p>
+      Yerel çıkarım (inference) iş yükleri dizüstü donanımlarda hızla termal daralmaya yol açar. <code>distra/thermals.py</code> modülü, her ajan adımından önce ve sonra <code>sysfs</code> / <code>hwmon</code> sensörlerinden GPU ve CPU sıcaklıklarını örnekler (varsayılan eşikler: GPU &lt; 72°C, CPU &lt; 78°C). Eşik aşıldığında boru hattı otomatik soğuma penceresine girer.
+    </p>
+
+    <h2 id="evaluation">5. Linux Dağıtımı, Sistem Mimarisi ve Doğrulama</h2>
+    <p>
+      distRA yalnızca masaüstü üstünde çalışan bir uygulama değil; Linux çekirdeği üzerinde doğrudan tam ekran <strong>kiosk-modlu</strong> mekânsal kabuğa önyüklenen (<code>distro/</code>) bağımsız bir <strong>Linux dağıtımıdır</strong>. Çekirdek katmanı sıfır dış Python bağımlılığıyla çalışır; ağ federasyonu (<code>distra-net</code>) ülkeler arası evrak aktarımını sağlar ve yerleşik JSON-RPC <strong>MCP</strong> sunucusu harici araçların aynı ontoloji kurallarıyla odaya/masaya erişmesine olanak tanır.
+    </p>
+
+<pre># 1. Kaynak koddan deterministik test paketini çalıştırma
+node --check distra/web/js/*.js
+python3 -m unittest discover -s tests -v
+
+# 2. Mekânsal masaüstü ve 3D/WebXR arayüzünü başlatma
+./bin/distra --root ./distra_world gui --port 8484
+
+# 3. Termal korumalı çoklu-ajan boru hattını çalıştırma
+./bin/distra --root ./distra_world medicavet-run --model qwen2.5:3b --cooldown 6</pre>
+
+    <p>
+      Sürekli bütünleşme katmanı (<code>.github/workflows/build-distro.yml</code>), her ana dal güncellemesinde birim testlerini çalıştırır ve önyüklenebilir Linux canlı ISO imajını (<code>distra-os.iso</code>) üretir. Güncel dağıtım yapısı <a href="https://github.com/gitmuhammedalbayrak/distRA/releases/tag/v0.7.0" target="_blank" rel="noopener">v0.7.0</a> sürümünde yayınlanmıştır.
+    </p>
+
+    <h2 id="related">6. İlişkili Çalışmalar ve Konumlandırma</h2>
+    <p>
+      distRA üç ayrı araştırma hattının kesişiminde yer alır: (a) 3D/mekânsal pencere yöneticileri, (b) ajan odaklı işletim sistemleri ve (c) kiosk-modlu Linux dağıtımları.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Sistem / Proje</th>
+          <th>Temel Yaklaşım</th>
+          <th>distRA'dan Farkı</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Project Looking Glass / BumpTop</strong></td>
+          <td>Klasik 2D pencereleri veya dosyaları 3D uzaya/fizik masasına taşır.</td>
+          <td>Altta geleneksel iç içe POSIX/NTFS klasörlerini korur; çoklu-ajan yürütme veya ontolojik kapsama sınırı yoktur.</td>
+        </tr>
+        <tr>
+          <td><strong>Croquet OS (Alan Kay vd.)</strong></td>
+          <td>Masaüstü metaforunu terk edip eşler arası (P2P) paylaşımlı 3D dünya kurar.</td>
+          <td>Eşzamanlı iş birliğine odaklanır; Linux dağıtımı, iki kademeli yetki terminali ve LLM ajan yönetişimi içermez.</td>
+        </tr>
+        <tr>
+          <td><strong>SimulaVR</strong></td>
+          <td>Godot ve wlroots üzerinde çalışan Linux VR pencere yöneticisidir.</td>
+          <td>Mevcut X11/Wayland pencerelerini VR'a yansıtır; kendi dosya sistemi ontolojisi veya gömülü ajan katmanı tanımlamaz.</td>
+        </tr>
+        <tr>
+          <td><strong>AIOS (Rutgers) &amp; AI-Native Distrolar</strong></td>
+          <td>LLM zamanlaması, bellek yönetimi veya ön-yüklü CLI ajanları sunan Linux dağıtımları (ör. Omarchy, Gnoppix AI).</td>
+          <td>Klasik terminal ve POSIX dizin ağacı üzerinde çalışırlar; ajanları ve insanları aynı 3D mekânsal odalarda buluşturmazlar.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>Kaynakça ve Ek Dokümanlar</h2>
+    <ol class="refs">
+      <li><a href="ARCHITECTURE.tr.md">distRA Mekânsal Mimari ve Ontoloji Spesifikasyonu (Türkçe)</a> — Düğüm tipleri, ACL kuralları ve disk düzeni.</li>
+      <li><a href="ARCHITECTURE.md">distRA Spatial Architecture Specification (English)</a> — System invariants and protocol overview.</li>
+      <li><a href="PROMPT_ENGINEERING.md">Yerel Küçük Modellerde Bağlam ve Format Mühendisliği</a> — 3B parametre sınıfı modeller için gözlemler.</li>
+      <li>Pike, R., Presotto, D., et al. <em>Plan 9 from Bell Labs</em> (1995) — Süreç başına ad uzayları ve kaynakların dosya olarak temsili.</li>
+      <li>Klein, G., et al. <em>seL4: Formal Verification of an OS Kernel</em> (2009) — Yetenek (capability) temelli erişim kontrolü.</li>
+      <li>Smith, D. A., Kay, A., et al. <em>Croquet — A Collaboration System Architecture</em> (2003) — Paylaşımlı mekânsal çalışma uzayları.</li>
+      <li>Mei, K., et al. <em>AIOS: LLM Agent Operating System</em> (Rutgers, 2024) — Büyük dil modeli ajanları için çekirdek zamanlama soyutlamaları.</li>
+    </ol>
+
+    <footer>
+      <span>distRA Systems Project &bull; Açık Kaynak Teknik Raporu</span>
+      <span><a href="https://github.com/gitmuhammedalbayrak/distRA" target="_blank" rel="noopener">github.com/gitmuhammedalbayrak/distRA</a></span>
+    </footer>
+  </main>
+
+  <script>
+    const ONTOLOGY = [
+      { n: "ulke", children: ["arazi"], desc: "Egemenlik ve kimlik sınırı. Ülkeler arası belge federasyonu (distra-net) bu düzeyde tanımlanır." },
+      { n: "arazi", children: ["beylik"], desc: "Fiziksel disk bölümü veya 3D Teknoloji Köyü bölgesi (ör. disk0, ar-ge-koyu)." },
+      { n: "beylik", children: ["saray", "bina"], desc: "Yönetim ve kiracı sınırı. Her beylikte en fazla 1 Saray ve N adet Bina bulunabilir." },
+      { n: "saray", children: ["kat"], desc: "Tekil egemenlik yapısı. Altındaki masalar tam Linux kabuğu (mode: full) yetkisine sahiptir." },
+      { n: "bina", children: ["kat"], desc: "Departman ve ajan çalışma yapısı. Altındaki masalar kısıtlı mekânsal terminal (mode: restricted) kullanır." },
+      { n: "kat", children: ["oda"], desc: "Yapı içi dikey katman; odaları gruplar." },
+      { n: "oda", children: ["masa", "dolap"], desc: "İnsan ve yapay zekâ aktörlerinin buluştuğu etkileşim birimi; pano ve oda eşyaları burada yaşar." },
+      { n: "masa", children: ["klasor", "dosya", "evrak"], desc: "Aktif çalışma yüzeyi ve iki kademeli bilgisayar terminali barındıran düğüm." },
+      { n: "dolap", children: ["klasor", "dosya"], desc: "Salt arşivleme düğümü; yalnızca dolap içeren odalar 3D sahnede arşiv odası olarak çizilir." },
+      { n: "klasor / dosya / evrak", children: ["evrak (yaprak)"], desc: "İç içe klasör/dosya yasaktır. Evrak, düz içerik taşıyan son yaprak düğümdür." }
+    ];
+
+    const btnBar = document.getElementById("onto-buttons");
+    const panel = document.getElementById("onto-panel");
+
+    function selectOnto(idx) {
+      document.querySelectorAll(".onto-btn").forEach((b, i) => b.classList.toggle("active", i === idx));
+      const item = ONTOLOGY[idx];
+      panel.innerHTML =
+        `<strong>Düğüm Türü:</strong> <code>${item.n}</code> &nbsp;|&nbsp; ` +
+        `<strong>İzinli Alt Düğümler:</strong> <code>${item.children.join(", ")}</code><br/>` +
+        `<span style="color:#52525b;">${item.desc}</span>`;
+    }
+
+    ONTOLOGY.forEach((item, idx) => {
+      const b = document.createElement("button");
+      b.className = "onto-btn";
+      b.textContent = item.n;
+      b.onclick = () => selectOnto(idx);
+      btnBar.appendChild(b);
+    });
+    selectOnto(0);
+  </script>
+</body>
+</html>
