@@ -7,6 +7,7 @@ with schema `distra.paper.v1`, keeping full compatibility with plain-text Evrak.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -132,6 +133,20 @@ def enrich_paper_doc(doc: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Fields that record what happened to a document rather than what it says (#54).
+FLOW_FIELDS = frozenset({"flow", "updated_at"})
+
+
+def paper_content_digest(doc: dict[str, Any]) -> str:
+    """SHA-256 over the document's content, ignoring flow/audit fields and derived totals."""
+    body = {k: v for k, v in doc.items() if k not in FLOW_FIELDS}
+    body = json.loads(json.dumps(body))
+    for page in body.get("pages") or []:
+        page.pop("totals", None)
+    canonical = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _sync_node_metadata(doc: dict[str, Any]) -> dict[str, Any]:
     cover = doc.get("cover") or {}
     meta: dict[str, Any] = {
@@ -158,6 +173,20 @@ def _save_paper_doc(
     clean_doc = json.loads(json.dumps(doc))
     for page in clean_doc.get("pages") or []:
         page.pop("totals", None)
+    existing = kernel.get_child_by_name(parent_id, name, NodeType.EVRAK)
+    if existing is not None:
+        previous = parse_paper_doc(kernel.read_evrak(existing.id))
+        if previous and (previous.get("cover") or {}).get("certified"):
+            strip = {"addenda", "suggestions"}
+            before = paper_content_digest({k: v for k, v in previous.items() if k not in strip})
+            after = paper_content_digest({k: v for k, v in clean_doc.items() if k not in strip})
+            if before != after:
+                raise PaperError(f"'{name}' tasdikli bir defter; yalnızca ek kayıt eklenebilir.")
+        if previous and (previous.get("flow") or {}).get("locked"):
+            if paper_content_digest(previous) != paper_content_digest(clean_doc):
+                raise PaperError(
+                    f"'{name}' imzalandı; içeriği artık değiştirilemez. Değişiklik için yeni bir belge düzenleyin."
+                )
     clean_doc["updated_at"] = _now_iso()
     raw = json.dumps(clean_doc, ensure_ascii=False, indent=2)
     node = kernel.write_evrak(
@@ -467,11 +496,26 @@ def add_suggestion(
     clean_note = note.strip()
     if not clean_note:
         raise PaperValidationError("Kenar notu / öneri metni boş olamaz.")
-    if kind not in ("cell_suggestion", "margin_note"):
+    if kind not in ("cell_suggestion", "margin_note", "text_suggestion"):
         raise PaperValidationError(f"Geçersiz öneri tipi: {kind}")
 
     node, doc = _load_paper_doc(kernel, evrak_id)
-    page = _find_page(doc, page_no)
+    if doc.get("doc_kind") == "document":
+        # Written documents (#53): `page_no` names the block (1-based); a text suggestion proposes new
+        # rich text for that block in light markup (**kalın**, *italik*, __altı çizili__).
+        blocks = doc.get("blocks") or []
+        if not 1 <= int(page_no) <= len(blocks):
+            raise PaperValidationError(f"Blok {page_no} bulunamadı.")
+        if kind == "cell_suggestion":
+            kind = "text_suggestion" if proposed_value is not None else "margin_note"
+        if kind == "text_suggestion" and blocks[int(page_no) - 1].get("type") not in ("heading", "paragraph"):
+            raise PaperValidationError("Metin önerisi yalnızca başlık ve paragraf bloklarına yapılabilir.")
+        row_id = col_key = None
+        page: dict[str, Any] = {}
+    else:
+        if kind == "text_suggestion":
+            raise PaperValidationError("Metin önerisi yalnızca yazı belgelerinde kullanılır.")
+        page = _find_page(doc, page_no)
     if row_id is not None:
         if page.get("page_kind") != "table":
             raise PaperValidationError("Satır referansı yalnızca tablo sayfasında kullanılabilir.")
@@ -547,6 +591,15 @@ def resolve_suggestion(
         row["cells"] = _validate_row_cells(columns, merged, partial=False)
         row["updated_at"] = _now_iso()
         row["updated_by"] = actor
+
+    if accept and sug.get("kind") == "text_suggestion" and doc.get("doc_kind") == "document":
+        from .documents import runs_from_markup
+
+        blocks = doc.get("blocks") or []
+        idx = int(sug["page_no"]) - 1
+        if not 0 <= idx < len(blocks):
+            raise PaperValidationError("Önerinin bağlı olduğu blok artık mevcut değil.")
+        blocks[idx]["runs"] = runs_from_markup(str(sug.get("proposed_value") or ""))
 
     sug["status"] = "accepted" if accept else "rejected"
     sug["resolved_by"] = actor
@@ -1227,6 +1280,22 @@ def deliver_correspondence(
             delivered_node.id,
             f"kind={kind} to={recipient_name}",
         )
+    # Incoming/outgoing registers (#54).
+    from .evrak_flow import record_delivery
+
+    raw_enclosed = src_doc.get("enclosed_doc")
+    enclosed: dict[str, Any] = raw_enclosed if isinstance(raw_enclosed, dict) else {}
+    number = ((enclosed.get("flow") or {}).get("number")) or ((src_doc.get("flow") or {}).get("number"))
+    subject = str(enclosed.get("subject") or (enclosed.get("cover") or {}).get("title") or src_node.name)
+    record_delivery(
+        kernel,
+        src_node.id,
+        delivered_node.id,
+        actor=actor,
+        recipient=str(recipient_name or ""),
+        subject=subject,
+        number=number,
+    )
     return delivered_node, saved_doc
 
 

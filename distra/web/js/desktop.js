@@ -157,6 +157,9 @@ function render(data) {
   if (data.allowed.includes("evrak") && window.renderPaperCreateToolbar) {
     window.renderPaperCreateToolbar(tb, data);
   }
+  if (data.allowed.includes("evrak") && window.renderEvrakDeskToolbar) {
+    window.renderEvrakDeskToolbar(tb, data);
+  }
 
   document.getElementById("allowed-box").textContent =
     data.allowed.length ? data.allowed.join(", ") : "(Burada yeni öğe açılamaz)";

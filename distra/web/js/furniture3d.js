@@ -280,6 +280,53 @@ window.buildFurnitureMesh = function buildFurnitureMesh(modelId, materialKey, sp
     header.position.set(0, 0.018, -0.08);
     grp.add(sheet, header);
     hitMesh = sheet;
+  } else if (modelId === "evrak-defter-ciltli" || modelId === "evrak-defter-spiral") {
+    // Notebooks (#49): a stack of pages between covers; bound ones get a spine, spiral ones rings.
+    const spiral = modelId === "evrak-defter-spiral";
+    const coverMat = new THREE.MeshStandardMaterial({ color: spiral ? 0x0f766e : 0x7f1d1d, roughness: 0.6 });
+    const pages = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.028, 0.31), new THREE.MeshStandardMaterial({ color: 0xfdfbf3, roughness: 0.9 }));
+    pages.position.y = 0.02;
+    const bottomCover = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.006, 0.32), coverMat);
+    bottomCover.position.y = 0.003;
+    const topCover = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.006, 0.32), coverMat);
+    topCover.position.y = 0.037;
+    grp.add(pages, bottomCover, topCover);
+    if (spiral) {
+      for (let i = 0; i < 9; i++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.003, 6, 12), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.3 }));
+        ring.rotation.y = Math.PI / 2;
+        ring.position.set(-0.12, 0.02, -0.135 + i * 0.034);
+        grp.add(ring);
+      }
+    } else {
+      const spine = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.042, 0.32), coverMat);
+      spine.position.set(-0.122, 0.021, 0);
+      grp.add(spine);
+    }
+    hitMesh = topCover;
+  } else if (modelId === "evrak-kareli" || modelId === "evrak-yazi") {
+    // Work sheet (grid paper) or a typed document.
+    const sheet = new THREE.Mesh(new THREE.BoxGeometry(modelId === "evrak-yazi" ? 0.24 : 0.34, 0.012, modelId === "evrak-yazi" ? 0.3 : 0.26), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }));
+    sheet.position.y = 0.006;
+    grp.add(sheet);
+    if (modelId === "evrak-kareli") {
+      const lineMat = new THREE.MeshBasicMaterial({ color: 0x93c5fd });
+      for (let i = -3; i <= 3; i++) {
+        const v = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.002, 0.24), lineMat);
+        v.position.set(i * 0.045, 0.013, 0);
+        const hz = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.002, 0.002), lineMat);
+        hz.position.set(0, 0.013, i * 0.034);
+        grp.add(v, hz);
+      }
+    } else {
+      const textMat = new THREE.MeshBasicMaterial({ color: 0x475569 });
+      for (let i = 0; i < 7; i++) {
+        const ln = new THREE.Mesh(new THREE.BoxGeometry(i === 0 ? 0.12 : 0.18, 0.002, 0.006), textMat);
+        ln.position.set(i === 0 ? 0 : -0.01, 0.013, -0.11 + i * 0.03);
+        grp.add(ln);
+      }
+    }
+    hitMesh = sheet;
   } else if (String(modelId).startsWith("tablo-")) {
     const artColor = modelId === "tablo-manzara" ? 0x38bdf8 : (modelId === "tablo-teknoloji" ? 0x8b5cf6 : 0x14b8a6);
     const frame = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 0.07), mainMat);

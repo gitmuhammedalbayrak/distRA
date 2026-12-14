@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from distra.kernel import DistraKernel
-from distra.migrations import SCHEMA_VERSION, MigrationError, backup_path, inspect_world
+from distra.migrations import MIGRATIONS, SCHEMA_VERSION, MigrationError, backup_path, inspect_world
 from distra.ontology import NodeType
 from distra.paper import PAPER_SCHEMA, PAPER_SCHEMA_UPGRADES, PaperValidationError, parse_paper_doc, upgrade_paper_doc
 
@@ -47,7 +47,7 @@ class RegistryMigrationTests(unittest.TestCase):
 
             kernel = DistraKernel(world)
             try:
-                self.assertEqual(kernel.schema_info["applied"], ["baseline-v0.7.0", "schema-migrations-log"])
+                self.assertEqual(kernel.schema_info["applied"], [m.name for m in MIGRATIONS])
                 backup = backup_path(world.resolve() / "registry.db", 0)
                 self.assertEqual(Path(kernel.schema_info["backup_file"]).resolve(), backup.resolve())
                 self.assertTrue(backup.exists())
@@ -58,7 +58,7 @@ class RegistryMigrationTests(unittest.TestCase):
                 log = conn.execute("SELECT version, name FROM schema_migrations ORDER BY version").fetchall()
                 conn.close()
                 self.assertEqual(before, after)
-                self.assertEqual(log, [(2, "schema-migrations-log")])
+                self.assertEqual(log, [(m.version, m.name) for m in MIGRATIONS if m.version >= 2])
 
                 oda = kernel.resolve_path("/turkiye/disk0/ana-beylik/saray/kat-1/ana-oda")
                 masa = kernel.get_child_by_name(oda.id, "main", NodeType.MASA)

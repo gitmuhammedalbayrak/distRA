@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from . import agents, desktop, layout, paper, paper_pages, realtime, terminal, travel, venues
+from . import agents, desktop, evrak, layout, paper, paper_pages, realtime, terminal, travel, venues
 from ._context import RouteContext
 
 Handler = Callable[[Any, RouteContext], None]
 
-_MODULES = (agents, desktop, layout, paper, paper_pages, realtime, terminal, travel, venues,)
+_MODULES = (agents, desktop, evrak, layout, paper, paper_pages, realtime, terminal, travel, venues,)
 
 GET_ROUTES: dict[str, Handler] = {}
 GET_PREFIX_ROUTES: dict[str, Handler] = {}
