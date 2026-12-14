@@ -4,6 +4,10 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
+First release since 0.7.0; covers the v0.8.0 to v1.2.0 milestones. Release notes: `docs/releases/v1.2.0.md`.
+
 ### Added (v1.2.0 — 3D interface)
 - One camera button replaces the separate desktop and 3D tabs: each click goes 2B → 3B → top-down → 2B; the tooltip and accessible label say the current and next view; it works from the keyboard and floats at the top left over the 3D scene. Top-down switches the camera in the same scene, so layouts and positions stay as they are (#29).
 - Live positions inside a room: about 8 updates a second over the room's event stream, room-local coordinates, smoothing in the 3D scene; only people in the room may publish, faster updates are dropped. Visitors publish through the host (`POST /api/v1/pose`, a new stable endpoint). Cost measured with `scripts/benchmark_live_pose.py` and documented in `docs/LIVE_POSE.md` (#47).

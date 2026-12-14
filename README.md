@@ -187,6 +187,7 @@ Build a minimal Debian Bookworm kernel + `initramfs` image that boots straight i
 - [x] Inter-computer bus/ship travel, HMAC visitor auth, single-floor social cafes & host moderation (`distra/travel.py`, `distra/public_spaces.py`)
 - [x] Room-scoped SSE speech bubbles, opt-in WebRTC voice, and cross-land read-only public libraries (`distra/realtime.py`)
 - [x] Thread-local SQLite connection pool, two-node stabilization suite & benchmarks (`docs/BENCHMARKS_v0.7.0.md`), 3D remote-world travel, and asymmetric wall resize
+- [x] v0.8.0 – v1.2.0: secure network defaults, container/Rancher package, document system, official correspondence and archive, accounting books, stable API, live in-room positions and a wall task board ([release notes](docs/releases/v1.2.0.md))
 
 ---
 

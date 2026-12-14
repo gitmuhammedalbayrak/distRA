@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `0.7.x` | Yes |
-| `< 0.7.0` | No |
+| `1.2.x` | Yes |
+| `< 1.2.0` | No |
 
 ## Saray Desk Shell
 
