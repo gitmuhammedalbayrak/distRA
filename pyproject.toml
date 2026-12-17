@@ -32,7 +32,7 @@ distra-mcp = "distra.mcp_server:main"
 include = ["distra*"]
 
 [tool.setuptools.package-data]
-distra = ["three.min.js", "web/*.html", "web/*.css", "web/js/*.js"]
+distra = ["three.min.js", "web/*.html", "web/*.css", "web/js/*.js", "web/js/world3d/*.js"]
 
 [tool.ruff]
 target-version = "py311"
