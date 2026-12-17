@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .kernel import DistraKernel, KernelError, PermissionDeniedError
+from .ontology import Role
 from .village import load_decor
 
 MODEL_ID = "gorev-panosu"
@@ -93,7 +94,8 @@ def _clean_termin(termin: Any) -> str:
 
 
 def kart_ekle(kernel: DistraKernel, pano_id: str, *, actor: str, baslik: str, sorumlu: str = "",
-              termin: Any = "", sutun: str = "yapilacak") -> dict[str, Any]:
+              termin: Any = "", sutun: str = "yapilacak", return_card: bool = False,
+              staff_id: str | None = None) -> dict[str, Any]:
     room_id = _find_board(kernel, pano_id)
     kernel.require_write_access(actor, room_id)
     baslik = str(baslik or "").strip()
@@ -110,17 +112,21 @@ def kart_ekle(kernel: DistraKernel, pano_id: str, *, actor: str, baslik: str, so
                 "termin": _clean_termin(termin), "sutun": sutun,
                 "sira": 1 + max((k["sira"] for k in board["kartlar"] if k["sutun"] == sutun), default=0),
                 "ekleyen": actor, "eklenme": datetime.now(UTC).isoformat()}
+        if staff_id is not None:
+            kart["staff_id"] = staff_id
         board["kartlar"].append(kart)
         _save_all(kernel, data)
     _audit(kernel, actor, "gorev_karti_ekle", room_id, {"pano": pano_id, "kart": kart["id"], "baslik": baslik})
+    if return_card:
+        return kart
     return pano(kernel, pano_id, actor=actor)
 
 
 def kart_tasi(kernel: DistraKernel, pano_id: str, kart_id: str, *, actor: str, sutun: str,
-              sira: int | None = None) -> dict[str, Any]:
+              sira: int | None = None, result: str | None = None) -> dict[str, Any]:
     """Move a card to a column (and position in it); the other cards close up."""
     room_id = _find_board(kernel, pano_id)
-    kernel.require_write_access(actor, room_id)
+    role = kernel.require_write_access(actor, room_id)
     if sutun not in SUTUNLAR:
         raise PanoError(f"Sütun şunlardan biri olmalıdır: {', '.join(SUTUNLAR)}")
     with _LOCK:
@@ -130,6 +136,21 @@ def kart_tasi(kernel: DistraKernel, pano_id: str, kart_id: str, *, actor: str, s
         if kart is None:
             raise PanoError("Kart bulunamadı.")
         eski = kart["sutun"]
+        if kart.get("staff_id") and eski != sutun and "bitti" in (eski, sutun) and result is None:
+            raise PanoError("Personel görevi yalnızca sonuç kaydıyla kapatılabilir ve yeniden açılamaz.")
+        if result is not None:
+            if role not in (Role.SAHIP, Role.EGEMEN):
+                if actor != kart.get("sorumlu"):
+                    raise PermissionDeniedError("Yalnızca sorumlu veya oda sahibi görev sonucu yazabilir.")
+                if kart.get("staff_id"):
+                    staff = kernel.get_staff_agent(actor)
+                    if staff.id != kart["staff_id"] or kernel.resolve_path(staff.oda_path).id != room_id:
+                        raise PermissionDeniedError("Personel kaydı veya görev odası değişmiş.")
+            if sutun != "bitti" or eski == "bitti":
+                raise PanoError("Yalnızca açık görevler sonuçlandırılabilir.")
+            if not isinstance(result, str) or not 1 <= len(result.strip()) <= 4000:
+                raise PanoError("Görev sonucu 1-4000 karakter olmalıdır.")
+            kart.update(sonuc=result.strip(), tamamlayan=actor, tamamlanma=datetime.now(UTC).isoformat())
         column = sorted((k for k in board["kartlar"] if k["sutun"] == sutun and k is not kart), key=lambda k: k["sira"])
         pos = len(column) if sira is None else max(0, min(int(sira), len(column)))
         column.insert(pos, kart)

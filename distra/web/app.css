@@ -51,6 +51,14 @@ main { flex: 1; display: grid; grid-template-columns: 240px 1fr 300px; min-heigh
 .desk-surface.is-desk .desk-badge { display: inline-block; }
 .desk-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; align-items: center; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
+.operations-panel { position: fixed; z-index: 1100; inset: 64px 16px 16px auto; width: min(460px, calc(100vw - 32px)); overflow: auto; padding: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 48px #0009; }
+.operations-heading, .operations-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.operations-heading { justify-content: space-between; }
+.operations-heading h2 { margin: 0; font-size: 18px; }
+.operations-controls { margin: 12px 0; }
+.operations-controls input { flex: 1; min-width: 140px; padding: 8px; color: var(--text); background: #090d14; border: 1px solid var(--border); border-radius: 6px; }
+.operations-section { padding: 10px 0; border-top: 1px solid var(--border); }
+.operations-item { padding: 10px; margin: 6px 0; background: #0e1726; border-radius: 7px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
 .new-btn { background: rgba(94,234,212,0.12); color: var(--accent); border: 1px solid rgba(94,234,212,0.4); padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 14px; }
 .node-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; cursor: pointer; transition: transform .12s, border-color .15s; display: flex; flex-direction: column; gap: 8px; }

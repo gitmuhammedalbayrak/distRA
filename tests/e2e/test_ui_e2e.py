@@ -143,6 +143,20 @@ class BrowserEndToEnd(unittest.TestCase):
         self.assertEqual(self.errors, [], "uncaught errors in the page")
 
     # -- scenarios ---------------------------------------------------------------------------
+    def test_operations_search_and_refresh(self) -> None:
+        page = self.open_page(self.b)
+        page.click("#operations-open-btn")
+        panel = page.locator("#operations-panel")
+        panel.get_by_text("Odalar ve oturumlar", exact=True).wait_for()
+        page.fill("#operations-search", "cay 10")
+        page.press("#operations-search", "Enter")
+        panel.locator(".operations-item").filter(has_text="menu.txt").first.wait_for()
+        page.click("#operations-refresh-btn")
+        panel.get_by_text("Görevler", exact=True).wait_for()
+        page.keyboard.press("Escape")
+        self.assertFalse(panel.is_visible())
+        self.assert_no_page_errors()
+
     def test_3d_scene_draws(self) -> None:
         page = self.open_page(self.a)
         self.enter_3d(page)
@@ -171,7 +185,13 @@ class BrowserEndToEnd(unittest.TestCase):
         wait_until(lambda: page.evaluate("window.__distraScene.frames") > frames, "the scene to keep drawing")
         btn.click()
         wait_until(lambda: page.locator("#spaces-view").is_visible(), "the 2B desktop")
+        wait_until(lambda: page.locator("#twin3d-canvas canvas").count() == 0, "the 3D canvas to be removed")
+        self.assertIsNone(page.evaluate("window.__distraScene"))
         self.assertIn("Görünüm: 2B", btn.get_attribute("aria-label") or "")
+        btn.click()
+        wait_until(lambda: page.evaluate("!!(window.__distraScene && window.__distraScene.frames > 3)"),
+                   "a fresh 3D scene after reentry")
+        self.assertEqual(page.locator("#twin3d-canvas canvas").count(), 1)
         self.assert_no_page_errors()
 
     def test_travel_see_each_other_and_return(self) -> None:

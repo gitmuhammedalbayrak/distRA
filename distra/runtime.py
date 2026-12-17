@@ -13,6 +13,7 @@ import logging
 import os
 import sys
 import time
+from http.server import BaseHTTPRequestHandler
 from typing import Any, TextIO
 
 from . import __version__
@@ -24,6 +25,17 @@ HTTP_LOGGER = logging.getLogger("distra.http")
 _STARTED_AT = time.time()
 
 LOOPBACK_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}
+
+
+class DistraRequestHandler(BaseHTTPRequestHandler):
+    """Treat a disconnected client as the end of its HTTP session."""
+
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            self.close_connection = True
+            HTTP_LOGGER.debug("Client disconnected", exc_info=True)
 
 
 # ----------------------------------------------------------------------

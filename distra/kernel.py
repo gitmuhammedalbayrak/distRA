@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .connections import _BorrowedConnection, _ThreadConnection
 from .migrations import migrate as migrate_registry
 from .ontology import NodeType, OntologyError, Role, allowed_children, parse_node_type, validate_containment
 
@@ -201,43 +202,6 @@ def _row_to_session(row: sqlite3.Row) -> Session:
     )
 
 
-class _BorrowedConnection:
-    """Proxy delegating to a pooled thread-local connection while ignoring .close()."""
-
-    def __init__(self, conn: sqlite3.Connection) -> None:
-        self._conn = conn
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._conn, name)
-
-    def close(self) -> None:
-        return None
-
-
-class _ThreadConnection:
-    """Owns one thread's SQLite connection and closes it when that thread's locals are released.
-
-    HTTP servers handle every request on a fresh thread; without this, each request left one
-    open connection (and its file handles) behind for the lifetime of the process.
-    """
-
-    __slots__ = ("conn", "__weakref__")
-
-    def __init__(self, conn: sqlite3.Connection) -> None:
-        self.conn: sqlite3.Connection | None = conn
-
-    def close(self) -> None:
-        conn, self.conn = self.conn, None
-        if conn is not None:
-            try:
-                conn.close()
-            except sqlite3.Error:
-                pass
-
-    def __del__(self) -> None:
-        self.close()
-
-
 class DistraKernel:
     """Core distRA engine managing the flat storage, spatial nodes, and sessions."""
 
@@ -251,8 +215,12 @@ class DistraKernel:
         self._local = threading.local()
         self._pool_lock = threading.Lock()
         self._holders: weakref.WeakSet[_ThreadConnection] = weakref.WeakSet()
-        self._init_schema()
-        self.schema_info = migrate_registry(self._get_conn(), self.db_path)
+        try:
+            self._init_schema()
+            self.schema_info = migrate_registry(self._get_conn(), self.db_path)
+        except BaseException:
+            self.close()
+            raise
 
     @property
     def open_connection_count(self) -> int:
@@ -267,12 +235,16 @@ class DistraKernel:
         # check_same_thread=False only so close() may close it from another thread; each
         # connection is otherwise used exclusively by the thread that created it.
         conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.execute("PRAGMA temp_store = MEMORY")
         holder = _ThreadConnection(conn)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA temp_store = MEMORY")
+        except BaseException:
+            holder.close()
+            raise
         self._local.holder = holder
         self._local.tx_depth = 0
         with self._pool_lock:

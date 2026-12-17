@@ -8,7 +8,9 @@ from typing import Any
 from ..gui_common import _build_world_map, _default_desk_id, _local_actor
 from ..kernel import KernelError
 from ..ontology import NodeType, OntologyError, parse_node_type
+from ..operations import overview
 from ..paper import read_paper_for_actor
+from ..search import search_documents
 from ..travel import get_travel_state, remote_world_map
 from ..village import DECOR_CATALOG, collect_recent_agent_outputs, load_ai_providers
 from ._context import RouteContext
@@ -161,7 +163,19 @@ def post_evrak(self: Any, ctx: RouteContext) -> None:
     return
 
 
+def get_operations(self: Any, ctx: RouteContext) -> None:
+    self._send_json(200, overview(ctx.kernel, actor=_local_actor(ctx.kernel)))
+
+
+def get_search(self: Any, ctx: RouteContext) -> None:
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("q", [""])[0]
+    matches = search_documents(ctx.kernel, actor=_local_actor(ctx.kernel), query=query)
+    self._send_json(200, {"results": matches})
+
+
 GET_ROUTES = {
+    "/api/gui/operations": get_operations,
+    "/api/gui/search": get_search,
 }
 GET_PREFIX_ROUTES = {
     "/api/gui/state": get_state,

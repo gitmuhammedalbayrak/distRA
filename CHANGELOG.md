@@ -4,6 +4,11 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+- Include nested 3D modules in wheels, test the installed desktop and fail CI on readiness timeout.
+- Release thread-local SQLite handles and tear down the 3D scene on exit.
+- Add document search, a room and task overview, staff assignments and recorded results to local tools.
+- Add offline snapshots, verified restore, document history, public route discovery and opt-in reports.
+
 ## [1.2.0] - 2026-12-14
 
 First release since 0.7.0; covers the v0.8.0 to v1.2.0 milestones. Release notes: `docs/releases/v1.2.0.md`.

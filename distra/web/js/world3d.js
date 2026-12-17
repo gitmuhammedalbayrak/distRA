@@ -6,8 +6,10 @@ import { createFurniturePlacer } from "./world3d/furniture.js";
 import { createTransitModal } from "./world3d/travel.js";
 import { createPresence } from "./world3d/presence.js";
 import { createLivePose, followLivePose } from "./world3d/livepose.js";
+import { createSceneLifecycle } from "./world3d/lifecycle.js";
 
-let twinCleanup = null;
+const sceneLifecycle = createSceneLifecycle();
+window.__distraStop3D = () => sceneLifecycle.stop();
 window.__distraTwinView = window.__distraTwinView || {
   camMode: "fps",
   activeTopFloor: 0,
@@ -17,6 +19,7 @@ window.__distraTwinView = window.__distraTwinView || {
   topdownTarget: null
 };
 async function render3DTwin() {
+  const generation = sceneLifecycle.begin();
   const savedView = window.__distraTwinView;
   const container = document.getElementById("twin3d-canvas");
   const statusEl = document.getElementById("twin3d-status");
@@ -46,9 +49,10 @@ async function render3DTwin() {
       return;
     }
   }
-  if (twinCleanup) { twinCleanup(); twinCleanup = null; }
+  if (!sceneLifecycle.isCurrent(generation)) return;
   container.innerHTML = "";
   const data = await api("/api/gui/state");
+  if (!sceneLifecycle.isCurrent(generation)) return;
   const map = data.world_map || [];
   const remoteVisit = data.remote_visit || null;
   statusEl.textContent = remoteVisit && remoteVisit.active
@@ -2508,11 +2512,12 @@ async function render3DTwin() {
   presenceTick();
 
   renderer.setAnimationLoop(animate);
-  twinCleanup = () => {
+  sceneLifecycle.setCleanup(generation, () => {
     clearInterval(presenceTimer);
     livePose.stop();
     clearTimeout(validateTimer);
     clearTimeout(moveValidateTimer);
+    window.__distraScene = null;
     activeChatBubbles.forEach((entry, target) => {
       clearTimeout(entry.timerId);
       target.remove(entry.sprite);
@@ -2525,8 +2530,15 @@ async function render3DTwin() {
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("mouseup", onMouseUp);
     window.removeEventListener("mousemove", onMouseMove);
+    dom.removeEventListener("mousedown", onMouseDown);
+    dom.removeEventListener("dblclick", onDblClick);
+    dom.removeEventListener("wheel", onWheel);
+    dom.removeEventListener("click", onClick);
+    dom.removeEventListener("contextmenu", onContextMenu);
+    if (document.pointerLockElement === dom && document.exitPointerLock) document.exitPointerLock();
+    renderer.domElement.remove();
     renderer.dispose();
-  };
+  });
 }
 
 

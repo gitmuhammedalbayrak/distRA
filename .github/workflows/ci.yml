@@ -23,7 +23,9 @@ jobs:
         with:
           node-version: "22"
       - name: Check Web JavaScript syntax
-        run: node --check distra/web/js/*.js
+        run: |
+          for file in distra/web/js/*.js distra/web/js/world3d/*.js; do node --check "$file"; done
+          node --test tests/js/*.test.mjs
       - name: Import and version smoke check
         run: python3 -c "import distra, distra.mcp_server as m; assert distra.__version__ == m.SERVER_VERSION; print('distra', distra.__version__)"
       - name: Run unit tests
@@ -88,8 +90,6 @@ jobs:
         run: ruff check distra tests scripts
       - name: mypy
         run: mypy
-      - name: JavaScript syntax (node --check)
-        run: for f in distra/web/js/*.js distra/web/js/world3d/*.js; do node --check "$f"; done
 
   # Browser end-to-end tests of the 3D interface (#46): headless Chromium through Playwright.
   e2e:
@@ -115,6 +115,24 @@ jobs:
           with zipfile.ZipFile(wheel) as archive:
               missing = set(tracked.splitlines()) - set(archive.namelist())
           assert not missing, f"wheel is missing tracked web assets: {sorted(missing)}"
+          PY
+      - name: Benchmark smoke and correctness checks
+        run: |
+          python scripts/benchmark_wall_resize.py --label ci --iterations 1 --json > benchmark.json
+          python - <<'PY'
+          import json
+
+          with open("benchmark.json", encoding="utf-8") as f:
+              report = json.load(f)
+          results = report["results"]
+          assert len(results) == 8, f"expected 8 benchmark cases, got {len(results)}"
+          for result in results:
+              assert result["positions_preserved"], result
+              if result["scenario"] in ("bos-masa-duvar-yakini", "dolu-masa-duvar-yakini"):
+                  assert result["conflict_rejected_unchanged"], result
+              for metric in ("drag_validate_ms", "drop_save_ms"):
+                  assert result[metric]["median"] >= 0 and result[metric]["p95"] >= 0, result
+          print("8 wall-resize benchmark cases passed correctness checks")
           PY
       - name: End-to-end scenarios against installed wheel
         run: |

@@ -90,6 +90,41 @@ MCP uyumlu herhangi bir ajanı bağlamak için:
 
 Güvenli ağ varsayılanları ve konteyner/Rancher paketi, evrak akışı ve formüllü çalışma kâğıdı, resmî yazışma ve arşiv, muhasebe defterleri, kararlı API, oda içinde canlı konum ve duvar görev panosu. Ayrıntılar: [sürüm notları](docs/releases/v1.2.0.md).
 
+## Operasyonlar ve yedekleme
+
+Masaüstünde **Operasyonlar** düğmesi yerel dünyadaki odaları, aktif oturumları ve
+görevleri gösterir. Panel açıkken liste 15 saniyede bir yenilenir. Belge adına,
+sahibine veya içeriğine göre arama yapabilirsiniz. **Yenile** ile görev listesine dönün.
+
+```sh
+distra --root ./distra_world --actor hakan operations
+distra --root ./distra_world --actor hakan search "rapor"
+distra --root ./distra_world --actor hakan report workload
+```
+
+`operations` çıktısındaki pano kimliğini kullanarak aynı odada yazma yetkisi olan
+kayıtlı personele `assign` ile görev verin. Sorumlu personel `draft-task` ile kendi
+Ollama sunucusundan taslak isteyebilir. Sonuç `complete` ile kaydedilir.
+`directory` komutu kayıtlı rotalardaki sunuculara aktör adını göndererek görünür mekânları listeler.
+
+Yedek almadan önce dünyaya yazan tüm süreçleri durdurun. Yedek klasöründe ağ
+ve mühür anahtarları ile sağlayıcı ayarları şifrelenmeden saklanabilir. Erişimi
+sınırlı bir konum seçin. Geri yüklemede yalnızca güvendiğiniz yedekleri kullanın.
+
+```sh
+distra --root ./distra_world backup ./yedek-01
+distra --root ./kurtarilan restore ./yedek-01
+```
+
+Her iki komut da yeni bir hedef dizin gerektirir. Geçmiş karşılaştırması ve
+eklenti örnekleri için [komut başvurusuna](docs/API.md#local-operations-and-recovery) bakın.
+
+## Önyüklenebilir kalıp
+
+`distro/build_image.sh` Debian Bookworm tabanını hazırlar. CI'daki
+`distro/build_fedora_box.sh` bu tabanı GNOME Kutular için önyüklenebilir ISO
+olarak paketler ve veri diskini QCOW2 biçimine dönüştürür.
+
 ## Testler
 
 ```bash

@@ -13,15 +13,44 @@ import sys
 from pathlib import Path
 from typing import Any, TextIO
 
+from . import staff_tasks
 from .kernel import DistraKernel, KernelError
 from .ontology import NodeType, OntologyError, node_type_choices, parse_node_type, parse_role, role_choices
+from .operations import overview
 from .paper import add_suggestion, parse_paper_doc, read_paper_doc
+from .search import search_documents
 
 SERVER_NAME = "distra-mcp"
 SERVER_VERSION = "1.2.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "distra_operations",
+        "description": "List accessible rooms, live sessions and wall tasks.",
+        "inputSchema": {"type": "object", "properties": {"actor": {"type": "string"}}, "required": ["actor"]},
+    },
+    {
+        "name": "distra_assign_task",
+        "description": "Assign a wall card to registered room staff without starting the agent.",
+        "inputSchema": {"type": "object", "properties": {
+            key: {"type": "string"} for key in ("actor", "board_id", "staff", "title", "deadline")
+        }, "required": ["actor", "board_id", "staff", "title"]},
+    },
+    {
+        "name": "distra_complete_task",
+        "description": "Record the result of an assigned wall task.",
+        "inputSchema": {"type": "object", "properties": {
+            key: {"type": "string"} for key in ("actor", "board_id", "card_id", "result")
+        }, "required": ["actor", "board_id", "card_id", "result"]},
+    },
+    {
+        "name": "distra_search_documents",
+        "description": "Search accessible document names, owners, and text content.",
+        "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string"}, "actor": {"type": "string"},
+            "limit": {"type": "integer", "default": 30}}, "required": ["query", "actor"]},
+    },
     {
         "name": "distra_ls",
         "description": "List spatial items inside a distRA path (use '/' for countries).",
@@ -201,6 +230,17 @@ class DistraMCPServer:
         self.kernel = kernel
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        if name == "distra_operations":
+            return overview(self.kernel, actor=args["actor"])
+        if name == "distra_assign_task":
+            return staff_tasks.assign(self.kernel, actor=args["actor"], board_id=args["board_id"],
+                                      staff=args["staff"], title=args["title"], deadline=args.get("deadline", ""))
+        if name == "distra_complete_task":
+            return staff_tasks.complete(self.kernel, actor=args["actor"], board_id=args["board_id"],
+                                        card_id=args["card_id"], result=args["result"])
+        if name == "distra_search_documents":
+            return search_documents(self.kernel, actor=args["actor"], query=args["query"],
+                                    limit=int(args.get("limit", 30)))
         if name == "distra_ls":
             path = args.get("path", "/")
             pid = None if path == "/" else self.kernel.resolve_path(path).id
