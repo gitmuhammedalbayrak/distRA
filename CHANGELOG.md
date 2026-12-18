@@ -4,6 +4,8 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-18
+
 - Record periodic world snapshots and replicate verified, append-only revisions through a trusted file share.
 - Discover and run explicitly selected Python applications using the local actor context.
 - Separate registry and record handling from the kernel and split 3D interactions into browser modules.

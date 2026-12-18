@@ -1,7 +1,7 @@
 """distRA: Spatial, non-recursive OS kernel and filesystem interface."""
 
 # Defined before the submodule imports so they can read it (no import cycle).
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 from .kernel import (
     AuditEntry,
