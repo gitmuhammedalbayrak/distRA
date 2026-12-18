@@ -137,6 +137,22 @@ version impact in its description.
 
 ## Local operations and recovery
 
+`apps` discovers installed applications by metadata. `app` runs one explicitly selected trusted
+application with a JSON object passed through `--payload`. See [application plugins](APPS.md).
+
+`timeline` records verified copies of a world to a dedicated directory and skips unchanged
+copies. Use `--every 300` for a foreground recorder with a five-minute interval. Without the
+flag it records once. A recording stops at `--limit` (48 by default) without deleting old data.
+`timeline-list` returns the paths in chronological order. Each can be used with `restore`
+or `history`. A detected concurrent write skips a scheduled sample and triggers a retry
+at the next interval. External files and SQLite have no shared transaction. Stop writers
+for an authoritative recovery point. Treat the archive as secret. A stale `.recording`
+directory requires checking that the recorder has stopped before moving it aside.
+
+`sync-push`, `sync-log`, `sync-follow` and `sync-pull` exchange whole-world revisions using a dedicated
+trusted shared directory. Stop writers before pushing. Pull into a new local directory.
+See [synchronization and conflict handling](SYNC.md).
+
 `search` and MCP `distra_search_documents` match document names, owners and text for the
 specified actor. They return up to 30 matches by default, capped at 100. `operations`
 shows readable rooms, current sessions and wall tasks. Use `--json` before the command.

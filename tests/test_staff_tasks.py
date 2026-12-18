@@ -1,11 +1,17 @@
+import json
 import tempfile
+import threading
 import unittest
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import StringIO
 from unittest.mock import patch
 
 from distra import gorev_panosu
 from distra.kernel import DistraKernel, KernelError, PermissionDeniedError
 from distra.mcp_server import DistraMCPServer
 from distra.ontology import NodeType, Role
+from distra.shell import main
 from distra.spatial_layout import place_catalog_item
 from distra.staff_tasks import assign, complete, draft
 
@@ -44,6 +50,44 @@ class StaffTasks(unittest.TestCase):
         saved = gorev_panosu.pano(reopened, self.board, actor="ali")["kartlar"][0]
         self.assertEqual((saved["sutun"], saved["sonuc"], saved["tamamlayan"]), ("bitti", "OK", "bot"))
         self.assertFalse(reopened.list_live_presence())
+
+    def test_draft_cli_sends_only_instructions_and_task_without_marking_done(self):
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):  # noqa: N802
+                requests.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"message":{"content":"Local proposal"}}')
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                self.k.save_staff_agent(name="bot", title="QA", model="test-model",
+                                        oda_path=self.k.format_path(self.room.id), masa_name="main",
+                                        task_prompt="Summarize", by_actor="ali",
+                                        ollama_url=f"http://127.0.0.1:{server.server_port}")
+                card = self.create()
+                with redirect_stdout(StringIO()) as out:
+                    rc = main(["--root", self.root, "--actor", "bot", "--json", "draft-task", self.board, card["id"]])
+                self.assertEqual(rc, 0)
+                self.assertEqual(json.loads(out.getvalue()), {"draft": "Local proposal"})
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual(requests, [("/api/chat", {
+            "model": "test-model", "stream": False,
+            "messages": [{"role": "system", "content": "Summarize"}, {"role": "user", "content": "Check"}],
+        })])
+        saved = gorev_panosu.pano(self.k, self.board, actor="ali")["kartlar"][0]
+        self.assertEqual(saved["sutun"], "yapilacak")
+        self.assertNotIn("sonuc", saved)
 
     @patch("distra.ollama_agent.generate_with_provider", return_value="Proposal")
     def test_only_assignee_can_request_text_without_completing(self, generate):

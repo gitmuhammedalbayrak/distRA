@@ -119,6 +119,35 @@ distra --root ./kurtarilan restore ./yedek-01
 Her iki komut da yeni bir hedef dizin gerektirir. Geçmiş karşılaştırması ve
 eklenti örnekleri için [komut başvurusuna](docs/API.md#local-operations-and-recovery) bakın.
 
+## Otomatik geçmiş ve şehirler arası eşitleme
+
+`timeline` açık kaldığı sürece değişen dünyayı belirtilen aralıkla denetler.
+Aşağıdaki örnekte her beş dakikada bir kontrol yapılır. 48 kayıt dolduğunda
+eski sürümler korunur ve işlem durur. Kayıtlar tam kopyadır. Yeterli disk alanı
+ve erişimi kısıtlı, boş bir arşiv dizini kullanın.
+
+```sh
+distra --root ./distra_world timeline ./gecmis --every 300 --limit 48
+distra timeline-list ./gecmis
+distra --root ./kurtarilan restore ./gecmis/KAYIT_ADI
+```
+
+Geri yükleme o anki odaları, masaları ve evrakları yeni bir dünyada açar.
+SQLite ile harici dosyaların ortak bir işlemi yoktur. Kesin bir geçiş noktası
+için yazan süreçleri durdurup tek seferlik yedek alın.
+
+Birden fazla bilgisayarda çalışırken yalnızca yetkili kullanıcıların eriştiği,
+atomik yeniden adlandırma ve kilitleme destekleyen bir dosya paylaşımı kullanın.
+Dünya durdurulduktan sonra `sync-push` ile yeni sürümü yayımlayın.
+Diğer bilgisayarda `sync-follow` ile sürümleri yerel arşive alabilir,
+`sync-pull` ile istediğiniz sürümü yeni bir dizinde açabilirsiniz.
+Çakışan sürümler otomatik birleştirilmez. [Eşitleme rehberi](docs/SYNC.md)
+paylaşım koşullarını ve çakışma durumunda yapılacakları açıklar.
+
+Kurulu uygulamaları `distra apps` ile listeleyin. `distra app` işletim sistemi
+yetkilerinizle Python kodu çalıştırır. Yalnızca güvendiğiniz paketleri kullanın.
+[Örnek eklenti ve çağrı biçimi](docs/APPS.md)
+
 ## Önyüklenebilir kalıp
 
 `distro/build_image.sh` Debian Bookworm tabanını hazırlar. CI'daki

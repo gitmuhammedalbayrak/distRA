@@ -55,7 +55,8 @@ python_version = "3.11"
 files = ["distra/kernel.py", "distra/network.py", "distra/travel.py", "distra/paper.py", "distra/runtime.py", "distra/migrations.py",
          "distra/resmi", "distra/muhasebe.py", "distra/gorev_panosu.py", "distra/connections.py",
          "distra/directory.py", "distra/history.py", "distra/operations.py", "distra/reports.py",
-         "distra/search.py", "distra/snapshots.py", "distra/staff_tasks.py"]
+         "distra/search.py", "distra/snapshots.py", "distra/staff_tasks.py",
+         "distra/apps.py", "distra/registry.py", "distra/records.py", "distra/sync.py", "distra/timeline.py"]
 follow_imports = "silent"
 ignore_missing_imports = true
 warn_unused_ignores = true

@@ -12,6 +12,10 @@ from pathlib import Path
 
 from .migrations import SCHEMA_VERSION
 
+
+class WorldChangedError(ValueError):
+    """The snapshot must be retried after concurrent writes."""
+
 _EXTRAS = (
     "room_decor.json", "ai_providers.json", "transit_routes.json", "travel_state.json",
     "gorev_panolari.json", "resmi_kurum.json", ".net_secret", ".seal_secret",
@@ -85,7 +89,7 @@ def snapshot(source: Path, target: Path, *, restore: bool = False) -> dict[str, 
                 raise ValueError("Kopyalanan dosyalar yedekle eşleşmiyor")
         else:
             if files != _files(source) or any(actual[key] != value for key, value in files.items()):
-                raise ValueError("Yedekleme sırasında dünya değişti")
+                raise WorldChangedError("Yedekleme sırasında dünya değişti")
             (stage / "snapshot.json").write_text(
                 json.dumps({"version": 1, "files": actual}, sort_keys=True, indent=2), encoding="utf-8"
             )

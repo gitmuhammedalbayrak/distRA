@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import reports, staff_tasks
+from . import apps, reports, staff_tasks, sync, timeline
 from .directory import directory
 from .gui import DistraGUIServer
 from .history import document_history
@@ -674,6 +674,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
 
+    sub.add_parser("apps", help="Kurulu uygulamaları kod yüklemeden listele")
+    app = sub.add_parser("app", help="Güvenilir bir uygulamayı çalıştır")
+    app.add_argument("name")
+    app.add_argument("--payload", default="{}", help="Uygulama girdisi (JSON nesnesi)")
+    for command, label in (("sync-push", "Durdurulmuş dünyayı paylaşıma gönder"),
+                           ("sync-log", "Paylaşımdaki doğrulanmış sürümleri listele"),
+                           ("sync-pull", "Paylaşımdan yeni bir dünya dizinine al")):
+        transfer = sub.add_parser(command, help=label)
+        transfer.add_argument("remote", type=Path)
+        if command == "sync-pull":
+            transfer.add_argument("--revision")
+    mirror = sub.add_parser("sync-follow", help="Paylaşımdaki eksik sürümleri yerel arşive kopyala")
+    mirror.add_argument("remote", type=Path)
+    mirror.add_argument("destination", type=Path)
+    mirror.add_argument("--every", type=int, default=0, help="Saniye cinsinden aralık (0 tek sefer)")
+    record = sub.add_parser("timeline", help="Dünya değiştiğinde doğrulanmış sürümler kaydet")
+    record.add_argument("archive", type=Path)
+    record.add_argument("--every", type=int, default=0, help="Saniye cinsinden aralık (0 tek sefer)")
+    record.add_argument("--limit", type=int, default=48, help="Arşivdeki en fazla sürüm sayısı")
+    sub.add_parser("timeline-list", help="Kayıtları eskiden yeniye listele").add_argument("archive", type=Path)
+
     sub.add_parser("backup", help="Durdurulmuş dünyayı yeni bir dizine yedekle").add_argument("destination", type=Path)
     sub.add_parser("restore", help="Yedeği yeni --root dizinine geri yükle").add_argument("source", type=Path)
     search = sub.add_parser("search", help="Okunabilen evraklarda ad, sahip veya içerik ara")
@@ -885,6 +906,31 @@ def main(argv: list[str] | None = None) -> int:
         print(acl_notice, file=sys.stderr)
     if args.command == "migrate":
         return _run_migrate(args)
+    if args.command == "apps":
+        _print_json(apps.list_apps())
+        return 0
+    if args.command in ("sync-push", "sync-pull", "sync-log", "sync-follow", "timeline", "timeline-list"):
+        try:
+            if args.command == "sync-follow":
+                for event in sync.mirror(args.remote, args.destination, every=args.every):
+                    print(json.dumps(event, ensure_ascii=False), flush=True)
+            elif args.command == "timeline":
+                for event in timeline.record(Path(args.root), args.archive, every=args.every, limit=args.limit):
+                    print(json.dumps(event, ensure_ascii=False), flush=True)
+            elif args.command == "timeline-list":
+                _print_json([str(p) for p in timeline.checkpoints(args.archive.expanduser().resolve())])
+            elif args.command == "sync-push":
+                _print_json(sync.push(Path(args.root), args.remote))
+            elif args.command == "sync-pull":
+                _print_json(sync.pull(args.remote, Path(args.root), args.revision))
+            else:
+                _print_json(sync.history(args.remote))
+        except KeyboardInterrupt:
+            return 130
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(f"[HATA] {exc}", file=sys.stderr)
+            return 2
+        return 0
     if args.command in ("backup", "restore"):
         try:
             if args.command == "restore":
@@ -905,6 +951,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.command is None or args.command == "shell":
             start_path = getattr(args, "path", None)
             DistraShell(kernel, actor=args.actor, actor_kind=args.kind, start_path=start_path).cmdloop()
+            return 0
+
+        if args.command == "app":
+            payload = json.loads(args.payload)
+            if not isinstance(payload, dict):
+                raise apps.AppError("Uygulama girdisi JSON nesnesi olmalıdır")
+            _print_json(apps.run_app(kernel, actor=args.actor, name=args.name, payload=payload))
             return 0
 
         if args.command == "report":
@@ -1243,7 +1296,7 @@ def main(argv: list[str] | None = None) -> int:
                     print()
             return 0
 
-    except (KernelError, OntologyError, NetworkError, OllamaError) as exc:
+    except (KernelError, OntologyError, NetworkError, OllamaError, apps.AppError, json.JSONDecodeError) as exc:
         if args.json:
             _print_json({"error": str(exc)})
         else:

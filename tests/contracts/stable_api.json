@@ -283,6 +283,34 @@
       "--root",
       "--strict"
     ],
+    "apps": [],
+    "app": [
+      "--payload",
+      "<name>"
+    ],
+    "sync-push": [
+      "<remote>"
+    ],
+    "sync-log": [
+      "<remote>"
+    ],
+    "sync-pull": [
+      "--revision",
+      "<remote>"
+    ],
+    "sync-follow": [
+      "--every",
+      "<destination>",
+      "<remote>"
+    ],
+    "timeline": [
+      "--every",
+      "--limit",
+      "<archive>"
+    ],
+    "timeline-list": [
+      "<archive>"
+    ],
     "backup": [
       "<destination>"
     ],
