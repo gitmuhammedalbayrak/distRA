@@ -403,6 +403,7 @@ function switchTab(tab) {
   const b3 = document.getElementById("tab-3d-btn");
   const b2 = document.getElementById("tab-staff-btn");
   const b4 = document.getElementById("tab-social-btn");
+  if (tab !== "3d" && typeof window.__distraStop3D === "function") window.__distraStop3D();
   [sp, d3, st, so].forEach(el => { if (el) el.style.display = "none"; });
   [b1, b3, b2, b4].forEach(b => {
     if (!b) return;

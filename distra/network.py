@@ -31,7 +31,7 @@ from .public_spaces import (
     search_library_books,
 )
 from .realtime import RoomRealtimeHub
-from .runtime import health_payload, log_request, readiness_payload
+from .runtime import DistraRequestHandler, health_payload, log_request, readiness_payload
 from .spatial_layout import build_presence, build_world_map
 
 
@@ -216,7 +216,7 @@ def _make_handler(
     auth = NetworkAuth(kernel.root_dir)
     hub = realtime_hub or RoomRealtimeHub()
 
-    class DistraNetHandler(BaseHTTPRequestHandler):
+    class DistraNetHandler(DistraRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 

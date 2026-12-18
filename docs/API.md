@@ -134,3 +134,67 @@ digest.
 Any pull request that changes a stable surface updates this page, `CHANGELOG.md` and, for a
 deliberate change, the snapshot (`python -m tests.test_api_contract --update`), and explains the
 version impact in its description.
+
+## Local operations and recovery
+
+`apps` discovers installed applications by metadata. `app` runs one explicitly selected trusted
+application with a JSON object passed through `--payload`. See [application plugins](APPS.md).
+
+`timeline` records verified copies of a world to a dedicated directory and skips unchanged
+copies. Use `--every 300` for a foreground recorder with a five-minute interval. Without the
+flag it records once. A recording stops at `--limit` (48 by default) without deleting old data.
+`timeline-list` returns the paths in chronological order. Each can be used with `restore`
+or `history`. A detected concurrent write skips a scheduled sample and triggers a retry
+at the next interval. External files and SQLite have no shared transaction. Stop writers
+for an authoritative recovery point. Treat the archive as secret. A stale `.recording`
+directory requires checking that the recorder has stopped before moving it aside.
+
+`sync-push`, `sync-log`, `sync-follow` and `sync-pull` exchange whole-world revisions using a dedicated
+trusted shared directory. Stop writers before pushing. Pull into a new local directory.
+See [synchronization and conflict handling](SYNC.md).
+
+`search` and MCP `distra_search_documents` match document names, owners and text for the
+specified actor. They return up to 30 matches by default, capped at 100. `operations`
+shows readable rooms, current sessions and wall tasks. Use `--json` before the command.
+
+`assign` creates a card for registered staff with write access to the board's room.
+`complete` records a result from the assignee or room manager. Neither starts a model.
+`draft-task` explicitly sends the assigned card title and staff instructions to the configured
+Ollama server for a text proposal. It neither executes tools nor changes the card status.
+The MCP equivalents are `distra_operations`, `distra_assign_task` and `distra_complete_task`.
+As with other local tools, the actor is supplied by the trusted caller.
+`directory` sends the actor name to the public-places endpoint of each configured route
+only when explicitly invoked. Unavailable routes are marked individually.
+`report` lists installed reports. `report workload` counts visible cards by assignee.
+For custom reports register a Python callable under the `distra.reports` entry point group.
+It receives the operations dictionary and returns a JSON-serializable value. Only run
+trusted plugins. They execute with the permissions of the CLI process.
+
+For example, a separately installed package can declare this entry in its `pyproject.toml`.
+
+```toml
+[project.entry-points."distra.reports"]
+room_count = "my_reports:room_count"
+```
+
+In `my_reports.py`, implement `def room_count(data): return len(data["rooms"])`.
+Invoke the installed plugin with `distra --root ./world --actor eda report room_count`.
+
+`history` compares a document ID across trusted snapshots, skipping unreadable, missing
+or invalid versions. A missing row does not establish that the document never existed.
+
+Stop all writers before running `backup`. SQLite and external files do not share a transaction.
+Store the resulting directory privately. It contains unencrypted signing keys, network secrets,
+provider settings and documents when present. SHA-256 checks detect accidental damage only.
+Use `restore` only with trusted snapshots and a new destination. Keep the original world intact.
+
+```sh
+distra --root ./world --actor eda --json search rapor --limit 10
+distra --root ./world --actor eda operations
+distra --root ./world --actor eda assign BOARD_ID analyst "Check totals" --deadline 2027-01-12
+distra --root ./world --actor analyst draft-task BOARD_ID CARD_ID
+distra --root ./world --actor analyst complete BOARD_ID CARD_ID "Totals match"
+distra --root ./world backup ./snapshot-01
+distra --root ./world --actor eda history DOCUMENT_ID ./snapshot-01
+distra --root ./recovered restore ./snapshot-01
+```

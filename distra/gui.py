@@ -37,7 +37,7 @@ from .network import NetworkError
 from .ollama_agent import OllamaError
 from .ontology import OntologyError
 from .realtime import RoomRealtimeHub
-from .runtime import health_payload, log_request, readiness_payload
+from .runtime import DistraRequestHandler, health_payload, log_request, readiness_payload
 
 __all__ = ["DistraGUIServer", "GUI_HTML", "REMOTE_SHELL_NOTICE", "_DaemonThreadingHTTPServer", "_MIME_TYPES", "_PKG_DIR", "_WEB_DIR", "_build_world_map", "_default_desk_id", "_local_actor", "_read_web_asset", "full_shell_allowed", "gui_token_from_env", "gui_token_matches", "run_demo_agent"]
 
@@ -51,7 +51,7 @@ def _make_gui_handler(
     hub = realtime_hub or RoomRealtimeHub()
     expected_token = gui_token if gui_token is not None else gui_token_from_env()
 
-    class DistraGUIHandler(BaseHTTPRequestHandler):
+    class DistraGUIHandler(DistraRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 

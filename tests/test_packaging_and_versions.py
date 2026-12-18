@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fnmatch
 import re
 import sys
 import tomllib
@@ -47,13 +46,13 @@ class TestPackagingAndVersionSync(unittest.TestCase):
         self.assertGreaterEqual(len(referenced), 6)
 
         required_rel_files = ["three.min.js", "web/index.html"] + [f"web/{rel}" for rel in referenced]
-        for rel_path in required_rel_files:
-            full = distra_dir / rel_path
-            self.assertTrue(full.is_file(), f"Missing packaged asset: {full}")
-            self.assertTrue(
-                any(fnmatch.fnmatch(rel_path, pat) for pat in patterns),
-                f"{rel_path} not matched by [tool.setuptools.package-data]: {patterns}",
-            )
+        packaged = {asset for pattern in patterns for asset in distra_dir.glob(pattern)}
+        nested = sorted((distra_dir / "web/js/world3d").glob("*.js"))
+        self.assertTrue(nested, "Expected nested world3d JavaScript assets")
+        required = [distra_dir / rel for rel in required_rel_files] + nested
+        for asset in required:
+            self.assertTrue(asset.is_file(), f"Missing packaged asset: {asset}")
+            self.assertTrue(asset in packaged, f"{asset} not matched by [tool.setuptools.package-data]: {patterns}")
 
 
 if __name__ == "__main__":

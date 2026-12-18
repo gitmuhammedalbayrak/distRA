@@ -87,6 +87,54 @@
     }
   ],
   "mcp_tools": {
+    "distra_operations": {
+      "required": [
+        "actor"
+      ],
+      "properties": [
+        "actor"
+      ]
+    },
+    "distra_assign_task": {
+      "required": [
+        "actor",
+        "board_id",
+        "staff",
+        "title"
+      ],
+      "properties": [
+        "actor",
+        "board_id",
+        "deadline",
+        "staff",
+        "title"
+      ]
+    },
+    "distra_complete_task": {
+      "required": [
+        "actor",
+        "board_id",
+        "card_id",
+        "result"
+      ],
+      "properties": [
+        "actor",
+        "board_id",
+        "card_id",
+        "result"
+      ]
+    },
+    "distra_search_documents": {
+      "required": [
+        "actor",
+        "query"
+      ],
+      "properties": [
+        "actor",
+        "limit",
+        "query"
+      ]
+    },
     "distra_ls": {
       "required": [],
       "properties": [
@@ -234,6 +282,68 @@
       "--no-strict",
       "--root",
       "--strict"
+    ],
+    "apps": [],
+    "app": [
+      "--payload",
+      "<name>"
+    ],
+    "sync-push": [
+      "<remote>"
+    ],
+    "sync-log": [
+      "<remote>"
+    ],
+    "sync-pull": [
+      "--revision",
+      "<remote>"
+    ],
+    "sync-follow": [
+      "--every",
+      "<destination>",
+      "<remote>"
+    ],
+    "timeline": [
+      "--every",
+      "--limit",
+      "<archive>"
+    ],
+    "timeline-list": [
+      "<archive>"
+    ],
+    "backup": [
+      "<destination>"
+    ],
+    "restore": [
+      "<source>"
+    ],
+    "search": [
+      "--limit",
+      "<query>"
+    ],
+    "operations": [],
+    "directory": [],
+    "report": [
+      "<name>"
+    ],
+    "history": [
+      "<document_id>",
+      "<snapshots>"
+    ],
+    "assign": [
+      "--deadline",
+      "<board_id>",
+      "<staff>",
+      "<title>"
+    ],
+    "complete": [
+      "<board_id>",
+      "<card_id>",
+      "<result>"
+    ],
+    "draft-task": [
+      "<board_id>",
+      "<card_id>"
     ],
     "init": [
       "--arazi",

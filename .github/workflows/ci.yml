@@ -23,7 +23,9 @@ jobs:
         with:
           node-version: "22"
       - name: Check Web JavaScript syntax
-        run: node --check distra/web/js/*.js
+        run: |
+          for file in distra/web/js/*.js distra/web/js/world3d/*.js; do node --check "$file"; done
+          node --test tests/js/*.test.mjs
       - name: Import and version smoke check
         run: python3 -c "import distra, distra.mcp_server as m; assert distra.__version__ == m.SERVER_VERSION; print('distra', distra.__version__)"
       - name: Run unit tests
@@ -54,10 +56,18 @@ jobs:
       - name: Run and probe /healthz and /readyz
         run: |
           docker run -d --name distra-ci --read-only --tmpfs /tmp -v distra-ci-data:/data distra:ci
+          ready=false
           for i in $(seq 1 30); do
-            if docker exec distra-ci python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:7474/readyz', timeout=2)"; then break; fi
+            if docker exec distra-ci python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:7474/readyz', timeout=2)"; then
+              ready=true
+              break
+            fi
             sleep 1
           done
+          if [ "$ready" != true ]; then
+            docker logs distra-ci
+            exit 1
+          fi
           docker exec distra-ci python -c "import urllib.request as u, json; print(json.load(u.urlopen('http://127.0.0.1:7474/healthz')))"
           test "$(docker exec distra-ci id -u)" = "10001"
           docker logs distra-ci
@@ -80,8 +90,6 @@ jobs:
         run: ruff check distra tests scripts
       - name: mypy
         run: mypy
-      - name: JavaScript syntax (node --check)
-        run: for f in distra/web/js/*.js distra/web/js/world3d/*.js; do node --check "$f"; done
 
   # Browser end-to-end tests of the 3D interface (#46): headless Chromium through Playwright.
   e2e:
@@ -96,5 +104,42 @@ jobs:
         run: |
           python -m pip install -q "playwright==1.66.0"
           python -m playwright install --with-deps chromium
-      - name: End-to-end scenarios
-        run: python tests/e2e/test_ui_e2e.py -v
+      - name: Verify wheel includes tracked web assets
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist .
+          python - <<'PY'
+          import glob, subprocess, zipfile
+
+          tracked = subprocess.check_output(["git", "ls-files", "distra/web", "distra/three.min.js"], text=True)
+          wheel, = glob.glob("dist/*.whl")
+          with zipfile.ZipFile(wheel) as archive:
+              missing = set(tracked.splitlines()) - set(archive.namelist())
+          assert not missing, f"wheel is missing tracked web assets: {sorted(missing)}"
+          PY
+      - name: Benchmark smoke and correctness checks
+        run: |
+          python scripts/benchmark_wall_resize.py --label ci --iterations 1 --json > benchmark.json
+          python - <<'PY'
+          import json
+
+          with open("benchmark.json", encoding="utf-8") as f:
+              report = json.load(f)
+          results = report["results"]
+          assert len(results) == 8, f"expected 8 benchmark cases, got {len(results)}"
+          for result in results:
+              assert result["positions_preserved"], result
+              if result["scenario"] in ("bos-masa-duvar-yakini", "dolu-masa-duvar-yakini"):
+                  assert result["conflict_rejected_unchanged"], result
+              for metric in ("drag_validate_ms", "drop_save_ms"):
+                  assert result[metric]["median"] >= 0 and result[metric]["p95"] >= 0, result
+          print("8 wall-resize benchmark cases passed correctness checks")
+          PY
+      - name: End-to-end scenarios against installed wheel
+        run: |
+          python -m pip install --no-deps dist/*.whl
+          # The test prepends its project root to sys.path. Keep the checkout out of it.
+          suite=$(mktemp -d)
+          mkdir -p "$suite/tests/e2e"
+          cp tests/e2e/test_ui_e2e.py "$suite/tests/e2e/"
+          cd "$suite"
+          python tests/e2e/test_ui_e2e.py -v

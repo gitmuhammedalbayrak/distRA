@@ -4,6 +4,15 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+- Record periodic world snapshots and replicate verified, append-only revisions through a trusted file share.
+- Discover and run explicitly selected Python applications using the local actor context.
+- Separate registry and record handling from the kernel and split 3D interactions into browser modules.
+
+- Include nested 3D modules in wheels, test the installed desktop and fail CI on readiness timeout.
+- Release thread-local SQLite handles and tear down the 3D scene on exit.
+- Add document search, a room and task overview, staff assignments and recorded results to local tools.
+- Add offline snapshots, verified restore, document history, public route discovery and opt-in reports.
+
 ## [1.2.0] - 2026-12-14
 
 First release since 0.7.0; covers the v0.8.0 to v1.2.0 milestones. Release notes: `docs/releases/v1.2.0.md`.

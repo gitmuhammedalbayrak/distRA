@@ -7,11 +7,15 @@ import cmd
 import json
 import os
 import shlex
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
 
+from . import apps, reports, staff_tasks, sync, timeline
+from .directory import directory
 from .gui import DistraGUIServer
+from .history import document_history
 from .kernel import DistraKernel, KernelError, Node
 from .mcp_server import DistraMCPServer
 from .medicavet_team import run_medicavet_department
@@ -19,6 +23,7 @@ from .migrations import MigrationError, inspect_world
 from .network import DistraNetClient, DistraNetServer, NetworkError
 from .ollama_agent import OllamaError, run_ollama_agent
 from .ontology import NodeType, OntologyError, node_type_choices, parse_node_type, parse_role, role_choices
+from .operations import overview
 from .runtime import (
     LOG_LEVELS,
     configure_logging,
@@ -27,6 +32,8 @@ from .runtime import (
     resolve_log_level,
     resolve_strict_acl,
 )
+from .search import search_documents
+from .snapshots import snapshot
 
 DEFAULT_ROOT = os.environ.get("DISTRA_ROOT", "./distra_world")
 
@@ -667,6 +674,52 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
 
+    sub.add_parser("apps", help="Kurulu uygulamaları kod yüklemeden listele")
+    app = sub.add_parser("app", help="Güvenilir bir uygulamayı çalıştır")
+    app.add_argument("name")
+    app.add_argument("--payload", default="{}", help="Uygulama girdisi (JSON nesnesi)")
+    for command, label in (("sync-push", "Durdurulmuş dünyayı paylaşıma gönder"),
+                           ("sync-log", "Paylaşımdaki doğrulanmış sürümleri listele"),
+                           ("sync-pull", "Paylaşımdan yeni bir dünya dizinine al")):
+        transfer = sub.add_parser(command, help=label)
+        transfer.add_argument("remote", type=Path)
+        if command == "sync-pull":
+            transfer.add_argument("--revision")
+    mirror = sub.add_parser("sync-follow", help="Paylaşımdaki eksik sürümleri yerel arşive kopyala")
+    mirror.add_argument("remote", type=Path)
+    mirror.add_argument("destination", type=Path)
+    mirror.add_argument("--every", type=int, default=0, help="Saniye cinsinden aralık (0 tek sefer)")
+    record = sub.add_parser("timeline", help="Dünya değiştiğinde doğrulanmış sürümler kaydet")
+    record.add_argument("archive", type=Path)
+    record.add_argument("--every", type=int, default=0, help="Saniye cinsinden aralık (0 tek sefer)")
+    record.add_argument("--limit", type=int, default=48, help="Arşivdeki en fazla sürüm sayısı")
+    sub.add_parser("timeline-list", help="Kayıtları eskiden yeniye listele").add_argument("archive", type=Path)
+
+    sub.add_parser("backup", help="Durdurulmuş dünyayı yeni bir dizine yedekle").add_argument("destination", type=Path)
+    sub.add_parser("restore", help="Yedeği yeni --root dizinine geri yükle").add_argument("source", type=Path)
+    search = sub.add_parser("search", help="Okunabilen evraklarda ad, sahip veya içerik ara")
+    search.add_argument("query")
+    search.add_argument("--limit", type=int, default=30)
+    sub.add_parser("operations", help="Erişilebilir odalardaki oturumları ve görevleri göster")
+    sub.add_parser("directory", help="Kayıtlı rotalarda görülebilen mekânları sorgula")
+    report = sub.add_parser("report", help="Raporları listele veya belirtilen güvenilir raporu çalıştır")
+    report.add_argument("name", nargs="?")
+    history = sub.add_parser("history", help="Bir evrakın doğrulanmış yedeklerdeki sürümlerini karşılaştır")
+    history.add_argument("document_id")
+    history.add_argument("snapshots", type=Path, nargs="+")
+    assign = sub.add_parser("assign", help="Oda panosunda kayıtlı personele görev ata")
+    assign.add_argument("board_id")
+    assign.add_argument("staff")
+    assign.add_argument("title")
+    assign.add_argument("--deadline", default="")
+    complete = sub.add_parser("complete", help="Görev sonucunu kaydet")
+    complete.add_argument("board_id")
+    complete.add_argument("card_id")
+    complete.add_argument("result")
+    draft = sub.add_parser("draft-task", help="Görev için personelin Ollama sunucusundan metin taslağı iste")
+    draft.add_argument("board_id")
+    draft.add_argument("card_id")
+
     # init
     init_p = sub.add_parser("init", help="Başlangıç dünyasını (ülke/arazi/beylik/saray/kat/oda) kur")
     init_p.add_argument("--ulke", default="turkiye")
@@ -853,16 +906,133 @@ def main(argv: list[str] | None = None) -> int:
         print(acl_notice, file=sys.stderr)
     if args.command == "migrate":
         return _run_migrate(args)
+    if args.command == "apps":
+        _print_json(apps.list_apps())
+        return 0
+    if args.command in ("sync-push", "sync-pull", "sync-log", "sync-follow", "timeline", "timeline-list"):
+        try:
+            if args.command == "sync-follow":
+                for event in sync.mirror(args.remote, args.destination, every=args.every):
+                    print(json.dumps(event, ensure_ascii=False), flush=True)
+            elif args.command == "timeline":
+                for event in timeline.record(Path(args.root), args.archive, every=args.every, limit=args.limit):
+                    print(json.dumps(event, ensure_ascii=False), flush=True)
+            elif args.command == "timeline-list":
+                _print_json([str(p) for p in timeline.checkpoints(args.archive.expanduser().resolve())])
+            elif args.command == "sync-push":
+                _print_json(sync.push(Path(args.root), args.remote))
+            elif args.command == "sync-pull":
+                _print_json(sync.pull(args.remote, Path(args.root), args.revision))
+            else:
+                _print_json(sync.history(args.remote))
+        except KeyboardInterrupt:
+            return 130
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(f"[HATA] {exc}", file=sys.stderr)
+            return 2
+        return 0
+    if args.command in ("backup", "restore"):
+        try:
+            if args.command == "restore":
+                result = snapshot(args.source, Path(args.root), restore=True)
+            else:
+                result = snapshot(Path(args.root), args.destination)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(f"[HATA] {exc}", file=sys.stderr)
+            return 2
+        if args.json:
+            _print_json(result)
+        else:
+            print(f"{result['files']} dosya doğrulandı: {result['path']}")
+        return 0
     kernel = DistraKernel(Path(args.root), strict_acl=strict_acl)
 
-    if args.command is None or args.command == "shell":
-        start_path = getattr(args, "path", None)
-        DistraShell(
-            kernel, actor=args.actor, actor_kind=args.kind, start_path=start_path
-        ).cmdloop()
-        return 0
-
     try:
+        if args.command is None or args.command == "shell":
+            start_path = getattr(args, "path", None)
+            DistraShell(kernel, actor=args.actor, actor_kind=args.kind, start_path=start_path).cmdloop()
+            return 0
+
+        if args.command == "app":
+            payload = json.loads(args.payload)
+            if not isinstance(payload, dict):
+                raise apps.AppError("Uygulama girdisi JSON nesnesi olmalıdır")
+            _print_json(apps.run_app(kernel, actor=args.actor, name=args.name, payload=payload))
+            return 0
+
+        if args.command == "report":
+            if args.name:
+                _print_json(reports.run_report(args.name, overview(kernel, actor=args.actor)))
+            else:
+                _print_json(reports.list_reports())
+            return 0
+
+        if args.command == "directory":
+            entries = directory(kernel, actor=args.actor)
+            if args.json:
+                _print_json(entries)
+            else:
+                for entry in entries:
+                    print(f"{entry['route_name']} [{entry['status']}]")
+                    for place in entry["places"]:
+                        print(f"  {place['title'] or place['name']} ({place['access']})")
+            return 0
+
+        if args.command == "history":
+            versions = document_history(kernel, actor=args.actor, document_id=args.document_id, snapshots=args.snapshots)
+            if args.json:
+                _print_json(versions)
+            else:
+                for version in versions:
+                    print(f"{version['snapshot']} {version['path']} {version['size_bytes']} B {version['sha256']}")
+            return 0
+
+        if args.command == "draft-task":
+            proposal = staff_tasks.draft(kernel, actor=args.actor, board_id=args.board_id, card_id=args.card_id)
+            if args.json:
+                _print_json({"draft": proposal})
+            else:
+                print(proposal)
+            return 0
+
+        if args.command in ("assign", "complete"):
+            if args.command == "assign":
+                card = staff_tasks.assign(kernel, actor=args.actor, board_id=args.board_id, staff=args.staff,
+                                          title=args.title, deadline=args.deadline)
+            else:
+                card = staff_tasks.complete(kernel, actor=args.actor, board_id=args.board_id,
+                                            card_id=args.card_id, result=args.result)
+            if args.json:
+                _print_json(card)
+            else:
+                print(f"{card['id']} [{card['sutun']}] {card['baslik']} ({card['sorumlu']})")
+            return 0
+
+        if args.command == "search":
+            matches = search_documents(kernel, actor=args.actor, query=args.query, limit=args.limit)
+            if args.json:
+                _print_json(matches)
+            else:
+                for match in matches:
+                    print(f"{match['path']} ({match['owner']}, {match['match_type']})")
+            return 0
+
+        if args.command == "operations":
+            report = overview(kernel, actor=args.actor)
+            if args.json:
+                _print_json(report)
+            else:
+                for room in report["rooms"]:
+                    print(f"{room['name']} [{room['id']}]")
+                    for board in room["boards"]:
+                        print(f"  Pano {board['id']}")
+                    for session in room["sessions"]:
+                        print(f"  {session['actor']} ({session['actor_kind']}) {session['last_seen']}")
+                    for task in room["tasks"]:
+                        late = " (gecikti)" if task["overdue"] else ""
+                        print(f"  {task['id']} [{task['status']}] {task['title']} / {task['assignee']} {task['deadline']}{late}")
+            return 0
+
         if args.command == "init":
             world = kernel.bootstrap_world(
                 ulke=args.ulke,
@@ -1126,11 +1296,13 @@ def main(argv: list[str] | None = None) -> int:
                     print()
             return 0
 
-    except (KernelError, OntologyError, NetworkError, OllamaError) as exc:
+    except (KernelError, OntologyError, NetworkError, OllamaError, apps.AppError, json.JSONDecodeError) as exc:
         if args.json:
             _print_json({"error": str(exc)})
         else:
             print(f"[HATA] {exc}", file=sys.stderr)
         return 1
+    finally:
+        kernel.close()
 
     return 0

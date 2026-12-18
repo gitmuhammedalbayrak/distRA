@@ -6,8 +6,15 @@ import { createFurniturePlacer } from "./world3d/furniture.js";
 import { createTransitModal } from "./world3d/travel.js";
 import { createPresence } from "./world3d/presence.js";
 import { createLivePose, followLivePose } from "./world3d/livepose.js";
+import { createSceneLifecycle } from "./world3d/lifecycle.js";
+import { createCameraState } from "./world3d/camera-state.js";
+import { createFishing } from "./world3d/fishing.js";
+import { createCollisionWorld } from "./world3d/collisions.js";
+import { createDeskModal } from "./world3d/desk.js";
+import { createCompanionModal } from "./world3d/companion.js";
 
-let twinCleanup = null;
+const sceneLifecycle = createSceneLifecycle();
+window.__distraStop3D = () => sceneLifecycle.stop();
 window.__distraTwinView = window.__distraTwinView || {
   camMode: "fps",
   activeTopFloor: 0,
@@ -17,6 +24,7 @@ window.__distraTwinView = window.__distraTwinView || {
   topdownTarget: null
 };
 async function render3DTwin() {
+  const generation = sceneLifecycle.begin();
   const savedView = window.__distraTwinView;
   const container = document.getElementById("twin3d-canvas");
   const statusEl = document.getElementById("twin3d-status");
@@ -46,9 +54,10 @@ async function render3DTwin() {
       return;
     }
   }
-  if (twinCleanup) { twinCleanup(); twinCleanup = null; }
+  if (!sceneLifecycle.isCurrent(generation)) return;
   container.innerHTML = "";
   const data = await api("/api/gui/state");
+  if (!sceneLifecycle.isCurrent(generation)) return;
   const map = data.world_map || [];
   const remoteVisit = data.remote_visit || null;
   statusEl.textContent = remoteVisit && remoteVisit.active
@@ -156,126 +165,7 @@ async function render3DTwin() {
     scene.add(rail);
   });
 
-  // Swimming 3D Fish in the River & Bridge Fishing Mini-Game
-  const fishList = [];
-  const fishColors = [0xf97316, 0x38bdf8, 0xfacc15, 0xfb7185, 0xa3e635];
-  for (let fi = 0; fi < 10; fi++) {
-    const fg = new THREE.Group();
-    const fCol = fishColors[fi % fishColors.length];
-    const fBody = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.18, 0.14), new THREE.MeshStandardMaterial({ color: fCol }));
-    const fTail = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 4), new THREE.MeshStandardMaterial({ color: fCol }));
-    fTail.rotation.z = Math.PI / 2;
-    fTail.position.x = -0.28;
-    fg.add(fBody, fTail);
-    const fx = -14 + fi * 3.1;
-    const fz = -17.0 + (fi % 4) * 1.3;
-    fg.position.set(fx, 0.09, fz);
-    fg.userData = { dir: fi % 2 === 0 ? 1 : -1, speed: 1.1 + (fi % 3) * 0.5, tail: fTail, phase: fi };
-    scene.add(fg);
-    fishList.push(fg);
-  }
-
-  // Visible 3D Fishing Rod pointing forward-upward + Reel + Live Fishing Line
-  const rodGroup = new THREE.Group();
-  const handleMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.34, 10), new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 }));
-  handleMesh.position.y = 0.17;
-  const reelMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.05, 10), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.3 }));
-  reelMesh.rotation.z = Math.PI / 2;
-  reelMesh.position.set(0, 0.30, -0.04);
-  const poleMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.018, 1.35, 10), new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5 }));
-  poleMesh.position.y = 0.98;
-  const tipRing = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.004, 6, 12), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 0.6 }));
-  tipRing.position.y = 1.66;
-  const rodTip = new THREE.Object3D();
-  rodTip.position.set(0, 1.66, 0);
-  rodGroup.add(handleMesh, reelMesh, poleMesh, tipRing, rodTip);
-  rodGroup.position.set(0.38, -0.34, -0.45);
-  rodGroup.rotation.set(-Math.PI / 3.2, 0.12, 0);
-  rodGroup.visible = false;
-  camera.add(rodGroup);
-
-  const bobber = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.45 }));
-  bobber.visible = false;
-  scene.add(bobber);
-
-  const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-  const fishLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xe2e8f0 }));
-  fishLine.visible = false;
-  scene.add(fishLine);
-
-  let fishState = "idle"; // "idle" | "cast" | "reel"
-  let fishTimer = 0;
-  const caughtBag = [];
-  const fishHud = document.getElementById("twin3d-fish-hud");
-  const fishGameBox = document.getElementById("twin3d-fish-game");
-  const fgBarEl = document.getElementById("fg-bar");
-  const fgFishEl = document.getElementById("fg-fish");
-  const fgProgEl = document.getElementById("fg-prog");
-  let fgBarY = 40, fgBarVel = 0, fgFishY = 100, fgFishTarget = 120, fgFishTimer = 0, fgProg = 35;
-  let currentFishSpec = null;
-
-  const FISH_SPECIES = [
-    ["Alabalık", 1.2, 1.0], ["Dere Sazanı", 2.4, 1.15], ["Gümüş Levrek", 1.8, 1.25], ["Yayın Balığı", 3.6, 1.35], ["Altın Balık (Nadir!)", 0.9, 1.6]
-  ];
-  function updateFishHud() {
-    if (!caughtBag.length) { fishHud.textContent = "🎒 Çanta [C] (0)"; return; }
-    const last = caughtBag[caughtBag.length - 1];
-    fishHud.textContent = `🐟 ${last.name} (${last.kg} kg) | Çanta [C] (${caughtBag.length})`;
-  }
-  function renderBagModal() {
-    const list = document.getElementById("bag-list");
-    list.innerHTML = "";
-    if (!caughtBag.length) {
-      list.innerHTML = `<div class="hint">Çantan boş! Köprüye çıkıp [H] ile balık tutabilirsin.</div>`;
-      return;
-    }
-    const totalKg = caughtBag.reduce((s, f) => s + parseFloat(f.kg), 0).toFixed(1);
-    const hdr = document.createElement("div");
-    hdr.className = "hint";
-    hdr.textContent = `Toplam ${caughtBag.length} balık • ${totalKg} kg`;
-    list.appendChild(hdr);
-    caughtBag.slice().reverse().forEach(f => {
-      const d = document.createElement("div");
-      d.className = "list-item";
-      d.innerHTML = `<strong style="color:#38bdf8">🐟 ${f.name}</strong> &bull; <span>${f.kg} kg</span> <span class="hint" style="float:right;">${f.time}</span>`;
-      list.appendChild(d);
-    });
-  }
-  function stopFishing() {
-    fishState = "idle";
-    rodGroup.visible = false;
-    bobber.visible = false;
-    fishLine.visible = false;
-    fishGameBox.style.display = "none";
-  }
-  function toggleFishing() {
-    const nearRiver = Math.abs(playerRig.position.z + 15) < 6.5;
-    if (fishState === "idle") {
-      if (!nearRiver) {
-        fishHud.textContent = "🎣 Köprüye / Dereye yaklaş (Z ≈ -15)!";
-        return;
-      }
-      fishState = "cast";
-      fishTimer = 1.6 + Math.random() * 2.0;
-      rodGroup.visible = true;
-      bobber.visible = true;
-      fishLine.visible = true;
-      bobber.position.set(playerRig.position.x + (playerRig.position.x >= 0 ? 3.8 : -3.8), 0.08, -15 + (Math.random() - 0.5) * 2.2);
-      fishHud.textContent = "🎣 Olta atıldı... Bekleniyor";
-    } else if (fishState === "cast") {
-      stopFishing();
-      updateFishHud();
-    }
-  }
-  document.getElementById("btn-fish-3d").onclick = () => { document.getElementById("twin3d-info-modal").style.display = "none"; toggleFishing(); };
-  fishHud.onclick = () => {
-    if (document.pointerLockElement === dom) document.exitPointerLock();
-    renderBagModal();
-    const bm = document.getElementById("twin3d-bag-modal");
-    bm.style.display = bm.style.display === "block" ? "none" : "block";
-  };
-  document.getElementById("btn-bag-3d").onclick = () => { document.getElementById("twin3d-info-modal").style.display = "none"; fishHud.click(); };
-  document.getElementById("close-bag-3d").onclick = () => { document.getElementById("twin3d-bag-modal").style.display = "none"; };
+  const fishing = createFishing({ scene, camera, playerRig, dom: renderer.domElement });
 
   const plaza = new THREE.Mesh(
     new THREE.BoxGeometry(Math.max(26, map.length * 14), 0.06, 20),
@@ -286,10 +176,7 @@ async function render3DTwin() {
 
   // Track building footprints & colliders so trees NEVER spawn inside buildings or roads
   const bFootprints = [];
-  const colliders = [];
-  function addCollider(minX, maxX, minZ, maxZ, yMin, yMax) {
-    colliders.push({ minX, maxX, minZ, maxZ, yMin: yMin ?? 0, yMax: yMax ?? 4 });
-  }
+  const { addCollider, resolveXZ } = createCollisionWorld();
 
 
   const { addOfficeDesk, addCabinet, addDecorMesh } = createFurniturePlacer({ scene });
@@ -745,17 +632,10 @@ async function render3DTwin() {
   companion.userData.limbs.torso.userData = { kind: "companion", targetId: "companion", label: "Asistan Ajan (Durum Raporu Sor)" };
   scene.add(companion);
   clickTargets.push(companion.userData.limbs.torso);
-  let companionFollowing = true;
 
   // Camera, Cutaway & Sims Build Mode State
-  let camMode = savedView.camMode || "fps";
-  let activeTopFloor = savedView.activeTopFloor || 0;
-  let wallViewMode = savedView.wallViewMode || "cutaway"; // "cutaway" | "full"
-  let hideRoof = savedView.hideRoof !== undefined ? savedView.hideRoof : true;
-  let topdownZoom = savedView.topdownZoom || 22;
-  let topdownTarget = savedView.topdownTarget
-    ? { x: savedView.topdownTarget.x, z: savedView.topdownTarget.z }
-    : { x: buildingRecords[0] ? buildingRecords[0].bx : 0, z: buildingRecords[0] ? buildingRecords[0].bz : 0 };
+  const cameraState = createCameraState(savedView, buildingRecords[0]);
+  let { camMode, activeTopFloor, wallViewMode, hideRoof, topdownZoom, topdownTarget } = cameraState;
   let yaw = 0, pitch = -0.05, tpsDist = 5.4;
   let velY = 0;
   const keys = {};
@@ -1584,158 +1464,19 @@ async function render3DTwin() {
       return true;
     };
   }
-  async function openDeskModal(target) {
-    if (document.pointerLockElement === dom) document.exitPointerLock();
-    sittingAt = target.userData.sitPos || null;
-    if (sittingAt) {
-      playerRig.position.set(sittingAt.x, sittingAt.y, sittingAt.z);
-      yaw = 0; pitch = -0.15;
-    }
-    document.getElementById("desk-modal-title").textContent = target.userData.label;
-    const docsEl = document.getElementById("desk-modal-docs");
-    docsEl.innerHTML = `<span class="hint">Evraklar yükleniyor...</span>`;
-    deskModal.style.display = "block";
-    try {
-      const st = await api(`/api/gui/state?node_id=${encodeURIComponent(target.userData.targetId)}`);
-      docsEl.innerHTML = "";
-      (st.children || []).filter(c => c.node_type === "evrak").forEach(ev => {
-        const btn = document.createElement("button");
-        btn.className = "crumb";
-        btn.textContent = ev.name.replace(/\.(txt|md)$/i, "");
-        btn.onclick = async () => {
-          const evSt = await api(`/api/gui/state?node_id=${encodeURIComponent(ev.id)}`);
-          document.getElementById("desk-modal-evrak-name").value = ev.name;
-          document.getElementById("desk-modal-evrak-body").value = evSt.evrak_content || "";
-        };
-        docsEl.appendChild(btn);
-      });
-      if (!docsEl.children.length) docsEl.innerHTML = `<span class="hint">Masada henüz evrak yok; aşağıdan yazabilirsiniz.</span>`;
-    } catch (err) {
-      docsEl.innerHTML = `<span class="hint">${err.message}</span>`;
-    }
-    document.getElementById("desk-modal-save-btn").onclick = async () => {
-      const name = document.getElementById("desk-modal-evrak-name").value.trim() || "masa-notu.txt";
-      const content = document.getElementById("desk-modal-evrak-body").value;
-      try {
-        await api("/api/gui/evrak", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ parent_id: target.userData.targetId, name, content, actor: state.actor })
-        });
-        openDeskModal(target);
-      } catch (err) { alert(err.message); }
-    };
-    document.getElementById("desk-modal-open2d-btn").onclick = () => {
-      deskModal.style.display = "none";
-      sittingAt = null;
-      switchTab("spaces");
-      load(target.userData.targetId);
-    };
-    const termOut = document.getElementById("desk-term-out");
-    const termIn = document.getElementById("desk-term-input");
-    const termBadge = document.getElementById("desk-term-badge");
-    async function runDeskTerm(cmdText) {
-      try {
-        const res = await api("/api/gui/terminal", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            node_id: target.userData.targetId,
-            cmd: cmdText,
-            actor: state.actor,
-            remote: !!(remoteVisit && remoteVisit.active)
-          })
-        });
-        if (res.mode === "full") {
-          termBadge.textContent = "Yönetim Merkezi: Tam Linux Terminali";
-          termBadge.style.borderColor = "#33d6a6";
-          termBadge.style.color = "#33d6a6";
-        } else {
-          termBadge.textContent = "Kısıtlı Masa Terminali";
-          termBadge.style.borderColor = "#f5b841";
-          termBadge.style.color = "#f5b841";
-        }
-        if (cmdText && cmdText !== "help") {
-          termOut.textContent += `\n$ ${cmdText}\n${res.output || ""}\n`;
-        } else {
-          termOut.textContent = res.output || "";
-        }
-        termOut.scrollTop = termOut.scrollHeight;
-      } catch (err) {
-        termOut.textContent += `\n[Hata] ${err.message}\n`;
+  const { openDeskModal } = createDeskModal({
+    dom, deskModal, remoteVisit,
+    setSeat(position) {
+      sittingAt = position;
+      if (position) {
+        playerRig.position.set(position.x, position.y, position.z);
+        yaw = 0;
+        pitch = -0.15;
       }
-    }
-    termOut.textContent = "Masa bilgisayarı açılıyor...";
-    runDeskTerm("help");
-    document.getElementById("desk-term-run").onclick = () => {
-      const c = termIn.value.trim();
-      if (!c) return;
-      termIn.value = "";
-      runDeskTerm(c);
-    };
-    termIn.onkeydown = (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        document.getElementById("desk-term-run").click();
-      }
-    };
-  }
+    },
+  });
 
-  document.getElementById("stand-up-btn").onclick = () => {
-    sittingAt = null;
-    deskModal.style.display = "none";
-  };
-
-  const compModal = document.getElementById("twin3d-companion-modal");
-  const compList = document.getElementById("comp-status-list");
-  const compReply = document.getElementById("comp-reply-box");
-  const compDismiss = document.getElementById("comp-dismiss-btn");
-  const compFollow = document.getElementById("comp-follow-btn");
-
-  async function openCompanionModal() {
-    if (document.pointerLockElement === dom) document.exitPointerLock();
-    compModal.style.display = "block";
-    compList.innerHTML = `<span class="hint">Ajan raporları yükleniyor...</span>`;
-    try {
-      const st = await api("/api/gui/state");
-      const outs = st.recent_agent_outputs || [];
-      compList.innerHTML = "";
-      if (!outs.length) {
-        compList.innerHTML = `<div class="hint">Henüz kaydedilmiş ajan raporu yok.</div>`;
-      } else {
-        outs.slice(0, 6).forEach(o => {
-          const row = document.createElement("div");
-          row.className = "list-item";
-          row.style.cursor = "pointer";
-          const safe = (o.content || o.preview || "").replace(/</g, "&lt;");
-          row.innerHTML = `<strong style="color:#c084fc">${o.owner}</strong> &bull; <span>${o.name.replace(/\.(txt|md)$/i, "")}</span> <span class="hint" style="float:right;">(2D'de Aç &rarr;)</span><pre style="margin:6px 0 0;white-space:pre-wrap;font-family:monospace;font-size:11px;line-height:1.4;color:#e2e8f0;">${safe}</pre>`;
-          row.onclick = () => { compModal.style.display = "none"; switchTab("spaces"); load(o.id); };
-          compList.appendChild(row);
-        });
-      }
-    } catch (err) {
-      compList.innerHTML = `<span class="hint">${err.message}</span>`;
-    }
-  }
-
-  compDismiss.onclick = () => {
-    companionFollowing = false;
-    compDismiss.style.display = "none";
-    compFollow.style.display = "inline-block";
-    compReply.textContent = "Asistan Ajan: Tamam, başından gidiyorum. İhtiyacın olursa 'G' tuşuna basıp çağırabilirsin.";
-  };
-  compFollow.onclick = () => {
-    companionFollowing = true;
-    compFollow.style.display = "none";
-    compDismiss.style.display = "inline-block";
-    compReply.textContent = "Asistan Ajan: Yanına geliyorum!";
-  };
-  document.getElementById("comp-close-btn").onclick = () => { compModal.style.display = "none"; };
-  document.getElementById("btn-companion-3d").onclick = () => {
-    if (compModal.style.display === "block") compModal.style.display = "none";
-    else openCompanionModal();
-  };
-  let activeChatAgent = "Asistan Ajan";
+  const { compModal, greetCompanion, openAgentGreetModal, isFollowing } = createCompanionModal({ dom });
   const infoModal = document.getElementById("twin3d-info-modal");
   document.getElementById("btn-info-3d").onclick = () => {
     if (document.pointerLockElement === dom) document.exitPointerLock();
@@ -1744,48 +1485,6 @@ async function render3DTwin() {
   document.getElementById("close-info-3d").onclick = () => { infoModal.style.display = "none"; };
   document.getElementById("btn-desktop-3d").onclick = () => { infoModal.style.display = "none"; document.getElementById("exit-3d-btn").click(); };
 
-  document.getElementById("comp-ask-btn").onclick = async () => {
-    const q = document.getElementById("comp-ask-input").value.trim() || "Diğer ajanlar şu an ne iş yapıyor?";
-    compReply.textContent = "Yanıt hazırlanıyor...";
-    try {
-      const res = await api("/api/gui/agent-chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent: activeChatAgent, question: q })
-      });
-      compReply.textContent = res.reply || "Rapor hazır.";
-    } catch (err) {
-      compReply.textContent = "Hata: " + (err.message || "Yanıt alınamadı.");
-    }
-  };
-
-  async function openAgentGreetModal(agentName) {
-    activeChatAgent = agentName;
-    if (document.pointerLockElement === dom) document.exitPointerLock();
-    compModal.style.display = "block";
-    compDismiss.style.display = "none";
-    compFollow.style.display = "none";
-    compReply.textContent = `Merhaba! Ben ${agentName}. Görev başındayım; son raporumu yukarıda görebilir, aşağıdan bana soru sorabilirsin.`;
-    compList.innerHTML = `<span class="hint">${agentName} raporları yükleniyor...</span>`;
-    try {
-      const st = await api("/api/gui/state");
-      const outs = (st.recent_agent_outputs || []).filter(o => o.owner === agentName);
-      compList.innerHTML = "";
-      if (!outs.length) {
-        compList.innerHTML = `<div class="list-item"><strong style="color:#4ade80">${agentName}</strong><br/><span class="hint">Şu an odada aktif devriye/çalışma modundayım. Henüz yazılı evrakım yok.</span></div>`;
-      } else {
-        outs.forEach(o => {
-          const row = document.createElement("div");
-          row.className = "list-item";
-          const safe = (o.content || o.preview || "").replace(/</g, "&lt;");
-          row.innerHTML = `<strong style="color:#4ade80">${o.owner}</strong> &bull; <span>${o.name.replace(/\.(txt|md)$/i, "")}</span><pre style="margin:6px 0 0;white-space:pre-wrap;font-family:monospace;font-size:11px;color:#e2e8f0;">${safe}</pre>`;
-          compList.appendChild(row);
-        });
-      }
-    } catch (err) {
-      compList.innerHTML = `<span class="hint">${err.message}</span>`;
-    }
-  }
 
   const minimapEl = document.getElementById("twin3d-minimap");
   const mCtx = minimapEl.getContext("2d");
@@ -1805,10 +1504,7 @@ async function render3DTwin() {
     if (!target) return;
     if (document.pointerLockElement === dom) document.exitPointerLock();
     if (target.userData.kind === "companion") {
-      activeChatAgent = "Asistan Ajan";
-      compDismiss.style.display = companionFollowing ? "inline-block" : "none";
-      compFollow.style.display = companionFollowing ? "none" : "inline-block";
-      openCompanionModal();
+      greetCompanion();
       return;
     }
     if (target.userData.kind === "agent") {
@@ -1862,7 +1558,7 @@ async function render3DTwin() {
     const k = e.key.toLowerCase();
     keys[k] = true;
     if (k === "i") document.getElementById("btn-info-3d").click();
-    if (k === "c") fishHud.click();
+    if (k === "c") fishing.fishHud.click();
     if (k === "m") document.getElementById("exit-3d-btn").click();
     if (k === "v") setCamMode(camMode === "tps" ? "fps" : "tps");
     if (k === "u") setCamMode(camMode === "topdown" ? "fps" : "topdown");
@@ -1872,7 +1568,7 @@ async function render3DTwin() {
     if (k === "t") document.getElementById("btn-teleport-3d").click();
     if (k === "b") document.getElementById("btn-decor-3d").click();
     if (k === "g") document.getElementById("btn-companion-3d").click();
-    if (k === "h") toggleFishing();
+    if (k === "h") fishing.toggleFishing();
     if (k === "e" && hoveredTarget && !editMode) openTarget(hoveredTarget);
     if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
   };
@@ -2137,25 +1833,6 @@ async function render3DTwin() {
   dom.addEventListener("click", onClick);
   dom.addEventListener("contextmenu", onContextMenu);
 
-  function resolveXZ(nx, nz, py) {
-    const rad = 0.35;
-    let rx = nx, rz = nz;
-    for (const c of colliders) {
-      if (py + 1.6 < c.yMin || py > c.yMax) continue;
-      if (rx + rad > c.minX && rx - rad < c.maxX && rz + rad > c.minZ && rz - rad < c.maxZ) {
-        const dx1 = Math.abs((c.minX - rad) - rx);
-        const dx2 = Math.abs((c.maxX + rad) - rx);
-        const dz1 = Math.abs((c.minZ - rad) - rz);
-        const dz2 = Math.abs((c.maxZ + rad) - rz);
-        const m = Math.min(dx1, dx2, dz1, dz2);
-        if (m === dx1) rx = c.minX - rad;
-        else if (m === dx2) rx = c.maxX + rad;
-        else if (m === dz1) rz = c.minZ - rad;
-        else rz = c.maxZ + rad;
-      }
-    }
-    return [rx, rz];
-  }
 
   const rayHUD = new THREE.Raycaster();
   let lastTime = performance.now();
@@ -2280,7 +1957,7 @@ async function render3DTwin() {
 
     // Companion AI Agent follow / standoff (stays ~1.6m away, never clips inside player)
     const cLimbs = companion.userData.limbs;
-    if (companionFollowing) {
+    if (isFollowing()) {
       const pDist = Math.hypot(playerRig.position.x - companion.position.x, playerRig.position.z - companion.position.z);
       const targetX = playerRig.position.x + Math.cos(yaw) * 1.4 + Math.sin(yaw) * 1.5;
       const targetZ = playerRig.position.z - Math.sin(yaw) * 1.4 + Math.cos(yaw) * 1.5;
@@ -2390,64 +2067,7 @@ async function render3DTwin() {
       }
     }
 
-    // Swimming river fish, 3D fishing line & Stardew Valley catching mini-game
-    fishList.forEach(fg => {
-      fg.position.x += fg.userData.dir * fg.userData.speed * dt;
-      if (fg.position.x > 22) { fg.userData.dir = -1; fg.rotation.y = Math.PI; }
-      if (fg.position.x < -22) { fg.userData.dir = 1; fg.rotation.y = 0; }
-      fg.userData.tail.rotation.y = Math.sin(now * 0.015 + fg.userData.phase) * 0.4;
-    });
-    if (fishLine.visible) {
-      const tipWorld = new THREE.Vector3();
-      rodTip.getWorldPosition(tipWorld);
-      const posAttr = fishLine.geometry.attributes.position;
-      posAttr.setXYZ(0, tipWorld.x, tipWorld.y, tipWorld.z);
-      posAttr.setXYZ(1, bobber.position.x, bobber.position.y, bobber.position.z);
-      posAttr.needsUpdate = true;
-    }
-    if (fishState === "cast") {
-      fishTimer -= dt;
-      bobber.position.y = 0.08 + Math.sin(now * 0.004) * 0.03;
-      if (fishTimer <= 0) {
-        fishState = "reel";
-        currentFishSpec = FISH_SPECIES[Math.floor(Math.random() * FISH_SPECIES.length)];
-        fgBarY = 30; fgBarVel = 0; fgFishY = 90; fgFishTarget = 120; fgFishTimer = 0.6; fgProg = 35;
-        fishGameBox.style.display = "block";
-        fishHud.textContent = "🔥 BALIK VURDU! [R veya Basılı Tut] ile yeşil barda tut!";
-      }
-    } else if (fishState === "reel") {
-      bobber.position.y = 0.03 + Math.sin(now * 0.035) * 0.12;
-      // Green catch bar physics (hold R or Mouse button to rise; Space stays dedicated to jump)
-      if (keys["r"] || dragging) fgBarVel += 640 * dt;
-      else fgBarVel -= 480 * dt;
-      fgBarVel = Math.max(-280, Math.min(280, fgBarVel));
-      fgBarY += fgBarVel * dt;
-      if (fgBarY < 0) { fgBarY = 0; fgBarVel = 0; }
-      if (fgBarY > 164) { fgBarY = 164; fgBarVel = 0; }
-      // Fish movement (difficulty scaled by species)
-      const diff = currentFishSpec ? currentFishSpec[2] : 1.0;
-      fgFishTimer -= dt;
-      if (fgFishTimer <= 0) {
-        fgFishTarget = 10 + Math.random() * 190;
-        fgFishTimer = (0.5 + Math.random() * 0.9) / diff;
-      }
-      fgFishY += (fgFishTarget - fgFishY) * Math.min(1, dt * 2.4 * diff);
-      const overlap = (fgFishY >= fgBarY - 6 && fgFishY <= fgBarY + 54);
-      fgProg += (overlap ? 26 : -22) * dt;
-      fgBarEl.style.bottom = fgBarY + "px";
-      fgFishEl.style.bottom = fgFishY + "px";
-      fgProgEl.style.height = Math.max(0, Math.min(100, fgProg)) + "%";
-      if (fgProg >= 100) {
-        const kg = (currentFishSpec[1] + Math.random() * 1.1).toFixed(1);
-        const nowStr = new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
-        caughtBag.push({ name: currentFishSpec[0], kg, time: nowStr });
-        stopFishing();
-        fishHud.textContent = `🎉 Yakaladın: ${currentFishSpec[0]} (${kg} kg)! Çanta [C] (${caughtBag.length})`;
-      } else if (fgProg <= 0) {
-        stopFishing();
-        fishHud.textContent = `💨 Balık kaçtı! Çanta [C] (${caughtBag.length})`;
-      }
-    }
+    fishing.update(now, dt, keys["r"] || dragging);
 
     // Contextual prompt (hidden when idle so screen stays clean like a game)
     rayHUD.setFromCamera(new THREE.Vector2(0, 0), camera);
@@ -2457,7 +2077,7 @@ async function render3DTwin() {
     if (hoveredTarget) {
       hudEl.style.display = "block";
       hudEl.textContent = `${hoveredTarget.userData.label} [E]`;
-    } else if (onBridge && fishState === "idle") {
+    } else if (onBridge && fishing.isIdle()) {
       hudEl.style.display = "block";
       hudEl.textContent = "🌉 Köprüdesin • Olta At [H]";
     } else {
@@ -2508,11 +2128,12 @@ async function render3DTwin() {
   presenceTick();
 
   renderer.setAnimationLoop(animate);
-  twinCleanup = () => {
+  sceneLifecycle.setCleanup(generation, () => {
     clearInterval(presenceTimer);
     livePose.stop();
     clearTimeout(validateTimer);
     clearTimeout(moveValidateTimer);
+    window.__distraScene = null;
     activeChatBubbles.forEach((entry, target) => {
       clearTimeout(entry.timerId);
       target.remove(entry.sprite);
@@ -2525,8 +2146,15 @@ async function render3DTwin() {
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("mouseup", onMouseUp);
     window.removeEventListener("mousemove", onMouseMove);
+    dom.removeEventListener("mousedown", onMouseDown);
+    dom.removeEventListener("dblclick", onDblClick);
+    dom.removeEventListener("wheel", onWheel);
+    dom.removeEventListener("click", onClick);
+    dom.removeEventListener("contextmenu", onContextMenu);
+    if (document.pointerLockElement === dom && document.exitPointerLock) document.exitPointerLock();
+    renderer.domElement.remove();
     renderer.dispose();
-  };
+  });
 }
 
 

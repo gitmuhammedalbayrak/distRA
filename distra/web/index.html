@@ -18,6 +18,7 @@
     <button class="crumb" id="tab-3d-btn" hidden>3D Dijital İkiz</button>
     <button class="crumb" id="tab-staff-btn">Personel &amp; AI</button>
     <button class="crumb" id="tab-social-btn">Seyahat &amp; Mekânlar</button>
+    <button class="crumb" id="operations-open-btn" type="button" aria-haspopup="dialog" aria-controls="operations-panel">Operasyonlar</button>
     <button class="agent-btn" id="run-agent-btn">Demo Ajan</button>
     <div class="hint">Aktör: <strong id="actor-label"></strong></div>
   </header>
@@ -305,6 +306,11 @@
       </div>
     </aside>
   </main>
+  <section id="operations-panel" class="operations-panel" role="dialog" aria-modal="false" aria-labelledby="operations-title" hidden>
+    <div class="operations-heading"><h2 id="operations-title">Operasyonlar</h2><button class="crumb" id="operations-close-btn" type="button" aria-label="Operasyon panelini kapat">Kapat</button></div>
+    <div class="operations-controls"><button class="new-btn" id="operations-refresh-btn" type="button">Yenile</button><label for="operations-search">Belge ara</label><input id="operations-search" type="search" placeholder="Belge adı veya içerik" /><button class="new-btn" id="operations-search-btn" type="button">Ara</button></div>
+    <div id="operations-results" aria-live="polite"></div>
+  </section>
   <div id="ctx-menu"></div>
 
   <script>
@@ -353,6 +359,7 @@
   <script src="/web/js/muhasebe_desk.js"></script>
   <script src="/web/js/gorev_panosu.js"></script>
   <script src="/web/js/desktop.js"></script>
+  <script src="/web/js/operations.js"></script>
   <script src="/web/js/furniture3d.js"></script>
   <script type="module" src="/web/js/world3d.js"></script>
   <script src="/web/js/staff.js"></script>
