@@ -13,8 +13,8 @@ python3 --version  # Python 3.11+
 python3 -m pip install -e .
 ```
 
-The application has no required runtime dependencies. Optional test tools and services are
-listed in `pyproject.toml` and `.github/workflows/ci.yml`.
+The application has no required runtime dependencies. CI installs optional tools for lint,
+type, browser, and deployment checks; Ollama is needed only for explicit model requests.
 
 ## Branches and changes
 

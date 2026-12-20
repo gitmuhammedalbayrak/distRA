@@ -31,7 +31,7 @@ Traditional operating systems force everything into a single recursive abstracti
 
 ## Current status (v1.3.0)
 
-The project is under active development (PyPI metadata classifies it as **Alpha**). Current functionality includes the spatial kernel and flat document storage; CLI, browser desktop and 3D scene; MCP and HTTP federation; paper-native and official correspondence workflows; task/staff operations; and offline backup, recovery and shared-directory replication. See the [v1.3.0 release notes](docs/releases/v1.3.0.md) for the latest release scope.
+The project is under active development (PyPI metadata classifies it as **Alpha**). Current functionality includes the spatial kernel and flat document storage; CLI, browser desktop and 3D scene; MCP and HTTP federation; paper-native documents and initial official-correspondence workflows; task/staff operations; and offline backup, recovery and shared-directory replication. See the [v1.3.0 release notes](docs/releases/v1.3.0.md) for the latest release scope.
 
 The practical module map and data flow are in [ARCHITECTURE.md](ARCHITECTURE.md); the detailed ontology and permission specification remains in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
