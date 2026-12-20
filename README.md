@@ -2,9 +2,9 @@
 
 # distRA
 
-**A digital twin of the physical world for next-generation IT governance and autonomous AI agents.**
+**A spatial digital world for people and AI agents to organize work, documents, and shared sessions.**
 
-*No folders inside folders. Real-world spatial ontology (`Country → Land → Hegemony → Palace/Building → Floor → Room → Desk/Cabinet → Binder → File → Document`) with strict type-containment rules, persistent AI personnel management, and a bootable Debian VM.*
+*A Python 3.11+ project with a typed, non-recursive spatial model, CLI and web desktop, document workflows, federation, and an optional bootable Linux image.*
 
 [![CI](https://github.com/gitmuhammedalbayrak/distRA/actions/workflows/ci.yml/badge.svg)](https://github.com/gitmuhammedalbayrak/distRA/actions/workflows/ci.yml)
 [![License: MIT](https://github.com/gitmuhammedalbayrak/distRA/blob/main/LICENSE)](LICENSE)
@@ -28,6 +28,16 @@ Traditional operating systems force everything into a single recursive abstracti
 - **Persistent AI Personnel & Governance UI** — create AI staff members from the **Personnel & AI** tab, bind them to local Ollama models (`qwen2.5:1.5b` / `qwen2.5:7b`) or MCP clients, and assign exact spatial permissions (`egemen`, `sahip`, `esya_sahibi`, `ziyaretci`) over countries, lands, buildings, floors, rooms, or individual desks.
 - **Flat physical storage** — underneath, `evrak_store/` is completely flat (`<id>.dat` blobs + SQLite WAL registry). Zero nested directories exist on disk.
 - **OS-level right-click contract** — `allowed_children_for` tells any shell or desktop UI exactly what can be created in each space, alongside object-level right-click editing (`Rename`, `Delete`, `Open`).
+
+## Current status (v1.3.0)
+
+The project is under active development (PyPI metadata classifies it as **Alpha**). Current functionality includes the spatial kernel and flat document storage; CLI, browser desktop and 3D scene; MCP and HTTP federation; paper-native documents and initial official-correspondence workflows; task/staff operations; and offline backup, recovery and shared-directory replication. See the [v1.3.0 release notes](docs/releases/v1.3.0.md) for the latest release scope.
+
+The practical module map and data flow are in [ARCHITECTURE.md](ARCHITECTURE.md); the detailed ontology and permission specification remains in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Architecture at a glance
+
+The CLI, MCP server and GUI/network HTTP routes are adapters around `DistraKernel`. The kernel enforces ontology, permission and workflow rules through `WorldRegistry`; SQLite stores registry data and document payloads live as flat files under `evrak_store/`. The web UI is served from packaged assets in `distra/web/`. Runtime code uses the Python standard library; optional integrations include Ollama, trusted Python plugins, Playwright-based browser tests and the `distro/` QEMU image.
 
 ---
 
@@ -81,6 +91,9 @@ Stable integration surfaces (`/api/v1`, MCP tools, CLI, paper schema) and the ve
 ```bash
 git clone https://github.com/gitmuhammedalbayrak/distRA.git
 cd distRA
+
+# Optional: install the package and CLI entry points
+python3 -m pip install -e .
 
 # 1. Bootstrap a starter world (Country -> Land -> Hegemony -> Palace -> Floor -> Room)
 ./bin/distra --root ./distra_world init
@@ -138,7 +151,10 @@ Exposed MCP tools: `distra_ls`, `distra_allowed`, `distra_join_room`, `distra_wh
 
 ```bash
 python3 -m unittest discover -s tests -v
+node --test tests/js/*.test.mjs
 ```
+
+The browser end-to-end suite is optional and currently runs on Chromium in CI; see [CONTRIBUTING.md](CONTRIBUTING.md) for targeted lint, type-check and E2E commands.
 
 ---
 
@@ -179,19 +195,7 @@ Build a minimal Debian Bookworm kernel + `initramfs` image that boots straight i
 
 ## Roadmap
 
-- [x] Spatial ontology & strict non-nesting invariants across all 12 types
-- [x] Flat disk storage (`evrak_store/` + SQLite WAL)
-- [x] Interactive shell & JSON CLI
-- [x] Role grants (`egemen`, `sahip`, `esya_sahibi`, `ziyaretci`), crown transfer, room board & audit log
-- [x] Standard `stdio` MCP server for AI agents
-- [x] Bootable minimal Debian/QEMU image (`distro/build_image.sh`, `distro/run_qemu.sh`)
-- [x] Inter-land network protocol (`distra/network.py` — `serve`, `peer-ls`, `send`)
-- [x] Spatial desktop GUI driven by `allowed_children_for` & 3D Sims-style building/furniture editor (`distra/gui.py`, `distra/spatial_layout.py`, `distra/furniture_catalog.py`)
-- [x] Paper-native documents: table notebooks with AI suggestions, notebooks, sheets, books, correspondence (letters/envelopes/postcards), CSV/XLSX (`distra/paper.py`)
-- [x] Inter-computer bus/ship travel, HMAC visitor auth, single-floor social cafes & host moderation (`distra/travel.py`, `distra/public_spaces.py`)
-- [x] Room-scoped SSE speech bubbles, opt-in WebRTC voice, and cross-land read-only public libraries (`distra/realtime.py`)
-- [x] Thread-local SQLite connection pool, two-node stabilization suite & benchmarks (`docs/BENCHMARKS_v0.7.0.md`), 3D remote-world travel, and asymmetric wall resize
-- [x] v0.8.0 – v1.2.0: secure network defaults, container/Rancher package, document system, official correspondence and archive, accounting books, stable API, live in-room positions and a wall task board ([release notes](docs/releases/v1.2.0.md))
+Current work is tracked in [open GitHub milestones](https://github.com/gitmuhammedalbayrak/distRA/milestones?state=open) and [open issues](https://github.com/gitmuhammedalbayrak/distRA/issues). They include wall-resize stabilization, in-world sleep and transport features, and the official correspondence model. Use those trackers as the source of truth rather than this summary.
 
 ---
 
