@@ -194,9 +194,25 @@ class BrowserEndToEnd(unittest.TestCase):
         self.assertEqual(page.locator("#twin3d-canvas canvas").count(), 1)
         self.assert_no_page_errors()
 
+    def test_mouse_pointer_lock_survives_fast_motion(self) -> None:
+        page = self.open_page(self.b)
+        self.enter_3d(page)
+        page.click("#btn-pointer-lock")
+        wait_until(lambda: page.evaluate("document.pointerLockElement === document.querySelector('#twin3d-canvas canvas')"),
+                   "mouse captured by 3D canvas")
+        before = page.evaluate("window.__distraScene.player().yaw")
+        page.evaluate("""() => {
+            for (let i = 0; i < 3; i++) {
+                window.dispatchEvent(new MouseEvent("mousemove", {movementX: 150, movementY: 0}));
+            }
+        }""")
+        self.assertTrue(page.evaluate("!!document.pointerLockElement"))
+        self.assertNotEqual(page.evaluate("window.__distraScene.player().yaw"), before)
+        page.keyboard.press("Escape")
+        self.assert_no_page_errors()
+
     def test_travel_see_each_other_and_return(self) -> None:
         giris = self.cafe["giris"]["id"]
-        post(self.b, "/api/gui/presence", {"room_id": giris})  # bob is at the cafe entrance
         host = self.open_page(self.b)
         self.enter_3d(host)
         visitor = self.open_page(self.a)
@@ -218,12 +234,12 @@ class BrowserEndToEnd(unittest.TestCase):
     def test_host_sees_the_visitor_walk_inside_the_room(self) -> None:
         """#47: positions inside a room are shared live and the other side follows smoothly."""
         giris = self.cafe["giris"]["id"]
-        post(self.b, "/api/gui/presence", {"room_id": giris})
         host = self.open_page(self.b)
         self.enter_3d(host)
         visitor = self.open_page(self.a)
         self.travel(visitor)
         wait_until(lambda: [p for p in self.people(host) if p["actor"] == "alice"], "the visitor in the host's scene")
+        wait_until(lambda: [p for p in self.people(visitor) if p["actor"] == "bob"], "host in the visitor scene")
         # Each side lays the room out at its own world position; poses travel in room-local metres.
         room = next(r for r in visitor.evaluate("window.__distraScene.rooms()") if r["id"] == giris)
         host_room = next(r for r in host.evaluate("window.__distraScene.rooms()") if r["id"] == giris)
@@ -243,6 +259,12 @@ class BrowserEndToEnd(unittest.TestCase):
             wait_until(close_enough, f"the host to see the visitor at step {step}", timeout=10)
         stats = visitor.evaluate("window.__distraScene.poseStats()")
         self.assertGreater(stats["sent"], 1)
+        host.evaluate("([x, y, z]) => window.__distraScene.movePlayer(x, y, z)",
+                      [host_room["x"] + 0.9, host_room["y"] + 1.6, host_room["z"] - 0.7])
+        wait_until(lambda: any(p["actor"] == "bob" and p["live"] and
+                               abs(p["x"] - room["x"] - 0.9) < 0.35 and
+                               abs(p["z"] - room["z"] + 0.7) < 0.35 for p in self.people(visitor)),
+                   "visitor to see the host move")
         self.assert_no_page_errors()
 
     def test_task_board_on_the_wall(self) -> None:

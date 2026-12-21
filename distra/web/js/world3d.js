@@ -238,7 +238,7 @@ async function render3DTwin() {
   });
   if (window.__distraScene) {
     window.__distraScene.rooms = () => Object.values(roomLayoutMeta).map(m => ({ id: m.id, x: m.rx, y: m.ry, z: m.rz }));
-    window.__distraScene.player = () => ({ x: playerRig.position.x, y: playerRig.position.y, z: playerRig.position.z, room: roomAtPlayer() });
+    window.__distraScene.player = () => ({ x: playerRig.position.x, y: playerRig.position.y, z: playerRig.position.z, yaw, room: roomAtPlayer() });
     window.__distraScene.movePlayer = (x, y, z) => { playerRig.position.set(x, y, z); };
     window.__distraScene.poseStats = () => ({ ...livePose.stats });
     window.__distraScene.taskBoards = () => taskBoards.map(b => ({ id: b.id, room: b.room }));
@@ -1574,7 +1574,20 @@ async function render3DTwin() {
   };
   const onKeyUp = (e) => { keys[e.key.toLowerCase()] = false; };
   let lastFreeX = null, lastFreeY = null;
-  let vmPointerFallback = false, pointerSpikeCount = 0;
+  const pointerButton = document.getElementById("btn-pointer-lock");
+  function pointerStatus() {
+    pointerButton.textContent = document.pointerLockElement === dom ? "Fare kilitli · Esc" : "Fareyi kilitle";
+  }
+  function lockPointer() {
+    if (editMode || camMode === "topdown" || !dom.requestPointerLock || document.pointerLockElement === dom) return;
+    try {
+      const result = dom.requestPointerLock();
+      if (result && result.catch) result.catch(() => { pointerButton.textContent = "Fareyi kilitle (tekrar dene)"; });
+    } catch (_) { pointerButton.textContent = "Fareyi kilitle (tekrar dene)"; }
+  }
+  pointerButton.onclick = lockPointer;
+  document.addEventListener("pointerlockchange", pointerStatus);
+  pointerStatus();
   function anyModalOpen() {
     return (
       infoModal.style.display === "block" ||
@@ -1672,17 +1685,7 @@ async function render3DTwin() {
   };
   const onMouseMove = (e) => {
     if (document.pointerLockElement === dom) {
-      // Detect QEMU/Boxes usb-tablet warp spikes and switch to smooth absolute free-look
-      if (Math.abs(e.movementX) > 65 || Math.abs(e.movementY) > 65) {
-        pointerSpikeCount += 1;
-        if (pointerSpikeCount >= 2) {
-          vmPointerFallback = true;
-          lastFreeX = null; lastFreeY = null;
-          if (document.exitPointerLock) document.exitPointerLock();
-        }
-        return;
-      }
-      pointerSpikeCount = 0;
+      // Clamp large relative movements without abandoning pointer lock.
       const dx = Math.max(-22, Math.min(22, e.movementX));
       const dy = Math.max(-22, Math.min(22, e.movementY));
       yaw -= dx * 0.0017;
@@ -1778,7 +1781,7 @@ async function render3DTwin() {
     }
   };
   const onDblClick = () => {
-    if (!editMode && camMode !== "topdown" && !vmPointerFallback && dom.requestPointerLock) dom.requestPointerLock();
+    lockPointer();
   };
   const onWheel = (e) => {
     e.preventDefault();
@@ -1804,8 +1807,8 @@ async function render3DTwin() {
     const hits = rc.intersectObjects(clickTargets);
     if (hits.length) {
       openTarget(hits[0].object);
-    } else if (!vmPointerFallback && camMode === "fps" && document.pointerLockElement !== dom && dom.requestPointerLock) {
-      dom.requestPointerLock();
+    } else if (camMode === "fps") {
+      lockPointer();
     }
   };
   const onContextMenu = (e) => {
@@ -2116,14 +2119,18 @@ async function render3DTwin() {
     activeChatBubbles.set(targetAvatar, { sprite: sp, timerId });
   };
 
-  // Arriving visitors step off the bus inside the room the host seated them in (once per trip).
-  if (remoteVisit && remoteVisit.active && remoteVisit.remote_oda && roomLayoutMeta[remoteVisit.remote_oda.id]) {
-    const spawnKey = `${remoteVisit.endpoint}|${remoteVisit.remote_oda.id}|${remoteVisit.arrived_at || ""}`;
-    if (window.__distraArrivalSpawnKey !== spawnKey) {
-      window.__distraArrivalSpawnKey = spawnKey;
-      const m = roomLayoutMeta[remoteVisit.remote_oda.id];
-      playerRig.position.set(m.rx, m.ry - 0.08, m.rz + Math.min(2.8, m.depth / 2 - 0.8));
-    }
+  // Spawn in a real room, so a newly connected person immediately joins presence.
+  // A host starts in the public entrance when available, and a visitor in the arrival room.
+  const existingRoom = map.flatMap(b => b.floors.flatMap(f => f.rooms))
+    .find(r => (r.agents || []).some(a => a.actor === viewerActor));
+  const publicEntrance = map.flatMap(b => b.floors.flatMap(f => f.rooms))
+    .find(r => r.name === "giris");
+  const spawnId = remoteVisit?.active ? (existingRoom?.id || remoteVisit.remote_oda?.id)
+    : (existingRoom?.id || publicEntrance?.id || data.active_oda?.id);
+  const spawnRoom = roomLayoutMeta[spawnId];
+  if (spawnRoom) {
+    playerRig.position.set(spawnRoom.rx, spawnRoom.ry - 0.08,
+      spawnRoom.rz + Math.min(2.8, spawnRoom.depth / 2 - 0.8));
   }
   presenceTick();
 
@@ -2146,6 +2153,8 @@ async function render3DTwin() {
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("mouseup", onMouseUp);
     window.removeEventListener("mousemove", onMouseMove);
+    document.removeEventListener("pointerlockchange", pointerStatus);
+    pointerButton.onclick = null;
     dom.removeEventListener("mousedown", onMouseDown);
     dom.removeEventListener("dblclick", onDblClick);
     dom.removeEventListener("wheel", onWheel);

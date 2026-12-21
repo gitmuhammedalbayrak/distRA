@@ -38,7 +38,7 @@ export function createLivePose({ playerRig, getYaw, roomAtPlayer, roomLayoutMeta
     if (es) { es.close(); es = null; }
     streamRoom = roomId;
     if (!roomId || typeof EventSource === "undefined") return;
-    const actor = (typeof state !== "undefined" && state.actor) || viewerActor || "";
+    const actor = viewerActor || "";
     es = new EventSource(`/api/gui/realtime/events?room_id=${encodeURIComponent(roomId)}&actor=${encodeURIComponent(actor)}&remote=${remote ? "1" : "0"}`);
     es.addEventListener("pose", onPose);
     es.addEventListener("snapshot", onSnapshot);
@@ -56,10 +56,11 @@ export function createLivePose({ playerRig, getYaw, roomAtPlayer, roomLayoutMeta
     if (!moved && now - lastSentAt < KEEPALIVE_MS) return;
     busy = true;
     try {
-      await fetch("/api/gui/pose", {
+      const response = await fetch("/api/gui/pose", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ room_id: roomId, actor: (typeof state !== "undefined" && state.actor) || viewerActor, remote, ...pose }),
+        body: JSON.stringify({ room_id: roomId, actor: viewerActor, remote, ...pose }),
       });
+      if (!response.ok || !(await response.json()).accepted) return;
       last = { room: roomId, ...pose };
       lastSentAt = now;
       stats.sent += 1;
