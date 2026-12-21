@@ -21,7 +21,7 @@ from .paper import add_suggestion, parse_paper_doc, read_paper_doc
 from .search import search_documents
 
 SERVER_NAME = "distra-mcp"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.3.1"
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS: list[dict[str, Any]] = [

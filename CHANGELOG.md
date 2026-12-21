@@ -4,6 +4,12 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-21
+
+- Spawn hosts and visitors in a room to register live presence immediately.
+- Retry rejected position updates and verify bidirectional movement in browser tests.
+- Add explicit browser pointer capture and keep the lock during rapid mouse movement.
+
 ## [1.3.0] - 2026-12-18
 
 - Record periodic world snapshots and replicate verified, append-only revisions through a trusted file share.
