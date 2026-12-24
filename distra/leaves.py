@@ -25,6 +25,7 @@ from .paper import (
     _today_iso,
     _validate_binding,
     _validate_paper_size,
+    one_change,
 )
 
 LEAF_RULINGS = {
@@ -76,6 +77,7 @@ def _save_leaf(kernel: DistraKernel, node: Node, doc: dict[str, Any]) -> dict[st
     return saved
 
 
+@one_change
 def create_leaf(
     kernel: DistraKernel,
     parent_id: str,
@@ -129,6 +131,7 @@ def list_leaves(kernel: DistraKernel, parent_id: str) -> list[dict[str, Any]]:
     ]
 
 
+@one_change
 def reorder_leaves(kernel: DistraKernel, parent_id: str, ordered_ids: list[str], *, actor: str) -> list[dict[str, Any]]:
     """Set the stack order; `ordered_ids` must name every leaf in the stack exactly once."""
     _require_write(kernel, actor, parent_id)
@@ -145,12 +148,14 @@ def reorder_leaves(kernel: DistraKernel, parent_id: str, ordered_ids: list[str],
     return list_leaves(kernel, parent_id)
 
 
+@one_change
 def shuffle_leaves(kernel: DistraKernel, parent_id: str, *, actor: str, seed: int | None = None) -> list[dict[str, Any]]:
     ids = [n.id for n, _ in _leaf_nodes(kernel, parent_id)]
     random.Random(seed).shuffle(ids)
     return reorder_leaves(kernel, parent_id, ids, actor=actor)
 
 
+@one_change
 def number_leaves(kernel: DistraKernel, parent_id: str, *, actor: str, start: int = 1) -> list[dict[str, Any]]:
     """Write page numbers on the leaves in their current stack order."""
     _require_write(kernel, actor, parent_id)
@@ -162,6 +167,7 @@ def number_leaves(kernel: DistraKernel, parent_id: str, *, actor: str, start: in
     return list_leaves(kernel, parent_id)
 
 
+@one_change
 def move_leaf(kernel: DistraKernel, leaf_id: str, target_parent_id: str, *, actor: str) -> dict[str, Any]:
     """Move a leaf to another desk or file; it goes to the bottom of that stack."""
     _require_write(kernel, actor, leaf_id)
@@ -193,6 +199,7 @@ def _leaf_to_page(page_no: int, doc: dict[str, Any]) -> dict[str, Any]:
     return page
 
 
+@one_change
 def bind_leaves(
     kernel: DistraKernel,
     leaf_ids: list[str],
@@ -263,24 +270,31 @@ def bind_leaves(
         doc["certification"] = certification
         doc["addenda"] = []
     node, saved = _save_paper_doc(kernel, target_parent_id, name, doc, owner=actor)
-    for leaf_node, _ in leaves:
-        kernel.delete_node(leaf_node.id, actor=actor)
     _audit(kernel, actor, "paper_bind", node.id,
            f"binding={clean_binding} leaves={len(leaves)} certified={bool(certify)}")
+    for leaf_node, _ in leaves:
+        kernel.delete_node(leaf_node.id, actor=actor)
     return node, saved
 
 
-def _is_bound(doc: dict[str, Any]) -> bool:
-    return (doc.get("cover") or {}).get("binding") == "bound"
+def _refuse_if_bound(kernel: DistraKernel, evrak_id: str, actor: str, step: str, page_no: int, why: str) -> None:
+    """Stands before the change itself: what was tried is written down although nothing is changed."""
+    _, doc = _load_paper_doc(kernel, evrak_id)
+    if (doc.get("cover") or {}).get("binding") == "bound":
+        _audit(kernel, actor, f"{step}_refused", evrak_id, f"page={page_no}")
+        raise BindingError(why)
 
 
 def remove_page(kernel: DistraKernel, evrak_id: str, page_no: int, *, actor: str) -> dict[str, Any]:
     """Tear a page out of a spiral notebook. Bound notebooks refuse."""
     _require_write(kernel, actor, evrak_id)
+    _refuse_if_bound(kernel, evrak_id, actor, "paper_page_remove", page_no, "Ciltli defterden sayfa koparılamaz.")
+    return _remove_page(kernel, evrak_id, page_no, actor=actor)
+
+
+@one_change
+def _remove_page(kernel: DistraKernel, evrak_id: str, page_no: int, *, actor: str) -> dict[str, Any]:
     node, doc = _load_paper_doc(kernel, evrak_id)
-    if _is_bound(doc):
-        _audit(kernel, actor, "paper_page_remove_refused", node.id, f"page={page_no}")
-        raise BindingError("Ciltli defterden sayfa koparılamaz.")
     pages = doc.get("pages") or []
     if not any(p.get("page_no") == page_no for p in pages):
         raise PaperValidationError(f"Sayfa {page_no} bulunamadı.")
@@ -298,10 +312,13 @@ def remove_page(kernel: DistraKernel, evrak_id: str, page_no: int, *, actor: str
 def move_page(kernel: DistraKernel, evrak_id: str, page_no: int, new_position: int, *, actor: str) -> dict[str, Any]:
     """Change a page's position in a spiral notebook. Bound notebooks refuse."""
     _require_write(kernel, actor, evrak_id)
+    _refuse_if_bound(kernel, evrak_id, actor, "paper_page_move", page_no, "Ciltli defterde sayfa sırası değiştirilemez.")
+    return _move_page(kernel, evrak_id, page_no, new_position, actor=actor)
+
+
+@one_change
+def _move_page(kernel: DistraKernel, evrak_id: str, page_no: int, new_position: int, *, actor: str) -> dict[str, Any]:
     node, doc = _load_paper_doc(kernel, evrak_id)
-    if _is_bound(doc):
-        _audit(kernel, actor, "paper_page_move_refused", node.id, f"page={page_no}")
-        raise BindingError("Ciltli defterde sayfa sırası değiştirilemez.")
     pages = doc.get("pages") or []
     idx = next((i for i, p in enumerate(pages) if p.get("page_no") == page_no), None)
     if idx is None:
@@ -318,6 +335,7 @@ def move_page(kernel: DistraKernel, evrak_id: str, page_no: int, new_position: i
     return saved
 
 
+@one_change
 def add_addendum(kernel: DistraKernel, evrak_id: str, *, actor: str, text: str) -> dict[str, Any]:
     """Add a dated addendum (ek kayıt) to a certified notebook."""
     _require_write(kernel, actor, evrak_id)

@@ -5,54 +5,99 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import os
-from http.server import ThreadingHTTPServer
+import socket
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from .furnishing import join_room
 from .kernel import DistraKernel
 from .ontology import NodeType
-from .spatial_layout import build_world_map
+from .runtime import LOOPBACK_NAMES, DistraRequestHandler
 
-_PKG_DIR = Path(__file__).resolve().parent
-_WEB_DIR = (_PKG_DIR / "web").resolve()
-_MIME_TYPES = {
+PACKAGE_DIR = Path(__file__).resolve().parent
+WEB_DIR = (PACKAGE_DIR / "web").resolve()
+MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
-    ".js": "application/javascript; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".md": "text/plain; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
     ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+    ".hdr": "image/vnd.radiance",
+    ".glb": "model/gltf-binary",
+    ".woff2": "font/woff2",
 }
 
+# Pages may load and run only what comes with distRA. Names, messages and papers of other people are shown as text everywhere;
+# if one of them were taken for markup by mistake, this still keeps it from running as a program.
+CONTENT_POLICY = "; ".join((
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",  # WebAssembly unpacks the models of the 3D view
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "worker-src 'self' blob:",
+    "connect-src 'self' data: blob:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+))
 
-def _read_web_asset(rel_path: str) -> tuple[bytes, str] | None:
-    clean = rel_path.lstrip("/")
-    if not clean or "\\" in clean:
-        return None
-    parts = Path(clean).parts
-    if ".." in parts:
+
+def web_file(name: str) -> Path | None:
+    """The file of the web interface with this name (the path below /web/); None if there is no such file."""
+    if "\\" in name or "\0" in name or ".." in name.split("/"):
         return None
     try:
-        resolved = (_WEB_DIR / clean).resolve()
-    except OSError:
+        path = (WEB_DIR / name.lstrip("/")).resolve()  # also follows links, which must not lead out of the directory
+        return path if path.is_relative_to(WEB_DIR) and path.is_file() else None
+    except OSError:  # for example a name that is too long
         return None
-    if not resolved.is_relative_to(_WEB_DIR) or not resolved.is_file():
-        return None
-    ctype = _MIME_TYPES.get(resolved.suffix.lower(), "application/octet-stream")
-    return resolved.read_bytes(), ctype
 
 
-GUI_HTML = (_WEB_DIR / "index.html").read_text(encoding="utf-8")
+def send_file(handler: DistraRequestHandler, path: Path) -> None:
+    """Send a file. Browsers keep it and ask each time whether it is still the same one."""
+    with path.open("rb") as file:
+        info = os.fstat(file.fileno())
+        tag = f'"{info.st_mtime_ns:x}-{info.st_size:x}"'
+        known = handler.headers.get("If-None-Match", "")
+        unchanged = tag in [part.strip().removeprefix("W/") for part in known.split(",")]
+        handler.send_response(304 if unchanged else 200)
+        handler.send_header("ETag", tag)
+        handler.send_header("Cache-Control", "no-cache")
+        if unchanged:
+            handler.end_headers()
+            return
+        kind = MIME_TYPES.get(path.suffix.lower(), "application/octet-stream")
+        handler.send_header("Content-Type", kind)
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        if kind.startswith("text/html"):
+            handler.send_header("Content-Security-Policy", CONTENT_POLICY)
+        handler.send_header("Content-Length", str(info.st_size))
+        handler.end_headers()
+        left = info.st_size
+        while left and (part := file.read(min(left, 1 << 16))):
+            handler.wfile.write(part)
+            left -= len(part)
+        if left:  # somebody has just made the file shorter: the rest of the answer will never come
+            handler.close_connection = True
 
 
 def run_demo_agent(kernel: DistraKernel, *, agent_name: str = "ajan-mimar") -> dict[str, Any]:
     """Execute a live autonomous agent workflow across floors, rooms, desks, and binders."""
-    countries = kernel.list_children(None, NodeType.ULKE)
-    if not countries:
+    ulke = kernel.home_country()
+    if ulke is None:
         world = kernel.bootstrap_world()
         beylik = world["beylik"]
         oda = world["oda"]
     else:
-        ulke = countries[0]
         arazis = kernel.list_children(ulke.id, NodeType.ARAZI)
         arazi = arazis[0] if arazis else kernel.ensure_node(NodeType.ARAZI, "disk0", owner=agent_name, parent_id=ulke.id)
         beyliks = kernel.list_children(arazi.id, NodeType.BEYLIK)
@@ -65,9 +110,7 @@ def run_demo_agent(kernel: DistraKernel, *, agent_name: str = "ajan-mimar") -> d
         oda = odas[0] if odas else kernel.ensure_node(NodeType.ODA, "ana-oda", owner=agent_name, parent_id=kat0.id)
 
     # 1. Agent enters main room & drops its own desk
-    kernel.join_room(
-        oda.id, actor=agent_name, actor_kind="agent", masa_name=f"{agent_name}-masasi", create_masa=True
-    )
+    join_room(kernel, oda.id, actor=agent_name, actor_kind="agent", masa_name=f"{agent_name}-masasi")
     masa = kernel.get_child_by_name(oda.id, f"{agent_name}-masasi", NodeType.MASA)
     assert masa is not None
 
@@ -162,9 +205,29 @@ def full_shell_allowed(client_host: str) -> bool:
 
 
 def _local_actor(kernel: DistraKernel) -> str:
-    """The person sitting at this computer: the sovereign (owner) of the first country."""
-    countries = kernel.list_children(None, NodeType.ULKE)
-    return countries[0].owner if countries else "egemen"
+    """The person sitting at this computer: the sovereign (owner) of the home country."""
+    country = kernel.home_country()
+    return country.owner if country else "egemen"
+
+
+def is_own_address(host: str) -> bool:
+    """Whether a `Host` header is an IP address or a name that this computer has given to itself.
+
+    The owner of any other name can let it point to 127.0.0.1. A page from there would then pass for one of ours.
+    """
+    try:
+        name = (urllib.parse.urlsplit(f"//{host}").hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    own = socket.gethostname().lower()
+    short = own.partition(".")[0]
+    if name.endswith(".localhost") or name in {*LOOPBACK_NAMES, own, short, f"{short}.local"}:
+        return True
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
 
 
 def gui_token_from_env() -> str | None:
@@ -187,12 +250,3 @@ def gui_token_matches(expected: str | None, *, header_auth: str, header_token: s
     if not presented:
         return False
     return hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8"))
-
-
-def _build_world_map(kernel: DistraKernel) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
-    """Build architectural Land -> Building -> Floor -> Room map for 2D & 3D views."""
-    return build_world_map(kernel)
-
-
-class _DaemonThreadingHTTPServer(ThreadingHTTPServer):
-    daemon_threads = True

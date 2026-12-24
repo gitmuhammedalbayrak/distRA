@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from .furniture_catalog import FURNITURE_CATALOG, get_furniture_spec
 from .kernel import DistraKernel
 from .ontology import NodeType, Role
+from .records import read_text, remove_file, write_json, write_text
 
 DECOR_CATALOG = {
     "bitki": {"label": "Saksı Bitkisi", "kind": "floor"},
@@ -31,10 +35,9 @@ def _ensure_child(kernel: DistraKernel, parent_id: str | None, name: str, node_t
 
 def ensure_tech_village(kernel: DistraKernel) -> dict[str, Any]:
     """Ensure multi-land Technology Village with sample buildings, cabinet-only room, and agents."""
-    countries = kernel.list_children(None, NodeType.ULKE)
-    if not countries:
+    ulke = kernel.home_country()
+    if ulke is None:
         return {"created": False, "lands": []}
-    ulke = countries[0]
     owner = ulke.owner
 
     lands_spec = [
@@ -84,17 +87,40 @@ def _decor_path(root: Path) -> Path:
 
 
 def load_decor(root: Path) -> dict[str, list[dict[str, Any]]]:
-    p = _decor_path(root)
-    if not p.exists():
-        return {}
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        return json.loads(read_text(_decor_path(root)) or "{}")
     except Exception:
         return {}
 
 
+@contextmanager
+def all_or_nothing(kernel: DistraKernel) -> Iterator[sqlite3.Connection]:
+    """A step that changes nodes and decor. Nobody else changes anything meanwhile, and after an error all is as it was before."""
+    path = _decor_path(kernel.root_dir)
+    with kernel._tx() as conn:  # noqa: SLF001
+        before = read_text(path)
+        try:
+            yield conn
+        except Exception:
+            if not before:
+                remove_file(path)
+            elif read_text(path) != before:
+                write_text(path, before)
+            raise
+
+
+@contextmanager
+def decor_changes(kernel: DistraKernel) -> Iterator[dict[str, list[dict[str, Any]]]]:
+    """All decor by room, for the body to change. Only one at a time changes it, also among several programs."""
+    path = _decor_path(kernel.root_dir)
+    with kernel._tx():  # noqa: SLF001
+        decor = json.loads(read_text(path) or "{}")
+        yield decor
+        write_json(path, decor)
+
+
 def add_room_decor(
-    root: Path,
+    kernel: DistraKernel,
     room_id: str,
     item_type: str,
     x: float = 0.0,
@@ -120,23 +146,22 @@ def add_room_decor(
     else:
         raise ValueError(f"Bilinmeyen eşya tipi: {item_type}")
 
-    data = load_decor(root)
-    items = data.setdefault(room_id, [])
-    items.append({
-        "id": f"dec-{uuid.uuid4().hex[:8]}",
-        "type": item_type,
-        "model_id": chosen_model,
-        "material": material or default_mat,
-        "label": label,
-        "kind": surface,
-        "surface": surface,
-        "support_id": support_id,
-        "rot_y": round(float(rot_y) % 360.0, 2),
-        "x": round(float(x), 3),
-        "y": round(float(y), 3),
-        "z": round(float(z), 3),
-    })
-    _decor_path(root).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    with decor_changes(kernel) as decor:
+        items = decor.setdefault(room_id, [])
+        items.append({
+            "id": f"dec-{uuid.uuid4().hex[:8]}",
+            "type": item_type,
+            "model_id": chosen_model,
+            "material": material or default_mat,
+            "label": label,
+            "kind": surface,
+            "surface": surface,
+            "support_id": support_id,
+            "rot_y": round(float(rot_y) % 360.0, 2),
+            "x": round(float(x), 3),
+            "y": round(float(y), 3),
+            "z": round(float(z), 3),
+        })
     return items
 
 
@@ -145,24 +170,22 @@ def _providers_path(root: Path) -> Path:
 
 
 def load_ai_providers(root: Path, *, mask_keys: bool = True) -> dict[str, Any]:
-    p = _providers_path(root)
     defaults = {
         "active_provider": "ollama",
         "ollama": {"url": "http://127.0.0.1:11434", "model": "qwen2.5:3b"},
         "openai": {"api_key": "", "model": "gpt-4o-mini"},
         "gemini": {"api_key": "", "model": "gemini-2.5-flash"},
     }
-    if p.exists():
-        try:
-            saved = json.loads(p.read_text(encoding="utf-8"))
-            for k in ("active_provider", "ollama", "openai", "gemini"):
-                if k in saved:
-                    if isinstance(defaults[k], dict) and isinstance(saved[k], dict):
-                        defaults[k].update(saved[k])
-                    else:
-                        defaults[k] = saved[k]
-        except Exception:
-            pass
+    try:
+        saved = json.loads(read_text(_providers_path(root)) or "{}")
+        for k in ("active_provider", "ollama", "openai", "gemini"):
+            if k in saved:
+                if isinstance(defaults[k], dict) and isinstance(saved[k], dict):
+                    defaults[k].update(saved[k])
+                else:
+                    defaults[k] = saved[k]
+    except Exception:
+        pass
     if mask_keys:
         out = json.loads(json.dumps(defaults))
         for prov in ("openai", "gemini"):
@@ -183,19 +206,24 @@ def save_ai_providers(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
                 if k == "api_key" and isinstance(v, str) and ("..." in v or v == "****"):
                     continue
                 current[prov][k] = v
-    _providers_path(root).write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(_providers_path(root), current)
     return load_ai_providers(root, mask_keys=True)
 
 
-def collect_recent_agent_outputs(kernel: DistraKernel, limit: int = 12) -> list[dict[str, Any]]:
-    """Collect latest Evrak documents written by AI agents across all rooms/desks."""
+def collect_recent_agent_outputs(
+    kernel: DistraKernel, limit: int = 12, *, readers: Collection[str] = (),
+) -> list[dict[str, Any]]:
+    """Collect latest Evrak documents written by AI agents across all rooms/desks, as far as all `readers` may read them."""
     results: list[dict[str, Any]] = []
+    staff = {agent.name for agent in kernel.list_staff_agents()}
     stack = list(kernel.list_children(None))
     while stack:
         node = stack.pop()
         if node.node_type == NodeType.EVRAK:
             owner = node.owner or ""
-            if owner.startswith("ajan-") or owner == "ollama-ajan":
+            if owner.startswith("ajan-") or owner == "ollama-ajan" or owner in staff:
+                if not all(kernel.can_read(reader, node.id) for reader in readers):
+                    continue
                 try:
                     content = kernel.read_evrak(node.id)
                     path = kernel.format_path(node.id)

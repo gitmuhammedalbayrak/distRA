@@ -7,6 +7,7 @@ from typing import Any
 
 from ..gui_common import _local_actor
 from ..network import NetworkError
+from ..realtime_api import _text
 from ..spatial_layout import build_presence
 from ..travel import (
     VEHICLE_TYPES,
@@ -21,17 +22,23 @@ from ..travel import (
     return_from_travel,
 )
 from ._context import RouteContext
+from .evrak import _actor
+
+
+def _without_token(state: dict[str, Any]) -> dict[str, Any]:
+    """The journey as the page gets it. The key to the other city stays in this server."""
+    return {key: value for key, value in state.items() if key != "token"}
 
 
 def get_travel_routes(self: Any, ctx: RouteContext) -> None:
     """GET /api/gui/travel/routes"""
     kernel = ctx.kernel
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-    probe = qs.get("probe", ["1"])[0] != "0"
+    probe = qs.get("probe", ["0"])[0] == "1"  # asking all the other cities can take seconds
     self._send_json(200, {
         "routes": list_routes_with_status(kernel, check_status=probe),
         "vehicles": VEHICLE_TYPES,
-        "state": get_travel_state(kernel),
+        "state": _without_token(get_travel_state(kernel)),
     })
     return
 
@@ -50,7 +57,7 @@ def get_presence(self: Any, ctx: RouteContext) -> None:
         self._send_json(200, {"rooms": rooms, "viewer_actor": viewer, "remote": bool(tstate.get("active"))})
     except NetworkError as exc:
         code = exc.status_code if exc.status_code in (401, 403) else 502
-        self._send_json(code, {"error": str(exc)})
+        self._send_json(code, {"error": exc.words})
     return
 
 
@@ -63,7 +70,7 @@ def get_travel_remote_ls(self: Any, ctx: RouteContext) -> None:
         self._send_json(200, remote_ls(kernel, path=target_path))
     except NetworkError as exc:
         code = exc.status_code if exc.status_code in (401, 403) else 502
-        self._send_json(code, {"error": str(exc)})
+        self._send_json(code, {"error": exc.words})
     except ValueError as exc:
         self._send_json(400, {"error": str(exc)})
     return
@@ -80,16 +87,18 @@ def post_presence(self: Any, ctx: RouteContext) -> None:
             self._send_json(200, remote_move_presence(kernel, room_id))
         except NetworkError as exc:
             code = exc.status_code if exc.status_code in (401, 403) else 502
-            self._send_json(code, {"error": str(exc)})
+            self._send_json(code, {"error": exc.words})
         return
     actor = _local_actor(kernel)
     session = kernel.move_presence(room_id, actor=actor, actor_kind="human")
+    ctx.hub.presence_changed(kernel, actor)
     self._send_json(200, {"ok": True, "actor": actor, "session": session.to_dict() if session else None})
     return
 
 
 def post_travel_routes(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/travel/routes"""
+    ctx.require_master()
     data = ctx.data
     kernel = ctx.kernel
     if data.get("action") == "delete":
@@ -101,14 +110,11 @@ def post_travel_routes(self: Any, ctx: RouteContext) -> None:
         return
     route = add_route(
         kernel,
-        name=data["name"],
-        endpoint=data["endpoint"],
-        vehicle=data.get("vehicle", "otobus"),
-        to_ulke=data.get("to_ulke", ""),
-        to_arazi=data.get("to_arazi", ""),
-        target_bina=data.get("target_bina", ""),
-        target_oda=data.get("target_oda", ""),
-        route_id=data.get("route_id"),
+        name=_text(data, "name") or "",
+        endpoint=_text(data, "endpoint", 2000) or "",
+        vehicle=_text(data, "vehicle") or "otobus",
+        route_id=_text(data, "route_id"),
+        **{field: _text(data, field) or "" for field in ("to_ulke", "to_arazi", "target_bina", "target_oda")},
     )
     self._send_json(200, {"route": route, "routes": list_routes_with_status(kernel, check_status=False)})
     return
@@ -118,15 +124,21 @@ def post_travel_embark(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/travel/embark"""
     data = ctx.data
     kernel = ctx.kernel
+    actor = _actor(data)
     res = embark_travel(
         kernel,
-        data["route_id"],
-        actor=data.get("actor", "egemen"),
-        vehicle=data.get("vehicle"),
-        target_bina=data.get("target_bina", ""),
-        target_oda=data.get("target_oda", ""),
+        str(data["route_id"]),
+        actor=actor,
+        vehicle=_text(data, "vehicle"),
+        target_bina=_text(data, "target_bina") or "",
+        target_oda=_text(data, "target_oda") or "",
     )
-    self._send_json(200, res)
+    # On the way: nobody at home sees the traveller any more. Who still walks to the bus (`boarding`) says goodbye on
+    # getting on, by closing the view (/api/gui/pose with `gone`).
+    if res["ok"] and not data.get("boarding"):
+        for name in {actor, _local_actor(kernel)}:
+            ctx.hub.leave(kernel, name, "human")
+    self._send_json(200, {**res, "state": _without_token(res["state"])})
     return
 
 

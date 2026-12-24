@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ..kernel import DistraKernel
-from ..paper import PAPER_SCHEMA, PaperValidationError, _load_paper_doc, _now_iso, _save_paper_doc
+from ..paper import PAPER_SCHEMA, PaperValidationError, _load_paper_doc, _now_iso, _save_paper_doc, one_change
 from .belge import ResmiError, create, load, save
 from .model import SABIT_TATILLER, format_tarih, load_settings, save_settings
 
@@ -94,6 +94,7 @@ def _append_to_book(kernel: DistraKernel, yon: str, row: dict[str, Any]) -> None
             return
 
 
+@one_change
 def defterleri_kur(kernel: DistraKernel, masa_id: str, *, actor: str) -> list[str]:
     """Put the incoming and outgoing register books on the registry desk (they show up in 3D there)."""
     existing = {c.name: c.id for c in kernel.list_children(masa_id)}
@@ -115,6 +116,7 @@ def defterleri_kur(kernel: DistraKernel, masa_id: str, *, actor: str) -> list[st
     return ids
 
 
+@one_change
 def sayi_al(
     kernel: DistraKernel,
     evrak_id: str,
@@ -168,11 +170,11 @@ def sayi_al(
         kernel._audit(conn, actor, "resmi_sayi", evrak_id, sayi)  # noqa: SLF001
     meta.update({"sayi": sayi, "ortam": ortam, "kayit_id": kayit_id})
     flow["events"].append({"action": "resmi_sayi", "actor": actor, "at": _now(), "sayi": sayi})
-    saved = save(kernel, node, doc)
     _append_to_book(kernel, "giden", _row(conn, kayit_id))
-    return saved
+    return save(kernel, node, doc)
 
 
+@one_change
 def gelen_kaydet(
     kernel: DistraKernel,
     *,
@@ -307,6 +309,7 @@ def tekit_hazirla(kernel: DistraKernel, kayit_id: int, parent_id: str, name: str
     row = _row(_conn(kernel), kayit_id)
     if row["yon"] != "giden" or not row["evrak_id"]:
         raise ResmiError("Tekit yalnızca cevap beklenen giden bir yazı için hazırlanır.")
+    kernel.require_read_access(actor, row["evrak_id"])
     _, orig = load(kernel, row["evrak_id"])
     r = orig["resmi"]
     tarih = format_tarih(row["kayit_zamani"][:10])

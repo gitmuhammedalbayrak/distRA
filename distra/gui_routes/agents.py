@@ -6,13 +6,13 @@ import json
 import urllib.request
 from typing import Any
 
-from ..gui_common import run_demo_agent
+from .. import crew
+from ..gui_common import _local_actor, run_demo_agent
+from ..kernel import PermissionDeniedError
 from ..medicavet_team import MEDICAVET_ROLES, ensure_medicavet_building
-from ..ollama_agent import generate_with_provider, run_ollama_agent
+from ..ollama_agent import OllamaError, generate_with_provider, run_ollama_agent
 from ..ontology import Role, parse_role
 from ..village import (
-    add_room_decor,
-    collect_recent_agent_outputs,
     ensure_tech_village,
     load_ai_providers,
     save_ai_providers,
@@ -20,23 +20,35 @@ from ..village import (
 from ._context import RouteContext
 
 
+def _who_decides(ctx: RouteContext) -> str:
+    """The person at this computer. During a visit the staff here stays alone, and that of the host is the host's."""
+    if ctx.data.get("remote"):
+        raise PermissionDeniedError("Personel ve yapay zekâ ayarları yalnızca kendi şehrinizde değiştirilebilir.")
+    return str(ctx.data.get("actor") or _local_actor(ctx.kernel))
+
+
 def get_models(self: Any, ctx: RouteContext) -> None:
-    """GET /api/gui/models"""
+    """GET /api/gui/models : the models of Ollama, and the provider and model that the city uses"""
+    providers = load_ai_providers(ctx.kernel.root_dir)
+    provider = providers["active_provider"]
+    answer = {"provider": provider, "model": providers[provider].get("model", ""), "models": []}
     try:
-        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=3.0) as resp:
+        with urllib.request.urlopen(f"{providers['ollama']['url'].rstrip('/')}/api/tags", timeout=3.0) as resp:
             tags = json.loads(resp.read().decode("utf-8"))
-        models = [m["name"] for m in tags.get("models", [])]
-        self._send_json(200, {"models": models})
+        answer["models"] = [m["name"] for m in tags.get("models", [])]
     except Exception as exc:
-        self._send_json(200, {"models": [], "error": str(exc)})
-    return
+        answer["error"] = str(exc)
+    self._send_json(200, answer)
+
+
+def get_ai_providers(self: Any, ctx: RouteContext) -> None:
+    """GET /api/gui/ai-providers"""
+    self._send_json(200, load_ai_providers(ctx.kernel.root_dir))
 
 
 def get_staff(self: Any, ctx: RouteContext) -> None:
     """GET /api/gui/staff"""
-    kernel = ctx.kernel
-    self._send_json(200, {"staff": [s.to_dict() for s in kernel.list_staff_agents()]})
-    return
+    self._send_json(200, {"staff": crew.roster(ctx.hub, ctx.kernel)})
 
 
 def post_run_agent(self: Any, ctx: RouteContext) -> None:
@@ -44,40 +56,6 @@ def post_run_agent(self: Any, ctx: RouteContext) -> None:
     kernel = ctx.kernel
     res = run_demo_agent(kernel)
     self._send_json(200, res)
-    return
-
-
-def post_agent_chat(self: Any, ctx: RouteContext) -> None:
-    """POST /api/gui/agent-chat"""
-    data = ctx.data
-    kernel = ctx.kernel
-    agent_name = data.get("agent", "Asistan Ajan")
-    question = data.get("question", "Diğer ajanlar ne yapıyor?")
-    outputs = collect_recent_agent_outputs(kernel, limit=8)
-    summary_lines = [
-        f"- {o['owner']} ({o['name']}): {(o.get('content') or o.get('preview') or '').strip()[:260]}"
-        for o in outputs
-    ]
-    prov_cfg = load_ai_providers(kernel.root_dir, mask_keys=False)
-    provider = prov_cfg.get("active_provider", "ollama")
-    p_info = prov_cfg.get(provider, {})
-    model_name = p_info.get("model") or ("qwen2.5:3b" if provider == "ollama" else "gpt-4o-mini")
-    sys_msg = (
-        f"Sen distRA Teknoloji Köyü içinde çalışan '{agent_name}' adlı yapay zekâ personelisın. "
-        "Ekip arkadaşlarının (ajan-kg, ajan-kkl, ajan-uretim-arge, ajan-ihracat, ajan-veri, ajan-robotik, ajan-prototip) "
-        "gerçek güncel raporları aşağıda verilmiştir. Dosya yolu veya sahte adım UYDURMA; yalnızca bu gerçek raporlara dayanarak "
-        "kısa, samimi ve net Türkçe ile yanıt ver."
-    )
-    user_msg = "Ekip Arkadaşlarının Güncel Raporları:\n" + ("\n".join(summary_lines) or "Henüz rapor yok.") + f"\n\nKullanıcının Sorusu: {question}"
-    reply = generate_with_provider(
-        provider=provider,
-        model=model_name,
-        prompt=user_msg,
-        system_prompt=sys_msg,
-        api_key=p_info.get("api_key", ""),
-        ollama_url=p_info.get("url", "http://127.0.0.1:11434"),
-    )
-    self._send_json(200, {"agent": agent_name, "reply": reply})
     return
 
 
@@ -112,55 +90,48 @@ def post_run_ollama(self: Any, ctx: RouteContext) -> None:
 
 
 def post_staff(self: Any, ctx: RouteContext) -> None:
-    """POST /api/gui/staff"""
-    data = ctx.data
-    kernel = ctx.kernel
-    staff = kernel.save_staff_agent(
-        name=data["name"],
-        title=data.get("title") or data["name"],
-        model=data.get("model", "qwen2.5:1.5b"),
-        ollama_url=data.get("ollama_url", "http://127.0.0.1:11434"),
-        oda_path=data["oda_path"],
-        masa_name=data.get("masa_name", "main"),
-        task_prompt=data["task_prompt"],
-    )
+    """POST /api/gui/staff : `masa_id` hires somebody new for that desk; otherwise somebody gets another task, and with
+    `oda_path` also another desk"""
+    data, kernel, by = ctx.data, ctx.kernel, _who_decides(ctx)
+    about = {"title": str(data.get("title") or ""), "task": str(data.get("task_prompt") or ""),
+             "model": str(data.get("model") or ""), "ollama_url": str(data.get("ollama_url") or "")}
+    if data.get("masa_id"):
+        staff = crew.hire(ctx.hub, kernel, by=by, name=data["name"], desk_id=data["masa_id"], **about)
+    else:
+        room = kernel.resolve_path(data["oda_path"]) if data.get("oda_path") else None
+        staff = crew.save(ctx.hub, kernel, by=by, name=data["name"], room=room, desk_name=data.get("masa_name") or "main",
+                          **about)
     if data.get("scope_path") and data.get("role"):
         target = kernel.resolve_path(data["scope_path"])
-        kernel.grant_access(target.id, staff.name, parse_role(data["role"]), by_actor="egemen")
+        kernel.grant_access(target.id, staff.name, parse_role(data["role"]), by_actor=by)
     self._send_json(200, staff.to_dict())
-    return
 
 
 def post_staff_delete(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/staff/delete"""
-    data = ctx.data
-    kernel = ctx.kernel
-    ok = kernel.delete_staff_agent(data["name"])
-    self._send_json(200, {"deleted": ok})
-    return
+    by = _who_decides(ctx)
+    self._send_json(200, {"deleted": crew.dismiss(ctx.hub, ctx.kernel, ctx.data["name"], by=by)})
 
 
 def post_staff_run(self: Any, ctx: RouteContext) -> None:
-    """POST /api/gui/staff/run"""
-    data = ctx.data
-    kernel = ctx.kernel
-    staff = kernel.get_staff_agent(data["name"])
-    res = run_ollama_agent(
-        kernel,
-        task=staff.task_prompt,
-        model=staff.model,
-        actor=staff.name,
-        current_path=staff.oda_path,
-        ollama_url=staff.ollama_url,
-    )
-    self._send_json(200, res)
-    return
+    """POST /api/gui/staff/run : answers when the task is done, or at once with `background`"""
+    name, by = ctx.data["name"], _who_decides(ctx)
+    work = crew.start_task(ctx.hub, ctx.kernel, name, by=by)
+    if ctx.data.get("background"):
+        self._send_json(200, {"started": True, "name": name})
+        return
+    work.join()
+    last = ctx.hub.task_results.get(name) or {"reason": f"{name} artık burada çalışmıyor."}
+    if not last.get("ok"):
+        raise OllamaError(last["reason"])
+    done = f"“{last['document']['name']}” hazır."
+    self._send_json(200, {"actor": name, "trace": [{"step": 1, "type": "tool", "tool": "distra_write_evrak", "ok": True},
+                                                   {"step": 2, "type": "final", "content": done}], "final": done})
 
 
 def post_staff_seed_medicavet(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/staff/seed-medicavet"""
-    data = ctx.data
-    kernel = ctx.kernel
+    data, kernel, by = ctx.data, ctx.kernel, _who_decides(ctx)
     model = data.get("model", "qwen2.5:3b")
     room_paths = ensure_medicavet_building(kernel)
     saved = []
@@ -175,49 +146,26 @@ def post_staff_seed_medicavet(self: Any, ctx: RouteContext) -> None:
             prev_evrak_path=prev_evrak,
             prev_brief=prev_brief,
         )
-        s = kernel.save_staff_agent(
-            name=r.actor,
-            title=r.title,
-            model=model,
-            oda_path=oda_p,
-            masa_name=r.masa_name,
-            task_prompt=prompt,
-        )
         oda_node = kernel.resolve_path(oda_p)
-        kernel.grant_access(oda_node.id, r.actor, Role.SAHIP, by_actor="egemen")
+        kernel.grant_access(oda_node.id, r.actor, Role.SAHIP, by_actor=by)
+        s = crew.save(ctx.hub, kernel, by=by, name=r.actor, room=oda_node, desk_name=r.masa_name,
+                      title=r.title, model=model, task=prompt)
         prev_evrak = f"{oda_p}/{r.masa_name}/{r.evrak_name}"
         saved.append(s.to_dict())
     self._send_json(200, {"seeded": saved})
     return
 
 
-def post_decor(self: Any, ctx: RouteContext) -> None:
-    """POST /api/gui/decor"""
-    data = ctx.data
-    kernel = ctx.kernel
-    items = add_room_decor(
-        kernel.root_dir,
-        data["room_id"],
-        data["type"],
-        x=float(data.get("x", 0.0)),
-        y=float(data.get("y", 0.0)),
-        z=float(data.get("z", 0.0)),
-    )
-    self._send_json(200, {"decor": items})
-    return
-
-
 def post_ai_providers(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/ai-providers"""
-    data = ctx.data
-    kernel = ctx.kernel
-    saved_prov = save_ai_providers(kernel.root_dir, data)
-    self._send_json(200, saved_prov)
-    return
+    _who_decides(ctx)
+    ctx.require_master()
+    self._send_json(200, save_ai_providers(ctx.kernel.root_dir, ctx.data))
 
 
 def post_village_seed(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/village/seed"""
+    ctx.require_master()
     kernel = ctx.kernel
     res = ensure_tech_village(kernel)
     self._send_json(200, res)
@@ -225,6 +173,7 @@ def post_village_seed(self: Any, ctx: RouteContext) -> None:
 
 
 GET_ROUTES = {
+    "/api/gui/ai-providers": get_ai_providers,
     "/api/gui/models": get_models,
     "/api/gui/staff": get_staff,
 }
@@ -232,13 +181,11 @@ GET_PREFIX_ROUTES = {
 }
 POST_ROUTES = {
     "/api/gui/run-agent": post_run_agent,
-    "/api/gui/agent-chat": post_agent_chat,
     "/api/gui/run-ollama": post_run_ollama,
     "/api/gui/staff": post_staff,
     "/api/gui/staff/delete": post_staff_delete,
     "/api/gui/staff/run": post_staff_run,
     "/api/gui/staff/seed-medicavet": post_staff_seed_medicavet,
-    "/api/gui/decor": post_decor,
     "/api/gui/ai-providers": post_ai_providers,
     "/api/gui/village/seed": post_village_seed,
 }

@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from distra.desk_terminal import run_restricted_command
 from distra.gui import DistraGUIServer
 from distra.kernel import DistraKernel, PermissionDeniedError
 from distra.mcp_server import DistraMCPServer
@@ -502,6 +503,14 @@ class TestDistraPaper(unittest.TestCase):
         self.assertIsNone(redacted["enclosed_doc"])
         with self.assertRaises(PermissionDeniedError):
             open_envelope(self.kernel, deliv_node.id, actor="yabanci")
+        peek = run_restricted_command(self.kernel, ayse_masa.id, f"read {deliv_node.name}", actor="yabanci")
+        self.assertTrue(peek["blocked"])
+        self.assertNotIn("davetlisiniz", peek["output"])
+        for reader, text in (("ayse", deliv_node), ("yabanci", lt_node)):       # their own post, and what lies open on a desk
+            desk = self.kernel.get_node(text.id).parent_id
+            assert desk is not None
+            read = run_restricted_command(self.kernel, desk, f"read {text.name}", actor=reader)
+            self.assertIn("doc_kind", read["output"])
 
         # Authorized recipient ("ayse") opens sealed envelope and reads original enclosed letter
         opened = open_envelope(self.kernel, deliv_node.id, actor="ayse")
@@ -648,6 +657,23 @@ class TestOfficialDocsAndTableExport(unittest.TestCase):
         )
         with urllib.request.urlopen(req) as resp:
             return json.loads(resp.read().decode("utf-8"))
+
+    def test_the_letters_of_others(self) -> None:
+        self.kernel.grant_access(self.masa.id, "konuk", Role.ZIYARETCI, by_actor="hakan")  # may read what lies here
+        letter, _ = create_letter(self.kernel, self.masa.id, "mektup.paper", owner="hakan", body="Zam yok.")
+        envelope, _ = create_envelope(self.kernel, self.masa.id, "zarf.paper", owner="hakan", sender="hakan", recipient="ayse")
+        enclose_in_envelope(self.kernel, envelope.id, letter.id, actor="hakan")
+        for actor in ("yabanci", "konuk"):
+            with self.subTest(actor):
+                with self.assertRaises(PermissionDeniedError):
+                    open_envelope(self.kernel, envelope.id, actor=actor)
+                with self.assertRaises(PermissionDeniedError):  # the copy would be theirs to open
+                    deliver_correspondence(self.kernel, envelope.id, self.masa.id, actor=actor, recipient=actor)
+        self.assertIsNone(read_paper_doc(self.kernel, envelope.id)["opened_by"])
+        seal_envelope(self.kernel, envelope.id, actor="hakan")
+        post, _ = deliver_correspondence(self.kernel, envelope.id, self.masa.id, actor="hakan")
+        for paper in (envelope, post):
+            self.assertEqual(open_envelope(self.kernel, paper.id, actor="ayse")["enclosed_doc"]["body"], "Zam yok.")
 
     def test_petition_minutes_and_checklist(self) -> None:
         with self.assertRaises(PaperValidationError):

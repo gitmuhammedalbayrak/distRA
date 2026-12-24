@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import cmd
+import errno
 import json
 import os
 import shlex
@@ -13,7 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from . import apps, reports, staff_tasks, sync, timeline
+from .construction import add_node, move_node, remove_node, require_builder
+from .crew import dismiss, follow_desk
 from .directory import directory
+from .furnishing import furnish_room, join_room
 from .gui import DistraGUIServer
 from .history import document_history
 from .kernel import DistraKernel, KernelError, Node
@@ -24,6 +28,7 @@ from .network import DistraNetClient, DistraNetServer, NetworkError
 from .ollama_agent import OllamaError, run_ollama_agent
 from .ontology import NodeType, OntologyError, node_type_choices, parse_node_type, parse_role, role_choices
 from .operations import overview
+from .realtime import RoomRealtimeHub
 from .runtime import (
     LOG_LEVELS,
     configure_logging,
@@ -34,6 +39,7 @@ from .runtime import (
 )
 from .search import search_documents
 from .snapshots import snapshot
+from .village import all_or_nothing
 
 DEFAULT_ROOT = os.environ.get("DISTRA_ROOT", "./distra_world")
 
@@ -42,8 +48,29 @@ def _print_json(data: Any) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2))
 
 
+def _why_no_server(exc: Exception, host: str, port: int) -> str:
+    """Why `distra gui` or `distra serve` could not begin to listen, for whoever has started it."""
+    if isinstance(exc, OverflowError):
+        return f"{port} bir port numarası değil; --port ile 1 ile 65535 arasında bir sayı verin."
+    if isinstance(exc, PermissionError):
+        return f"{port} portunu açma izni yok; --port ile 1024'ten büyük başka bir port verin."
+    if isinstance(exc, OSError) and exc.errno == errno.EADDRINUSE:
+        return (f"{port} portu kullanımda; başka bir distRA çalışıyor olabilir. "
+                "Onu kapatın ya da --port ile başka bir port verin.")
+    return f"{host} adresinde sunucu açılamadı; --host ile bu bilgisayarın bir adresini verin. ({exc})"
+
+
 def _format_node_line(node: Node) -> str:
     return f"  [{node.node_type.value:<6}] {node.name:<24} (sahip: {node.owner}, id: {node.id})"
+
+
+def _carry(kernel: DistraKernel, node_id: str, parent_id: str, actor: str) -> Node:
+    """Moves something; with a desk comes who works at it."""
+    with all_or_nothing(kernel):
+        moved = move_node(kernel, node_id, parent_id, actor=actor)
+        if moved.node_type == NodeType.MASA:
+            follow_desk(kernel, moved.id, by=actor)
+    return moved
 
 
 class DistraShell(cmd.Cmd):
@@ -310,9 +337,7 @@ class DistraShell(cmd.Cmd):
         name = parts[0]
 
         def _act() -> None:
-            node = self.kernel.create_node(
-                node_type, name, owner=self.actor, parent_id=self.current_id
-            )
+            node = add_node(self.kernel, node_type, name, owner=self.actor, parent_id=self.current_id)
             print(f"Oluşturuldu: [{node.node_type.value}] {node.name} (id: {node.id})")
 
         self._run_safe(_act)
@@ -365,7 +390,8 @@ class DistraShell(cmd.Cmd):
             return
 
         def _act() -> None:
-            node = self.kernel.create_node(
+            node = add_node(
+                self.kernel,
                 NodeType.ODA,
                 name,
                 owner=self.actor,
@@ -440,7 +466,7 @@ class DistraShell(cmd.Cmd):
         def _act() -> None:
             src = self.kernel.resolve_path(parts[0], self.current_id)
             dst = self.kernel.resolve_path(parts[1], self.current_id)
-            moved = self.kernel.move_node(src.id, dst.id)
+            moved = _carry(self.kernel, src.id, dst.id, self.actor)
             print(f"Taşındı: [{moved.node_type.value}] {moved.name} -> {dst.name}")
 
         self._run_safe(_act)
@@ -456,6 +482,7 @@ class DistraShell(cmd.Cmd):
 
         def _act() -> None:
             arazi = self.kernel.resolve_path(parts[0], self.current_id)
+            require_builder(self.kernel, self.actor, arazi.id)
             moved = self.kernel.relocate_land(
                 arazi.id, parts[1], owner=self.actor
             )
@@ -474,8 +501,10 @@ class DistraShell(cmd.Cmd):
             node = self.kernel.resolve_path(target, self.current_id)
             if node.id == self.current_id:
                 self.current_id = node.parent_id
-            count = self.kernel.delete_node(node.id)
-            print(f"Silindi ({count} öğe).")
+            gone = remove_node(self.kernel, node.id, actor=self.actor)
+            for name in gone["staff"]:
+                dismiss(RoomRealtimeHub(), self.kernel, name, by=self.actor)
+            print(f"Silindi ({gone['nodes']} öğe).")
             self._refresh_prompt()
 
         self._run_safe(_act)
@@ -493,16 +522,16 @@ class DistraShell(cmd.Cmd):
         def _act() -> None:
             if self.current_id is None:
                 raise KernelError("Önce bir 'oda' içine girmelisiniz.")
-            sess = self.kernel.join_room(
+            sess = join_room(
+                self.kernel,
                 self.current_id,
                 actor=self.actor,
                 actor_kind=self.actor_kind,
                 masa_name=masa_name,
                 create_masa=(masa_name != "main"),
             )
-            print(
-                f"Oturum aktif: {sess.actor} ({sess.actor_kind}) -> masa: {masa_name}"
-            )
+            masa = self.kernel.get_node(sess.masa_id).name if sess.masa_id else "yok"
+            print(f"Oturum aktif: {sess.actor} ({sess.actor_kind}) -> masa: {masa}")
 
         self._run_safe(_act)
 
@@ -1034,6 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "init":
+            new = not kernel.list_nodes_by_type(NodeType.ODA)
             world = kernel.bootstrap_world(
                 ulke=args.ulke,
                 arazi=args.arazi,
@@ -1043,6 +1073,8 @@ def main(argv: list[str] | None = None) -> int:
                 kat=args.kat,
                 oda=args.oda,
             )
+            if new:
+                furnish_room(kernel, world["oda"].id, actor=args.actor)
             payload = {k: v.to_dict() for k, v in world.items()}
             if args.json:
                 _print_json(payload)
@@ -1072,7 +1104,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.parent and args.parent != "/"
                 else None
             )
-            node = kernel.create_node(
+            node = add_node(
+                kernel,
                 ntype,
                 args.name,
                 owner=args.actor,
@@ -1108,7 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "mv":
             src = kernel.resolve_path(args.src_path)
             dst = kernel.resolve_path(args.dst_path)
-            moved = kernel.move_node(src.id, dst.id)
+            moved = _carry(kernel, src.id, dst.id, args.actor)
             if args.json:
                 _print_json(moved.to_dict())
             else:
@@ -1117,6 +1150,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "relocate":
             arazi = kernel.resolve_path(args.arazi_path)
+            require_builder(kernel, args.actor, arazi.id)
             moved = kernel.relocate_land(arazi.id, args.ulke_name, owner=args.actor)
             if args.json:
                 _print_json(moved.to_dict())
@@ -1126,7 +1160,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "join":
             oda = kernel.resolve_path(args.oda_path)
-            sess = kernel.join_room(
+            sess = join_room(
+                kernel,
                 oda.id,
                 actor=args.actor,
                 actor_kind=args.kind,
@@ -1136,7 +1171,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 _print_json(sess.to_dict())
             else:
-                print(f"Oturum aktif: {sess.actor} ({sess.actor_kind}) -> masa:{args.masa}")
+                masa = kernel.get_node(sess.masa_id).name if sess.masa_id else "yok"
+                print(f"Oturum aktif: {sess.actor} ({sess.actor_kind}) -> masa:{masa}")
             return 0
 
         if args.command == "who":
@@ -1208,14 +1244,18 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "gui":
-            gui_srv = DistraGUIServer(kernel, host=args.host, port=args.port)
+            try:
+                gui_srv = DistraGUIServer(kernel, host=args.host, port=args.port)
+            except (OSError, OverflowError) as exc:
+                print(f"[HATA] {_why_no_server(exc, args.host, args.port)}", file=sys.stderr)
+                return 1
             if not is_loopback_host(args.host) and not gui_srv.gui_token:
                 print(
                     "UYARI: GUI ağa açık bir adrese bağlandı ve DISTRA_GUI_TOKEN tanımlı değil; "
                     "ağdaki herkes arayüz API'sini kullanabilir.",
                     file=sys.stderr,
                 )
-            print(f"distRA Spatial Desktop: http://{gui_srv.host}:{gui_srv.port}")
+            print(f"distRA Spatial Desktop: http://{gui_srv.host}:{gui_srv.port}", flush=True)
             if gui_srv.gui_token:
                 print("GUI belirteci etkin: sayfayı bir kez /?token=<DISTRA_GUI_TOKEN> ile açın.")
             try:
@@ -1225,8 +1265,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "serve":
-            net_srv = DistraNetServer(kernel, host=args.host, port=args.port)
-            print(f"distRA Arazi Ağ Sunucusu: http://{net_srv.host}:{net_srv.port}")
+            try:
+                net_srv = DistraNetServer(kernel, host=args.host, port=args.port)
+            except (OSError, OverflowError) as exc:
+                print(f"[HATA] {_why_no_server(exc, args.host, args.port)}", file=sys.stderr)
+                return 1
+            print(f"distRA Arazi Ağ Sunucusu: http://{net_srv.host}:{net_srv.port}", flush=True)
             try:
                 net_srv.serve_forever()
             except KeyboardInterrupt:

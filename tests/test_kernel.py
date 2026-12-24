@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from distra.kernel import DistraKernel, PermissionDeniedError
+from distra.kernel import DistraKernel, KernelError, PermissionDeniedError
 from distra.ontology import NodeType, OntologyError, Role
 from distra.shell import main as cli_main
 
@@ -234,6 +234,20 @@ class TestDistraKernel(unittest.TestCase):
         self.assertEqual(actors, {"hakan", "ajan-coder", "ajan-reviewer"})
         self.assertNotEqual(s_human.masa_id, s_agent1.masa_id)
         self.assertNotEqual(s_agent1.masa_id, s_agent2.masa_id)
+
+    def test_a_room_whose_first_desk_is_gone_can_still_be_joined(self) -> None:
+        room, floor = self.world["oda"], self.kernel.get_node(self.world["oda"].id).parent_id
+        other = self.kernel.create_node(NodeType.ODA, "yan-oda", owner="hakan", parent_id=floor)
+        desk = self.kernel.create_node(NodeType.MASA, "pencere", owner="hakan", parent_id=room.id)
+        first = self.kernel.get_child_by_name(room.id, "main", NodeType.MASA)
+        assert first is not None
+        self.kernel.move_node(first.id, other.id, name="ikinci")
+        self.assertEqual(self.kernel.join_room(room.id, actor="hakan").masa_id, desk.id)
+        self.kernel.delete_node(desk.id)
+        with self.assertRaisesRegex(KernelError, "bulunamadı"):
+            self.kernel.join_room(room.id, actor="hakan")
+        with self.assertRaisesRegex(KernelError, "bulunamadı"):
+            self.kernel.join_room(other.id, actor="hakan", masa_name="yok")
 
     def test_cli_non_interactive_agent_flow(self) -> None:
         cli_root = self.root / "cli_world"

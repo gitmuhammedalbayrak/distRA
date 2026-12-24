@@ -7,6 +7,7 @@ can navigate floors/rooms, drop desks, organize binders, and write documents.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -175,6 +176,10 @@ OLLAMA_TOOLS = [
 
 class OllamaError(RuntimeError):
     """Raised when Ollama is unreachable or returns an invalid response."""
+
+
+# Refused, too slow, broken off in the middle, or not what was asked for.
+NO_ANSWER = (OSError, http.client.HTTPException, ValueError)
 
 
 def _compact_tree(kernel: DistraKernel, parent_id: str | None = None, prefix: str = "") -> list[str]:
@@ -351,6 +356,7 @@ def generate_with_provider(
     system_prompt: str = "Sen distRA mekânsal işletim sistemi içinde çalışan bir yapay zekâ asistanısın. Kısa ve net yanıt ver.",
     api_key: str = "",
     ollama_url: str = "http://127.0.0.1:11434",
+    timeout: float = 120.0,
 ) -> str:
     """Unified pure-stdlib completion adapter for Ollama, OpenAI (ChatGPT), and Google Gemini."""
     prov = (provider or "ollama").strip().lower()
@@ -369,10 +375,10 @@ def generate_with_provider(
             endpoint, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST"
         )
         try:
-            with urllib.request.urlopen(req, timeout=120.0) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return (data.get("message") or {}).get("content", "").strip()
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except NO_ANSWER as exc:
             raise OllamaError(f"Ollama hatası: {exc}") from exc
 
     if prov in ("openai", "chatgpt"):
@@ -395,13 +401,13 @@ def generate_with_provider(
             endpoint, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST"
         )
         try:
-            with urllib.request.urlopen(req, timeout=90.0) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             choices = data.get("choices") or []
             return (choices[0].get("message") or {}).get("content", "").strip() if choices else ""
         except urllib.error.HTTPError as exc:
             raise OllamaError(f"OpenAI HTTP {exc.code}: {exc.read().decode('utf-8', errors='ignore')[:180]}") from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except NO_ANSWER as exc:
             raise OllamaError(f"OpenAI bağlantı hatası: {exc}") from exc
 
     if prov == "gemini":
@@ -420,14 +426,14 @@ def generate_with_provider(
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=90.0) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             cands = data.get("candidates") or []
             parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
             return parts[0].get("text", "").strip() if parts else ""
         except urllib.error.HTTPError as exc:
             raise OllamaError(f"Gemini HTTP {exc.code}: {exc.read().decode('utf-8', errors='ignore')[:180]}") from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except NO_ANSWER as exc:
             raise OllamaError(f"Gemini bağlantı hatası: {exc}") from exc
 
     raise OllamaError(f"Desteklenmeyen AI sağlayıcısı: {provider}")

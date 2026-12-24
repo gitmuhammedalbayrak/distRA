@@ -5,7 +5,7 @@ from __future__ import annotations
 import urllib.request
 from typing import Any
 
-from ..kernel import KernelError, PermissionDeniedError
+from ..kernel import DistraKernel, KernelError, Node, PermissionDeniedError
 from ..ontology import OntologyError
 from ..paper import (
     PaperError,
@@ -51,14 +51,17 @@ def get_paper(self: Any, ctx: RouteContext) -> None:
 
 def post_paper_create(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/paper/create"""
-    data = ctx.data
-    kernel = ctx.kernel
+    with ctx.new_name() as name:
+        node, doc = _create_paper(ctx.kernel, name, ctx.data)
+    self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
+
+
+def _create_paper(kernel: DistraKernel, name: str, data: dict[str, Any]) -> tuple[Node, dict[str, Any]]:
     doc_kind = data.get("doc_kind", "table_notebook")
     actor = data.get("actor", "egemen")
     parent_id = data["parent_id"]
-    name = data["name"]
     if doc_kind == "table_notebook":
-        node, doc = create_table_notebook(
+        return create_table_notebook(
             kernel,
             parent_id,
             name,
@@ -71,10 +74,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             page_date=data.get("page_date"),
             page_title=data.get("page_title", ""),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "notebook":
-        node, doc = create_notebook(
+        return create_notebook(
             kernel,
             parent_id,
             name,
@@ -86,10 +87,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             initial_pages=data.get("initial_pages"),
             columns=data.get("columns"),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "sheet":
-        node, doc = create_sheet(
+        return create_sheet(
             kernel,
             parent_id,
             name,
@@ -100,10 +99,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             content=data.get("content", ""),
             columns=data.get("columns"),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "book":
-        node, doc = create_book(
+        return create_book(
             kernel,
             parent_id,
             name,
@@ -116,10 +113,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             pages=data.get("pages"),
             published=bool(data.get("published", False)),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "letter":
-        node, doc = create_letter(
+        return create_letter(
             kernel,
             parent_id,
             name,
@@ -131,10 +126,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             paper_size=data.get("paper_size", "A4"),
             title=data.get("title", ""),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "envelope":
-        node, doc = create_envelope(
+        return create_envelope(
             kernel,
             parent_id,
             name,
@@ -143,10 +136,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             recipient=data.get("recipient") or "egemen",
             subject=data.get("subject") or data.get("title", ""),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "postcard":
-        node, doc = create_postcard(
+        return create_postcard(
             kernel,
             parent_id,
             name,
@@ -158,10 +149,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             address=data.get("address", ""),
             sender=data.get("sender", actor),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "petition":
-        node, doc = create_petition(
+        return create_petition(
             kernel,
             parent_id,
             name,
@@ -174,10 +163,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             title=data.get("title", ""),
             signed=bool(data.get("signed", False)),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "minutes":
-        node, doc = create_minutes(
+        return create_minutes(
             kernel,
             parent_id,
             name,
@@ -190,10 +177,8 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             decisions=data.get("decisions"),
             signatures=data.get("signatures"),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     if doc_kind == "checklist":
-        node, doc = create_checklist(
+        return create_checklist(
             kernel,
             parent_id,
             name,
@@ -203,8 +188,6 @@ def post_paper_create(self: Any, ctx: RouteContext) -> None:
             inspector=data.get("inspector", actor),
             items=data.get("items"),
         )
-        self._send_json(200, {"evrak": node.to_dict(), "paper": doc})
-        return
     raise PaperError(f"Desteklenmeyen evrak türü: {doc_kind}")
 
 

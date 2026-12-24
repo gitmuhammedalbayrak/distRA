@@ -14,7 +14,7 @@ from ..documents import MM, _pdf_bytes, _write_pdf, text_width
 from ..evrak_flow import _log
 from ..kernel import DistraKernel, Node, PermissionDeniedError
 from ..ontology import NodeType
-from ..paper import PAPER_SCHEMA, PaperValidationError, _load_paper_doc, _now_iso, _save_paper_doc
+from ..paper import PAPER_SCHEMA, PaperValidationError, _load_paper_doc, _now_iso, _save_paper_doc, one_change
 from .belge import ResmiError, effective, load, pdf
 from .model import muhatap_satirlari
 
@@ -109,6 +109,7 @@ def zarf_hazirla(
     ek_sayfa: int = 0,
 ) -> tuple[Node, dict[str, Any]]:
     """Put the signed recipient copy into an envelope. The initialled copy stays with the institution."""
+    kernel.require_read_access(actor, evrak_id)
     _, doc = load(kernel, evrak_id)
     if not (doc.get("flow") or {}).get("locked"):
         raise ResmiError("Zarflanacak belge önce imzalanmalıdır.")
@@ -142,14 +143,17 @@ def _zarf(kernel: DistraKernel, zarf_id: str) -> tuple[Node, dict[str, Any]]:
     return node, doc
 
 
-def _save_zarf(kernel: DistraKernel, node: Node, doc: dict[str, Any], parent_id: str | None = None) -> dict[str, Any]:
+def _save_zarf(kernel: DistraKernel, node: Node, doc: dict[str, Any]) -> dict[str, Any]:
     doc["updated_at"] = _now_iso()
-    _, saved = _save_paper_doc(kernel, parent_id or str(node.parent_id), node.name, doc, owner=node.owner)
+    _, saved = _save_paper_doc(kernel, str(node.parent_id), node.name, doc, owner=node.owner)
     return saved
 
 
+@one_change
 def kuryeye_ver(kernel: DistraKernel, zarf_id: str, *, actor: str, kurye: str) -> dict[str, Any]:
     """Hand the envelope to a courier; the hand-over is recorded."""
+    if kernel.strict_acl:
+        kernel.require_write_access(actor, zarf_id)
     node, doc = _zarf(kernel, zarf_id)
     if doc["durum"] != "kapali":
         raise ResmiError("Zarf zaten yolda ya da teslim edilmiş.")
@@ -170,6 +174,7 @@ def _room_of(kernel: DistraKernel, node_id: str) -> str:
     return node.id
 
 
+@one_change
 def teslim_et(kernel: DistraKernel, zarf_id: str, hedef_masa_id: str, *, kurye: str, teslim_alan: str) -> dict[str, Any]:
     """The courier, standing in the recipient's room, hands the envelope over. No teleporting."""
     node, doc = _zarf(kernel, zarf_id)
@@ -184,14 +189,15 @@ def teslim_et(kernel: DistraKernel, zarf_id: str, hedef_masa_id: str, *, kurye: 
                           "yer": hedef_masa_id})
     with kernel._tx():  # noqa: SLF001
         _log(kernel, kernel._get_conn(), node.id, "resmi_teslim", kurye, f"teslim_alan={teslim_alan}")  # noqa: SLF001
-    saved = _save_zarf(kernel, node, doc)
-    kernel.move_node(node.id, hedef_masa_id)
-    return saved
+    return _save_zarf(kernel, kernel.move_node(node.id, hedef_masa_id), doc)
 
 
+@one_change
 def zarf_ac(kernel: DistraKernel, zarf_id: str, *, actor: str) -> dict[str, Any]:
     """Open the envelope. A 'kişiye özel' envelope is opened only by its addressee (md. 26/5)."""
     node, doc = _zarf(kernel, zarf_id)
+    if kernel.strict_acl and actor != doc.get("muhatap_actor"):
+        kernel.require_write_access(actor, zarf_id)
     if doc["durum"] == "kuryede":
         raise ResmiError("Zarf yolda; teslim edilmeden açılamaz.")
     if doc.get("kisiye_ozel") and actor != doc.get("muhatap_actor"):

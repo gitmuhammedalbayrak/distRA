@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-import json
 import math
-from typing import Any
+import re
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
+from functools import wraps
+from itertools import pairwise
+from typing import Any, Concatenate, ParamSpec, TypeVar
+from zlib import crc32
 
+from .building_sites import beyond_plot, place_buildings
+from .doors import Rect, door_spots, find_door
 from .furniture_catalog import FURNITURE_CATALOG, MATERIAL_PALETTE, get_furniture_spec
-from .kernel import DistraKernel, KernelError
+from .kernel import DistraKernel, KernelError, Node, Session
 from .ontology import NodeType
-from .village import _decor_path, add_room_decor, load_decor
+from .village import add_room_decor, all_or_nothing, decor_changes, load_decor
 
 DEFAULT_WALL_HEIGHT = 3.6
 MIN_BUILDING_WIDTH = 6.0
@@ -18,7 +25,16 @@ MIN_BUILDING_DEPTH = 5.0
 MAX_BUILDING_DEPTH = 32.0
 MIN_ROOM_WIDTH = 3.2
 WALL_MARGIN = 0.22
+DESK_GAP = 0.3  # between desks that stand side by side
+AISLE = 0.7  # so much free floor lets people walk past a row of desks
+AT_WALL = 0.6  # what hangs so close to a wall hangs on it
+HALL = re.compile(r"giri[sş]|hol|lobi|antre", re.IGNORECASE)  # as in planBuilding() of web/js/world3d/layout.js
+NEW_ROOM = 6.0  # a room from which a new one is cut off keeps at least as much ...
+ONLY_ROOM = 9.0  # ... or this if it had the floor for itself
 COLLISION_EPS = 0.02
+LAST_PULLS = 20  # a building remembers so many requests to pull its walls
+SAME_PLACE = 0.005  # metres; numbers are rounded to millimetres each time that a wall moves
+PLACEMENT = ("model_id", "material", "surface", "x", "y", "z", "rot_y", "support_id")  # what a node knows about where it stands
 
 DEFAULT_PRIMITIVE_SPECS: dict[str, dict[str, Any]] = {
     "masa": {
@@ -163,8 +179,21 @@ class SpatialLayoutError(KernelError):
     """Base error for 3D spatial layout, floorplan resize, and placement checks."""
 
 
+class SpatialUnknownError(SpatialLayoutError):
+    """Raised for a piece of furniture that is not there."""
+
+
 class SpatialCollisionError(SpatialLayoutError):
     """Raised when an item or wall overlaps another collider."""
+
+
+def _called(item: dict[str, Any]) -> str:
+    """What people call it: every room begins with a desk that has the name `main` in the tree."""
+    return "Ana masa" if item["name"] == "main" else str(item["name"])
+
+
+def _taken(other: dict[str, Any], how: str) -> SpatialCollisionError:
+    return SpatialCollisionError(f"Burada “{_called(other)}” {how}.")
 
 
 class SpatialBoundsError(SpatialLayoutError):
@@ -173,6 +202,19 @@ class SpatialBoundsError(SpatialLayoutError):
 
 class SpatialSurfaceError(SpatialLayoutError):
     """Raised when an item is placed on an incompatible support surface."""
+
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def _one_step(change: Callable[Concatenate[DistraKernel, P], T]) -> Callable[Concatenate[DistraKernel, P], T]:
+    """For what looks at a room and then changes it: two people who want the same place at the same moment do not both get it."""
+    @wraps(change)
+    def step(kernel: DistraKernel, *args: P.args, **kwargs: P.kwargs) -> T:
+        with all_or_nothing(kernel):
+            return change(kernel, *args, **kwargs)
+    return step
 
 
 def resolve_geometry_spec(item_kind: str, model_id: str | None = None) -> dict[str, Any]:
@@ -215,6 +257,19 @@ def item_aabb(x: float, z: float, width: float, depth: float, rot_y: float = 0.0
         "min_z": round(z - half_z, 4),
         "max_z": round(z + half_z, 4),
     }
+
+
+def _from_table(table: dict[str, Any], x: float, z: float) -> tuple[float, float]:
+    """A place in the room as seen from the middle of a table; like `fromTable()` in web/js/world3d/placement.js."""
+    cos, sin = math.cos(math.radians(table["rot_y"])), math.sin(math.radians(table["rot_y"]))
+    dx, dz = x - table["x"], z - table["z"]
+    return dx * cos - dz * sin, dx * sin + dz * cos
+
+
+def _to_room(table: dict[str, Any], x: float, z: float) -> tuple[float, float]:
+    """The other way round: where in the room a place on a table is."""
+    cos, sin = math.cos(math.radians(table["rot_y"])), math.sin(math.radians(table["rot_y"]))
+    return round(table["x"] + x * cos + z * sin, 3), round(table["z"] - x * sin + z * cos, 3)
 
 
 def aabb_overlaps(a: dict[str, float], b: dict[str, float], eps: float = COLLISION_EPS) -> bool:
@@ -269,13 +324,28 @@ def get_building_floorplan(kernel: DistraKernel, building_id: str) -> dict[str, 
     }
 
 
+def room_shares(rooms: list[Node], widths: dict[str, float] | None = None) -> list[float]:
+    """How the rooms of a floor divide its length, as parts of 1: by the `width` that each got when it was built.
+
+    `widths` replaces what the rooms say. Without any width all are equal; one without a width gets an average one.
+    """
+    known = [(widths or {}).get(room.id, (room.metadata or {}).get("width")) for room in rooms]
+    given = [float(w) for w in known if isinstance(w, int | float)]
+    usual = sum(given) / len(given) if sum(given) > 0 else 1.0
+    each = [float(w) if isinstance(w, int | float) and sum(given) > 0 else usual for w in known]
+    return [w / sum(each) for w in each]
+
+
 def get_room_bounds(
     kernel: DistraKernel,
     room_id: str,
     *,
     floorplan_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute room dimensions and center offsets within its parent building floorplan."""
+    """Compute room dimensions and center offsets within its parent building floorplan.
+
+    The override may have `room_widths` (room id: metres) for a plan in which the walls between the rooms move too.
+    """
     room = kernel.get_node(room_id)
     if room.node_type != NodeType.ODA or room.parent_id is None:
         raise SpatialLayoutError("Geçerli bir ODA düğümü gerekli.")
@@ -293,9 +363,10 @@ def get_room_bounds(
     room_count = max(1, len(rooms))
 
     fp = floorplan_override or get_building_floorplan(kernel, building.id)
-    room_span = float(fp["width"]) / room_count
+    shares = room_shares(rooms, fp.get("room_widths"))
+    room_span = float(fp["width"]) * shares[room_idx]
     depth = float(fp["depth"])
-    center_x = float(fp["min_x"]) + room_span * (room_idx + 0.5)
+    center_x = float(fp["min_x"]) + float(fp["width"]) * sum(shares[:room_idx]) + room_span / 2.0
     center_z = (float(fp["min_z"]) + float(fp["max_z"])) / 2.0
     half_w = room_span / 2.0
     half_d = depth / 2.0
@@ -318,6 +389,81 @@ def get_room_bounds(
         "max_z": round(half_d, 3),
         "wall_height": float(fp.get("wall_height", DEFAULT_WALL_HEIGHT)),
     }
+
+
+def street_door(kernel: DistraKernel, building_id: str) -> dict[str, Any]:
+    """The door to the street: its `room`, the part of the width of this room `at` which it is, from the left, and its `x` in the house.
+
+    A house in which something was built keeps its door. Until then it follows from the names and the number of the rooms.
+    """
+    floors = kernel.list_children(building_id, NodeType.KAT)
+    ground = kernel.list_children(floors[0].id, NodeType.ODA) if floors else []
+    if not ground:
+        plan = get_building_floorplan(kernel, building_id)
+        return {"room": None, "at": 0.5, "x": round((plan["min_x"] + plan["max_x"]) / 2, 3)}
+    kept = (kernel.get_node(building_id).metadata or {}).get("street_door") or {}
+    room = next((r for r in ground if r.id == kept.get("room")), None)
+    at = float(kept["at"]) if room else 0.5
+    if room is None:
+        room = next((r for r in ground if HALL.match(r.name)), None)
+        at = 0.5 if room or len(ground) % 2 else 0.0
+        room = room or ground[len(ground) // 2]
+    bounds = get_room_bounds(kernel, room.id)
+    return {"room": room.id, "at": at, "x": round(bounds["center_x"] + (2 * at - 1) * bounds["half_w"], 3)}
+
+
+def door_between(left: dict[str, Any], right: dict[str, Any], kept: Any = None) -> tuple[float, bool]:
+    """The door between two rooms with these layouts: see `find_door`. What is `kept` stands in the metadata of the right one."""
+    beside: dict[str, list[Rect]] = {"floor": [], "wall": []}
+    for layout, wall in ((left, float(left["bounds"]["half_w"])), (right, -float(right["bounds"]["half_w"]))):
+        for it in layout["items"]:
+            if it["surface"] in beside:
+                box = item_aabb(it["x"] - wall, it["z"], it["width"], it["depth"], it["rot_y"])
+                beside[it["surface"]].append((box["min_x"], box["max_x"], box["min_z"], box["max_z"]))
+    return find_door(float(left["bounds"]["depth"]), beside["floor"], beside["wall"], kept)
+
+
+def keep_doors(kernel: DistraKernel, room_id: str) -> None:
+    """Before something leaves its place in a room: the doors stay where they are, also those that it kept from a better place."""
+    if not kernel.has_node(room_id):
+        return
+    row = kernel.list_children(kernel.get_node(room_id).parent_id, NodeType.ODA)
+    at = next(i for i, room in enumerate(row) if room.id == room_id)
+    near = row[max(0, at - 1):at + 2]
+    layouts = [get_room_layout(kernel, room.id) for room in near]
+    for (left, right), room in zip(pairwise(layouts), near[1:], strict=True):
+        spots = door_spots(float(left["bounds"]["depth"]))
+        kept = (room.metadata or {}).get("door")
+        spot, free = door_between(left, right, kept)
+        if free and spot != (kept if kept in spots else spots[0]):
+            kernel.update_node_metadata(room.id, {"door": spot})
+
+
+def _desk_spots(bounds: dict[str, Any], count: int, width: float, depth: float) -> list[tuple[float, float]]:
+    """Places for desks to which nobody has given one: side by side in the back of the room, with a way past them."""
+    half_w, half_d = float(bounds["half_w"]), float(bounds["half_d"])
+    room = 2 * (half_w - WALL_MARGIN)
+    fitting = 1
+    while (fitting + 1) * width + (fitting - 1) * DESK_GAP + AISLE <= room:
+        fitting += 1
+    rows = max(1, math.ceil(count / fitting))
+    row = max(1, math.ceil(count / rows))
+    first = -min(1.4, max(0.3, half_d - depth / 2.0 - WALL_MARGIN - 0.5))
+    pitch = 0.0
+    if rows > 1:  # one behind the other, with chairs between them and people at the cabinets behind the last one
+        first = -max(0.3, half_d - 2.5)
+        pitch = max(0.0, min(depth + 1.3, (half_d - 1.3 - depth / 2.0 - first) / (rows - 1)))
+    spots = []
+    for i in range(count):
+        in_row = min(row, count - i // row * row)
+        k = i % row
+        x = (k - (in_row - 1) / 2.0) * (width + DESK_GAP)
+        if half_w - (in_row * width + (in_row - 1) * DESK_GAP) / 2.0 < AISLE:
+            # No way past both ends: half of them move to each wall and leave one in the middle.
+            left = math.ceil(in_row / 2)
+            x = -room / 2 + width / 2 + k * (width + DESK_GAP) if k < left else room / 2 - width / 2 - (in_row - 1 - k) * (width + DESK_GAP)
+        spots.append((round(x, 3), round(first + i // row * pitch, 3)))
+    return spots
 
 
 def _find_non_overlapping_floor_spot(
@@ -358,6 +504,21 @@ def _find_non_overlapping_floor_spot(
     return cx, cz
 
 
+def _own_spot(
+    bounds: dict[str, Any], boxes: list[dict[str, float]], count: Mapping[str, int], kind: str, nth: int, width: float, depth: float
+) -> tuple[float, float]:
+    """Where the city puts the desk or cabinet number `nth` (from 0) of a room, as long as nobody has placed it.
+
+    `count` tells how many of each kind are in the room, `boxes` where those that come before this one stand.
+    """
+    if kind == "masa":
+        spot = _desk_spots(bounds, count["masa"], 1.8, 1.0)[nth]
+    else:
+        spot = (1.4 if count["masa"] else (nth - (count["dolap"] - 1) / 2.0) * 1.6,
+                -float(bounds["half_d"]) + depth / 2.0 + WALL_MARGIN + 0.1)
+    return _find_non_overlapping_floor_spot(bounds, boxes, width, depth, *spot)
+
+
 def get_room_layout(
     kernel: DistraKernel,
     room_id: str,
@@ -365,12 +526,17 @@ def get_room_layout(
     floorplan_override: dict[str, Any] | None = None,
     decor_map: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Collect normalized layout entries for all desks, cabinets, tabletop docs, and decor in a room."""
+    """Collect normalized layout entries for all desks, cabinets, tabletop docs, and decor in a room.
+
+    `explicit_placement`: somebody has chosen the place. `kept`: nobody has, but the city keeps a desk or cabinet there
+    because its own place was taken when the walls moved or another desk came or went: see `carry_items`.
+    """
     bounds = get_room_bounds(kernel, room_id, floorplan_override=floorplan_override)
     children = kernel.list_children(room_id)
     raw_masas = [c for c in children if c.node_type == NodeType.MASA]
     raw_dolaps = [c for c in children if c.node_type == NodeType.DOLAP]
 
+    count = {"masa": len(raw_masas), "dolap": len(raw_dolaps)}
     floor_boxes: list[dict[str, float]] = []
     masas_out: list[dict[str, Any]] = []
     dolaps_out: list[dict[str, Any]] = []
@@ -380,6 +546,7 @@ def get_room_layout(
     for idx, node in enumerate(raw_masas):
         pl = (node.metadata or {}).get("placement")
         has_saved = isinstance(pl, dict) and "x" in pl and "z" in pl
+        kept = isinstance(pl, dict) and bool(pl.get("kept"))
         model_id = (pl.get("model_id") if isinstance(pl, dict) else None) or "masa-yonetici"
         spec = resolve_geometry_spec("masa", model_id)
         w = float(spec["width"])
@@ -393,9 +560,7 @@ def get_room_layout(
             py = round(float(pl.get("y", 0.0)), 3)
             pz = round(float(pl["z"]), 3)
         else:
-            pref_x = (idx - (len(raw_masas) - 1) / 2.0) * 2.1
-            pref_z = -min(1.4, max(0.3, bounds["half_d"] - d / 2.0 - WALL_MARGIN - 0.5))
-            px, pz = _find_non_overlapping_floor_spot(bounds, floor_boxes, w, d, pref_x, pref_z)
+            px, pz = _own_spot(bounds, floor_boxes, count, "masa", idx, w, d)
             py = 0.0
 
         floor_boxes.append(item_aabb(px, pz, w, d, rot_y))
@@ -415,12 +580,14 @@ def get_room_layout(
             "width": w,
             "depth": d,
             "height": h,
-            "explicit_placement": has_saved,
+            "explicit_placement": has_saved and not kept,
+            **({"kept": True} if kept else {}),
         })
 
     for idx, node in enumerate(raw_dolaps):
         pl = (node.metadata or {}).get("placement")
         has_saved = isinstance(pl, dict) and "x" in pl and "z" in pl
+        kept = isinstance(pl, dict) and bool(pl.get("kept"))
         model_id = (pl.get("model_id") if isinstance(pl, dict) else None) or "dolap-arsiv"
         spec = resolve_geometry_spec("dolap", model_id)
         w = float(spec["width"])
@@ -434,9 +601,7 @@ def get_room_layout(
             py = round(float(pl.get("y", 0.0)), 3)
             pz = round(float(pl["z"]), 3)
         else:
-            pref_x = 1.4 if raw_masas else (idx - (len(raw_dolaps) - 1) / 2.0) * 1.6
-            pref_z = -bounds["half_d"] + d / 2.0 + WALL_MARGIN + 0.1
-            px, pz = _find_non_overlapping_floor_spot(bounds, floor_boxes, w, d, pref_x, pref_z)
+            px, pz = _own_spot(bounds, floor_boxes, count, "dolap", idx, w, d)
             py = 0.0
 
         floor_boxes.append(item_aabb(px, pz, w, d, rot_y))
@@ -456,7 +621,8 @@ def get_room_layout(
             "width": w,
             "depth": d,
             "height": h,
-            "explicit_placement": has_saved,
+            "explicit_placement": has_saved and not kept,
+            **({"kept": True} if kept else {}),
         })
 
     # Collect tabletop evraks positioned on desks
@@ -464,22 +630,18 @@ def get_room_layout(
         desk_evraks = kernel.list_children(desk["id"], NodeType.EVRAK)
         for ei, ev in enumerate(desk_evraks):
             pl = (ev.metadata or {}).get("placement")
-            has_saved = isinstance(pl, dict) and "x" in pl and "z" in pl
+            # A place on another desk, from which the paper was moved in the terminal or handed over, means nothing here.
+            has_saved = isinstance(pl, dict) and "x" in pl and "z" in pl and (pl.get("support_id") or desk["id"]) == desk["id"]
             spec = resolve_geometry_spec("evrak", (pl or {}).get("model_id") or paper_model_id(ev.metadata or {}))
             if has_saved:
                 ex = round(float(pl["x"]), 3)
                 ey = round(float(pl.get("y", desk["height"])), 3)
                 ez = round(float(pl["z"]), 3)
                 erot = float(pl.get("rot_y", 0.0))
-                sup_id = str(pl.get("support_id") or desk["id"])
             else:
-                off_x = ((ei % 3) - 1) * 0.42
-                off_z = 0.14 if ei < 3 else -0.18
-                ex = round(desk["x"] + off_x, 3)
+                ex, ez = _to_room(desk, ((ei % 3) - 1) * 0.42, 0.14 if ei < 3 else -0.18)
                 ey = round(desk["height"], 3)
-                ez = round(desk["z"] + off_z, 3)
-                erot = 0.0
-                sup_id = desk["id"]
+                erot = desk["rot_y"]
             evraks_out.append({
                 "id": ev.id,
                 "kind": "evrak",
@@ -488,7 +650,7 @@ def get_room_layout(
                 "material": (pl or {}).get("material") or spec["default_material"],
                 "surface": "tabletop",
                 "supports_tabletop": False,
-                "support_id": sup_id,
+                "support_id": desk["id"],
                 "x": ex,
                 "y": ey,
                 "z": ez,
@@ -589,7 +751,7 @@ def _check_item_against_room(
                 continue
             obox = item_aabb(other["x"], other["z"], other["width"], other["depth"], other["rot_y"])
             if aabb_overlaps(box, obox):
-                raise SpatialCollisionError(f"Konum başka bir eşyayla çakışıyor: {other['name']}")
+                raise _taken(other, "duruyor")
         return {
             "valid": True,
             "surface": "floor",
@@ -621,7 +783,7 @@ def _check_item_against_room(
             if abs(float(other["y"]) - float(y)) < max(h, float(other["height"])) * 0.7:
                 obox = item_aabb(other["x"], other["z"], other["width"], other["depth"], other["rot_y"])
                 if aabb_overlaps(box, obox):
-                    raise SpatialCollisionError(f"Duvar eşyası çakışıyor: {other['name']}")
+                    raise _taken(other, "asılı")
         return {
             "valid": True,
             "surface": "wall",
@@ -637,16 +799,18 @@ def _check_item_against_room(
 
     if surface == "tabletop":
         sup: dict[str, Any] | None = None
+        if item_kind == "evrak":  # it belongs to a desk, and tables that are decor are none
+            supports = {key: table for key, table in supports.items() if table["kind"] == "masa"}
+            if support_id and support_id not in supports:
+                raise SpatialSurfaceError("Belgeler bir çalışma masasının üstüne konur.")
         if support_id:
             sup = supports.get(support_id)
             if sup is None:
                 raise SpatialSurfaceError("Seçilen yüzey bu nesneyi desteklemiyor.")
         elif auto_support:
             for cand in supports.values():
-                if cand["id"] == item_id:
-                    continue
-                cbox = item_aabb(cand["x"], cand["z"], cand["width"], cand["depth"], cand["rot_y"])
-                if cbox["min_x"] <= x <= cbox["max_x"] and cbox["min_z"] <= z <= cbox["max_z"]:
+                u, v = _from_table(cand, x, z)
+                if cand["id"] != item_id and abs(u) <= cand["width"] / 2 and abs(v) <= cand["depth"] / 2:
                     sup = cand
                     break
         if sup is None:
@@ -654,26 +818,26 @@ def _check_item_against_room(
                 "Masaüstü eşyası doğrudan zemine bırakılamaz; uygun bir masa yüzeyi seçin."
             )
 
-        box = item_aabb(x, z, w, d, rot_y)
-        sup_box = item_aabb(sup["x"], sup["z"], sup["width"], sup["depth"], sup["rot_y"])
-        if (
-            box["min_x"] < sup_box["min_x"] - 0.02
-            or box["max_x"] > sup_box["max_x"] + 0.02
-            or box["min_z"] < sup_box["min_z"] - 0.02
-            or box["max_z"] > sup_box["max_z"] + 0.02
-        ):
+        # As seen from the table: a thing that has a place there keeps it however the table is turned.
+        table = sup
+
+        def on_top(px: float, pz: float, width: float, depth: float, turn: float) -> dict[str, float]:
+            return item_aabb(*_from_table(table, px, pz), width, depth, turn - table["rot_y"])
+
+        box = on_top(x, z, w, d, rot_y)
+        edge_x, edge_z = table["width"] / 2 + 0.02, table["depth"] / 2 + 0.02
+        if box["min_x"] < -edge_x or box["max_x"] > edge_x or box["min_z"] < -edge_z or box["max_z"] > edge_z:
             raise SpatialBoundsError("Masaüstü nesnesi masa sınırlarının dışına taşamaz.")
 
         for other in other_items:
             if other["id"] == item_id or other.get("surface") != "tabletop":
                 continue
-            if other.get("support_id") != sup["id"]:
+            if other.get("support_id") != table["id"]:
                 continue
-            obox = item_aabb(other["x"], other["z"], other["width"], other["depth"], other["rot_y"])
-            if aabb_overlaps(box, obox):
-                raise SpatialCollisionError(f"Masa üzerinde çakışma: {other['name']}")
+            if aabb_overlaps(box, on_top(other["x"], other["z"], other["width"], other["depth"], other["rot_y"])):
+                raise _taken(other, "duruyor")
 
-        snapped_y = round(float(sup["height"]), 3)
+        snapped_y = round(float(table["height"]), 3)
         return {
             "valid": True,
             "surface": "tabletop",
@@ -681,7 +845,7 @@ def _check_item_against_room(
             "y": snapped_y,
             "z": round(float(z), 3),
             "rot_y": float(rot_y) % 360.0,
-            "support_id": sup["id"],
+            "support_id": table["id"],
             "width": w,
             "depth": d,
             "height": h,
@@ -704,8 +868,14 @@ def validate_item_placement(
     support_id: str | None = None,
     auto_support: bool = False,
     floorplan_override: dict[str, Any] | None = None,
+    actor: str | None = None,
 ) -> dict[str, Any]:
-    """Validate whether placing or moving an item into `target_room_id` satisfies bounds, surface, and collision rules."""
+    """Validate whether placing or moving an item into `target_room_id` satisfies bounds, surface, and collision rules.
+
+    With an `actor` also whether this person may do it.
+    """
+    if actor is not None:
+        _check_rights(kernel, actor, item_kind, item_id, target_room_id)
     resolved_model = model_id
     if resolved_model is None and item_id is not None:
         if item_kind in ("masa", "dolap", "evrak"):
@@ -723,7 +893,7 @@ def validate_item_placement(
     layout = get_room_layout(kernel, target_room_id, floorplan_override=floorplan_override)
     bounds = layout["bounds"]
     supports = _supports_for_room(layout)
-    return _check_item_against_room(
+    place = _check_item_against_room(
         item_kind=item_kind,
         bounds=bounds,
         other_items=layout["items"],
@@ -737,6 +907,23 @@ def validate_item_placement(
         support_id=support_id,
         auto_support=auto_support,
     )
+    if item_kind == "evrak" and item_id is not None:
+        _check_name(kernel, kernel.get_node(item_id), place["support_id"])
+    return place
+
+
+def _check_rights(kernel: DistraKernel, actor: str, item_kind: str, item_id: str | None, room_id: str) -> None:
+    """May this person bring a thing, or with an id this one, into a room? Decor belongs to those who may change its room."""
+    if not kernel.strict_acl:
+        return
+    kernel.require_write_access(actor, room_id)
+    if item_id is not None:
+        kernel.require_write_access(actor, _find_decor(load_decor(kernel.root_dir), item_id)[0] if item_kind == "decor" else item_id)
+
+
+def _check_name(kernel: DistraKernel, paper: Node, desk_id: str) -> None:
+    if desk_id != paper.parent_id and kernel.get_child_by_name(desk_id, paper.name, NodeType.EVRAK):
+        raise SpatialCollisionError(f"Bu masada “{paper.name}” adında bir belge zaten var.")
 
 
 def validate_floorplan_resize(
@@ -777,75 +964,123 @@ def validate_floorplan_resize(
             "reason": f"Bina derinliği {MIN_BUILDING_DEPTH}m - {MAX_BUILDING_DEPTH}m arasında olmalıdır (şu an {depth}m).",
             "floorplan": fp,
         }
+    floors = kernel.list_children(building_id, NodeType.KAT)
+    side = beyond_plot(fp["min_x"], fp["max_x"], len(floors))
+    was = get_building_floorplan(kernel, building_id)
+    # There are the neighbours, or the street. A house that stands there already may still get deeper.
+    if side is not None and (fp["min_x"], fp["max_x"]) != (was["min_x"], was["max_x"]):
+        return {
+            "valid": False,
+            "reason": f"Bina {side} tarafta arsasının dışına taşıyor. Diğer tarafa doğru büyütebilirsiniz.",
+            "floorplan": fp,
+        }
 
     decor_map = load_decor(kernel.root_dir)
     adjustments: dict[str, list[dict[str, Any]]] = {"nodes": [], "decor": []}
-    floors = kernel.list_children(building_id, NodeType.KAT)
     for fl in floors:
         rooms = kernel.list_children(fl.id, NodeType.ODA)
-        room_span = width / max(1, len(rooms))
-        if room_span < MIN_ROOM_WIDTH:
+        narrowest = width * min(room_shares(rooms), default=1.0)
+        if narrowest < MIN_ROOM_WIDTH:
             return {
                 "valid": False,
-                "reason": f"{fl.name} katında oda genişliği en az {MIN_ROOM_WIDTH}m olmalıdır (şu an {room_span:.2f}m).",
+                "reason": f"{fl.name} katında oda genişliği en az {MIN_ROOM_WIDTH}m olmalıdır (şu an {narrowest:.2f}m).",
                 "floorplan": fp,
             }
         for rm in rooms:
-            plan = _plan_room_resize(kernel, rm.id, fp, decor_map)
-            new_bounds = plan["bounds"]
-            adjusted_items = plan["items"]
-            supports = {it["id"]: it for it in adjusted_items if it.get("supports_tabletop")}
-            for item in adjusted_items:
-                if not item.get("_validate"):
-                    continue
-                spec = resolve_geometry_spec(item["kind"], item.get("model_id"))
-                try:
-                    _check_item_against_room(
-                        item_kind=item["kind"],
-                        bounds=new_bounds,
-                        other_items=adjusted_items,
-                        supports=supports,
-                        x=float(item["x"]),
-                        y=float(item["y"]),
-                        z=float(item["z"]),
-                        rot_y=float(item["rot_y"]),
-                        spec=spec,
-                        item_id=item["id"],
-                        support_id=item.get("support_id"),
-                    )
-                except SpatialLayoutError as exc:
-                    return {
-                        "valid": False,
-                        "reason": f"{rm.name} / {item['name']}: {exc}",
-                        "floorplan": fp,
-                    }
+            old_layout = get_room_layout(kernel, rm.id, decor_map=decor_map)
+            old_b, new_b = old_layout["bounds"], get_room_bounds(kernel, rm.id, floorplan_override=fp)
+            plan = carry_items(old_layout, new_b, old_b["center_x"] - new_b["center_x"], old_b["center_z"] - new_b["center_z"])
+            try:
+                if _walls_come_closer(old_b, new_b):
+                    check_carried(rm.name, old_layout, plan)
+            except SpatialLayoutError as exc:
+                return {"valid": False, "reason": str(exc), "floorplan": fp}
             adjustments["nodes"].extend(plan["node_adjustments"])
             adjustments["decor"].extend(plan["decor_adjustments"])
 
     return {"valid": True, "reason": "Geçerli plan.", "floorplan": fp, "adjustments": adjustments}
 
 
-def _plan_room_resize(
-    kernel: DistraKernel,
-    room_id: str,
-    fp: dict[str, Any],
-    decor_map: dict[str, list[dict[str, Any]]],
-) -> dict[str, Any]:
-    """Simulate a room under a new floorplan while preserving world-space positions (#27).
+def _walls_come_closer(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Whether a wall moves into the room, seen from the middle of the building. Otherwise everything keeps its place."""
+    return any(
+        new[f"center_{axis}"] + new[f"min_{axis}"] > old[f"center_{axis}"] + old[f"min_{axis}"] + 1e-6
+        or new[f"center_{axis}"] + new[f"max_{axis}"] < old[f"center_{axis}"] + old[f"max_{axis}"] - 1e-6
+        for axis in ("x", "z")
+    )
+
+
+def check_carried(room_name: str, old_layout: dict[str, Any], plan: dict[str, Any]) -> None:
+    """Raise if something has no place in a room after `carry_items`, and say what it is. What stood wrong before keeps no wall away."""
+    problems = list(misplaced(plan))
+    before = _wrong(old_layout) if problems else set()
+    for item, problem in problems:
+        if (item["id"], str(problem)) not in before:
+            raise type(problem)(f"{room_name} / {_called(item)}: {problem}") from problem
+
+
+def misplaced(plan: dict[str, Any]) -> Iterator[tuple[dict[str, Any], SpatialLayoutError]]:
+    """The things that must not stand where they stand in the answer of `carry_items`, with the reason."""
+    items = plan["items"]
+    supports = {it["id"]: it for it in items if it.get("supports_tabletop")}
+    for item in items:
+        if not item.get("_validate"):
+            continue
+        try:
+            _check_item_against_room(
+                item_kind=item["kind"],
+                bounds=plan["bounds"],
+                other_items=items,
+                supports=supports,
+                x=float(item["x"]),
+                y=float(item["y"]),
+                z=float(item["z"]),
+                rot_y=float(item["rot_y"]),
+                spec=resolve_geometry_spec(item["kind"], item.get("model_id")),
+                item_id=item["id"],
+                support_id=item.get("support_id"),
+            )
+        except SpatialLayoutError as exc:
+            yield item, exc
+
+
+def _wrong(layout: dict[str, Any]) -> set[tuple[str, str]]:
+    """The things on the floor that must not stand where they stand, each with the reason."""
+    floor = [{**it, "_validate": it["surface"] == "floor"} for it in layout["items"]]
+    return {(it["id"], str(problem)) for it, problem in misplaced({**layout, "items": floor})}
+
+
+def carry_items(old_layout: dict[str, Any], new_b: dict[str, Any], shift_x: float, shift_z: float = 0.0) -> dict[str, Any]:
+    """Where the things of a room stand after its walls have moved, so that they stay where they were (#27).
+
+    Desks and cabinets that nobody has placed find a new place by themselves. If something would stand in the way of
+    something else then, they stay, too: the city keeps them there as long as they can stay, or until the walls are back
+    and that is their own place again. Nothing is persisted here.
+    """
+    laid_out = {it["id"] for it in old_layout["items"] if it["kind"] in ("masa", "dolap") and not it["explicit_placement"]}
+    kept = {it["id"] for it in old_layout["items"] if it.get("kept")}
+    plan = _carry_items(old_layout, new_b, shift_x, shift_z, kept)
+    wrong = _wrong(plan)
+    if not wrong or wrong <= (before := _wrong(old_layout)):
+        return plan
+    all_stay = _carry_items(old_layout, new_b, shift_x, shift_z, laid_out)
+    if _wrong(all_stay) <= before or not _walls_come_closer(old_layout["bounds"], new_b):
+        return all_stay
+    return _carry_items(old_layout, new_b, shift_x, shift_z, set()) if kept else plan
+
+
+def _carry_items(old_layout: dict[str, Any], new_b: dict[str, Any], shift_x: float, shift_z: float, stay: set[str]) -> dict[str, Any]:
+    """`carry_items` if of the desks and cabinets that nobody has placed these `stay` and the others find a new place.
 
     Items are stored relative to the room centre. When a single wall is dragged the centre
     shifts, so explicit items (and auto-placed desks carrying explicit tabletop items) are
-    translated by the centre delta to stay exactly where they physically were. Wall-mounted
-    items follow the wall they hang on. Nothing is persisted here.
+    translated by `shift_x` and `shift_z`, the way of the old centre seen from the new one.
+    Wall-mounted items follow the wall they hang on.
     """
-    old_layout = get_room_layout(kernel, room_id, decor_map=decor_map)
-    new_layout = get_room_layout(kernel, room_id, floorplan_override=fp, decor_map=decor_map)
+    room_id = old_layout["bounds"]["room_id"]
     old_b = old_layout["bounds"]
-    new_b = new_layout["bounds"]
-    shift_x = round(float(old_b["center_x"]) - float(new_b["center_x"]), 3)
-    shift_z = round(float(old_b["center_z"]) - float(new_b["center_z"]), 3)
+    shift_x, shift_z = round(shift_x, 3), round(shift_z, 3)
     shifted = abs(shift_x) > 1e-9 or abs(shift_z) > 1e-9
-    new_by_id = {it["id"]: it for it in new_layout["items"]}
 
     pinned_desks: set[str] = set()
     for it in old_layout["items"]:
@@ -875,29 +1110,35 @@ def _plan_room_resize(
                     "z": item["z"],
                     "rot_y": item["rot_y"],
                     "support_id": item.get("support_id") if item["kind"] == "evrak" else None,
+                    **({"kept": True} if item.get("kept") else {}),
                 },
             })
 
     # Floor items first (desks must be resolved before their tabletop items)
+    count = Counter(it["kind"] for it in old_layout["items"])
+    before: list[dict[str, float]] = []  # desks and cabinets, in the order of `get_room_layout`
+    nth: Counter[str] = Counter()
     for old in old_layout["items"]:
         if old.get("surface") != "floor":
             continue
-        it = dict(old)
-        is_desk_pinned = it["kind"] == "masa" and it["id"] in pinned_desks
-        if it.get("explicit_placement") or is_desk_pinned:
-            it["x"] = round(float(old["x"]) + shift_x, 3)
-            it["z"] = round(float(old["z"]) + shift_z, 3)
-            it["_validate"] = True
-            _record(it, force=is_desk_pinned and not old.get("explicit_placement"))
-        elif it["kind"] in ("masa", "dolap"):
-            auto = new_by_id.get(it["id"], old)
-            it["x"], it["z"] = auto["x"], auto["z"]
-            it["_validate"] = False
-        else:
-            it["x"] = round(float(old["x"]) + shift_x, 3)
-            it["z"] = round(float(old["z"]) + shift_z, 3)
-            it["_validate"] = True
+        it = {**old, "x": round(float(old["x"]) + shift_x, 3), "z": round(float(old["z"]) + shift_z, 3), "_validate": True}
+        if it.get("explicit_placement"):
             _record(it)
+        elif it["id"] in pinned_desks:
+            it.pop("kept", None)
+            _record(it, force=True)
+        else:
+            own = _own_spot(new_b, before, count, it["kind"], nth[it["kind"]], it["width"], it["depth"])
+            if it["id"] in stay and math.dist(own, (it["x"], it["z"])) > SAME_PLACE:
+                it["kept"] = True
+                _record(it, force=not old.get("kept"))
+            else:
+                it["x"], it["z"], it["_validate"] = *own, False
+                if it.pop("kept", False):
+                    node_adj.append({"id": it["id"], "kind": it["kind"], "placement": {key: it[key] for key in ("model_id", "material")}})
+        if it["kind"] in ("masa", "dolap"):
+            before.append(item_aabb(it["x"], it["z"], it["width"], it["depth"], it["rot_y"]))
+            nth[it["kind"]] += 1
         if it["kind"] == "masa":
             desk_pos[it["id"]] = (float(old["x"]), float(old["z"]), float(it["x"]), float(it["z"]))
         items.append(it)
@@ -926,13 +1167,13 @@ def _plan_room_resize(
             nhw, nhd = float(new_b["half_w"]), float(new_b["half_d"])
             ox, oz = float(old["x"]), float(old["z"])
             nx, nz = ox + shift_x, oz + shift_z
-            if abs(ox + ohw) <= 0.6:
+            if abs(ox + ohw) <= AT_WALL:
                 nx = -nhw + (ox + ohw)
-            elif abs(ox - ohw) <= 0.6:
+            elif abs(ox - ohw) <= AT_WALL:
                 nx = nhw + (ox - ohw)
-            if abs(oz + ohd) <= 0.6:
+            if abs(oz + ohd) <= AT_WALL:
                 nz = -nhd + (oz + ohd)
-            elif abs(oz - ohd) <= 0.6:
+            elif abs(oz - ohd) <= AT_WALL:
                 nz = nhd + (oz - ohd)
             it["x"], it["z"] = round(nx, 3), round(nz, 3)
             it["_validate"] = True
@@ -950,6 +1191,7 @@ def _plan_room_resize(
     }
 
 
+@_one_step
 def update_building_floorplan(
     kernel: DistraKernel,
     building_id: str,
@@ -961,9 +1203,9 @@ def update_building_floorplan(
     max_z: float,
 ) -> dict[str, Any]:
     """Validate and persist a resized floorplan on a BINA or SARAY node."""
-    if kernel.strict_acl:
-        kernel.require_write_access(actor, building_id)
+    from .construction import require_builder
 
+    require_builder(kernel, actor, building_id)
     check = validate_floorplan_resize(
         kernel,
         building_id,
@@ -976,34 +1218,8 @@ def update_building_floorplan(
         raise SpatialBoundsError(check["reason"])
 
     fp = check["floorplan"]
-    adjustments = check.get("adjustments") or {}
     kernel.update_node_metadata(building_id, {"floorplan": fp}, actor=actor, merge=True)
-    for nadj in adjustments.get("nodes", []):
-        kernel.update_node_metadata(
-            nadj["id"],
-            {"placement": nadj["placement"]},
-            actor=actor,
-            merge=True,
-        )
-    decor_adjs = adjustments.get("decor", [])
-    if decor_adjs:
-        all_decor = load_decor(kernel.root_dir)
-        by_key = {(d["room_id"], d["id"]): d for d in decor_adjs}
-        changed = False
-        for rid, entries in all_decor.items():
-            for entry in entries:
-                key = (rid, str(entry.get("id") or ""))
-                if key in by_key:
-                    upd = by_key[key]
-                    entry["x"] = upd["x"]
-                    entry["y"] = upd["y"]
-                    entry["z"] = upd["z"]
-                    changed = True
-        if changed:
-            _decor_path(kernel.root_dir).write_text(
-                json.dumps(all_decor, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+    save_adjustments(kernel, check["adjustments"], actor=actor)
     with kernel._tx() as conn:  # noqa: SLF001
         kernel._audit(  # noqa: SLF001
             conn,
@@ -1015,15 +1231,75 @@ def update_building_floorplan(
     return fp
 
 
-def _find_decor_item(root_dir: Any, item_id: str) -> tuple[str | None, dict[str, Any] | None]:
-    data = load_decor(root_dir)
-    for rid, entries in data.items():
+@_one_step
+def pull_walls(
+    kernel: DistraKernel, building_id: str, by: Mapping[str, float], *, actor: str, request_id: str | None = None
+) -> dict[str, Any]:
+    """Move the outer walls that are named in `by` (min_x, max_x, min_z, max_z) by so many metres.
+
+    They move from where they stand now, and the others stay: what somebody else has pulled in the meantime is kept.
+    Who has not got an answer sends the request again, with the same `request_id`: then no wall moves a second time.
+    """
+    plan = get_building_floorplan(kernel, building_id)
+    done = (kernel.get_node(building_id).metadata or {}).get("pulls") or []
+    if request_id is not None and request_id in done:
+        return plan
+    plan = update_building_floorplan(
+        kernel, building_id, actor=actor, **{wall: plan[wall] + by.get(wall, 0.0) for wall in ("min_x", "max_x", "min_z", "max_z")})
+    if request_id is not None:
+        kernel.update_node_metadata(building_id, {"pulls": [*done, request_id][-LAST_PULLS:]}, actor=actor)
+    return plan
+
+
+def save_adjustments(kernel: DistraKernel, adjustments: dict[str, list[dict[str, Any]]], *, actor: str) -> None:
+    """Write down the new places from `carry_items`."""
+    for nadj in adjustments["nodes"]:
+        kernel.update_node_metadata(nadj["id"], {"placement": nadj["placement"]}, actor=actor, merge=True)
+    moved = {(d["room_id"], d["id"]): d for d in adjustments["decor"]}
+    if moved:
+        with decor_changes(kernel) as decor:
+            for rid, entries in decor.items():
+                for entry in entries:
+                    if new := moved.get((rid, str(entry.get("id") or ""))):
+                        entry.update(x=new["x"], y=new["y"], z=new["z"])
+
+
+def _find_decor(decor: dict[str, list[dict[str, Any]]], item_id: str) -> tuple[str, dict[str, Any]]:
+    """The room of a piece of decor, and what is known about it."""
+    for room_id, entries in decor.items():
         for entry in entries:
             if entry.get("id") == item_id:
-                return rid, entry
-    return None, None
+                return room_id, entry
+    raise SpatialUnknownError("Bu eşya artık burada değil.")
 
 
+def in_use(kernel: DistraKernel, item_id: str, entries: list[dict[str, Any]]) -> bool:
+    """Does something stand on a piece of decor, or does a task board have cards? entries: all decor of its room."""
+    from .gorev_panosu import kart_sayisi
+
+    return any(entry.get("support_id") == item_id for entry in entries) or kart_sayisi(kernel, [item_id]) > 0
+
+
+@_one_step
+def remove_decor(kernel: DistraKernel, item_id: str, *, actor: str, only_empty: bool = False) -> dict[str, Any]:
+    """Take a piece of decor out of its room, with what stands on it. Desks, cabinets and documents are nodes to delete.
+
+    only_empty: for people who take back that they have placed it; not if somebody uses it already.
+    """
+    keep_doors(kernel, _find_decor(load_decor(kernel.root_dir), item_id)[0])
+    with decor_changes(kernel) as decor:
+        room_id, entry = _find_decor(decor, item_id)
+        if kernel.strict_acl:
+            kernel.require_write_access(actor, room_id)
+        if only_empty and in_use(kernel, item_id, decor[room_id]):
+            raise SpatialLayoutError(f"“{entry.get('label') or item_id}” artık boş değil.")
+        decor[room_id] = [other for other in decor[room_id] if other is not entry and other.get("support_id") != item_id]
+        with kernel._tx() as conn:  # noqa: SLF001
+            kernel._audit(conn, actor, "layout_remove_item", room_id, f"decor={entry.get('model_id')} id={item_id}")  # noqa: SLF001
+    return {**entry, "kind": "decor", "room_id": room_id}
+
+
+@_one_step
 def move_item(
     kernel: DistraKernel,
     *,
@@ -1036,64 +1312,77 @@ def move_item(
     rot_y: float = 0.0,
     support_id: str | None = None,
     auto_support: bool = False,
+    name: str | None = None,
+    laid_out: bool = False,
     actor: str = "egemen",
 ) -> dict[str, Any]:
-    """Move, rotate, or re-room an item while preserving ID/contents and enforcing placement rules."""
-    if kernel.strict_acl:
-        kernel.require_write_access(actor, target_room_id)
-        if item_kind in ("masa", "dolap", "evrak"):
-            kernel.require_write_access(actor, item_id)
+    """Move, rotate, or re-room an item while preserving ID/contents and enforcing placement rules.
+
+    What somebody has put on a table goes with it and keeps its place there.
+
+    `name` and `laid_out` take a move back: the name that a desk or cabinet had before it came into a room where it was
+    taken, and that nobody had chosen the place of this desk, cabinet or document: the city finds it by itself again.
+    """
+    if item_kind not in ("masa", "dolap", "evrak", "decor"):
+        raise SpatialLayoutError(f"Desteklenmeyen eşya türü: {item_kind}")
+    _check_rights(kernel, actor, item_kind, item_id, target_room_id)
 
     src_room_id: str | None = None
-    src_decor: dict[str, Any] | None = None
     existing_model: str | None = None
     existing_material: str | None = None
-    old_placement: dict[str, Any] | None = None
 
     if item_kind in ("masa", "dolap", "evrak"):
         node = kernel.get_node(item_id)
         old_pl = (node.metadata or {}).get("placement")
         if isinstance(old_pl, dict):
-            old_placement = dict(old_pl)
             existing_model = old_pl.get("model_id")
             existing_material = old_pl.get("material")
         if item_kind in ("masa", "dolap"):
             src_room_id = node.parent_id
-    elif item_kind == "decor":
-        src_room_id, src_decor = _find_decor_item(kernel.root_dir, item_id)
-        if src_decor is None:
-            raise SpatialLayoutError(f"Taşınacak eşya bulunamadı: {item_id}")
-        existing_model = str(src_decor.get("model_id") or src_decor.get("type") or "bitki")
-        existing_material = src_decor.get("material")
     else:
-        raise SpatialLayoutError(f"Desteklenmeyen eşya türü: {item_kind}")
+        src_room_id, entry = _find_decor(load_decor(kernel.root_dir), item_id)
+        existing_model = str(entry.get("model_id") or entry.get("type") or "bitki")
 
-    validated = validate_item_placement(
-        kernel,
-        item_kind=item_kind,
-        target_room_id=target_room_id,
-        x=x,
-        y=y,
-        z=z,
-        rot_y=rot_y,
-        model_id=existing_model,
-        item_id=item_id,
-        support_id=support_id,
-        auto_support=auto_support,
-    )
+    if item_kind == "evrak":
+        if laid_out and support_id:
+            desk = kernel.get_node(support_id)
+            if desk.parent_id != target_room_id or desk.node_type != NodeType.MASA:
+                raise SpatialUnknownError("Bu masa artık burada değil.")
+            _check_name(kernel, node, support_id)
+            if node.parent_id != support_id:
+                kernel.move_node(item_id, support_id)
+            return _forget_place(kernel, item_id, actor) | {"kind": "evrak", "room_id": target_room_id}
+    else:
+        keep_doors(kernel, str(src_room_id))
+
+    def check() -> dict[str, Any]:
+        return validate_item_placement(
+            kernel,
+            item_kind=item_kind,
+            target_room_id=target_room_id,
+            x=x,
+            y=y,
+            z=z,
+            rot_y=rot_y,
+            model_id=existing_model,
+            item_id=item_id,
+            support_id=support_id,
+            auto_support=auto_support,
+        )
+
+    before = get_room_layout(kernel, src_room_id)["items"] if src_room_id else []
+    # The desks that nobody has placed make room again for one that comes back: only then can be seen whether its place is free.
+    comes_back = name is not None and item_kind in ("masa", "dolap")
+    validated = {"surface": "floor", "x": round(x, 3), "y": 0.0, "z": round(z, 3), "rot_y": rot_y % 360.0} if comes_back else check()
 
     if item_kind in ("masa", "dolap"):
-        node = kernel.get_node(item_id)
-        # Compute old coordinates if this item has tabletop evraks with explicit placement
-        dx_shift = 0.0
-        dz_shift = 0.0
-        if src_room_id == target_room_id and old_placement and "x" in old_placement and "z" in old_placement:
-            dx_shift = validated["x"] - float(old_placement["x"])
-            dz_shift = validated["z"] - float(old_placement["z"])
-
-        if node.parent_id != target_room_id:
-            kernel.move_node(item_id, target_room_id)
         spec = resolve_geometry_spec(item_kind, existing_model)
+        stood = {target_room_id: get_room_layout(kernel, target_room_id)["items"], str(src_room_id): before}
+        if node.parent_id != target_room_id:
+            called = name or node.name
+            if kernel.get_child_by_name(target_room_id, called, node.node_type):
+                called = _unique_child_name(kernel, target_room_id, node.node_type, spec["model_id"] if node.name == "main" else node.name)
+            kernel.move_node(item_id, target_room_id, name=called)
         placement = {
             "model_id": existing_model or spec["model_id"],
             "material": existing_material or spec["default_material"],
@@ -1105,30 +1394,10 @@ def move_item(
             "support_id": None,
         }
         kernel.update_node_metadata(item_id, {"placement": placement}, actor=actor, merge=True)
-
-        # Keep tabletop evraks seated atop their desk when desk moves or rotates
-        if item_kind == "masa":
-            for child_ev in kernel.list_children(item_id, NodeType.EVRAK):
-                cpl = (child_ev.metadata or {}).get("placement")
-                if isinstance(cpl, dict) and "x" in cpl and "z" in cpl:
-                    if src_room_id != target_room_id:
-                        updated_cpl = {
-                            **cpl,
-                            "x": validated["x"],
-                            "y": validated["height"],
-                            "z": validated["z"],
-                            "support_id": item_id,
-                        }
-                    else:
-                        updated_cpl = {
-                            **cpl,
-                            "x": round(float(cpl["x"]) + dx_shift, 3),
-                            "y": validated["height"],
-                            "z": round(float(cpl["z"]) + dz_shift, 3),
-                            "support_id": item_id,
-                        }
-                    kernel.update_node_metadata(child_ev.id, {"placement": updated_cpl}, actor=actor, merge=True)
-
+        find_places(kernel, stood)
+        if comes_back:
+            validated = check()
+        loaded = _take_along(kernel, before, item_id, validated, target_room_id, actor)
         with kernel._tx() as conn:  # noqa: SLF001
             kernel._audit(  # noqa: SLF001
                 conn,
@@ -1137,12 +1406,15 @@ def move_item(
                 item_id,
                 f"kind={item_kind} room={target_room_id} x={validated['x']} z={validated['z']}",
             )
+        if laid_out and not loaded:  # else the desk has to stay with what lies on it, see `_keep_place`
+            placement = hand_back(kernel, target_room_id, item_id, actor=actor)
         return {**placement, "id": item_id, "kind": item_kind, "room_id": target_room_id}
 
     if item_kind == "evrak":
         target_support = validated["support_id"]
         assert target_support is not None
         node = kernel.get_node(item_id)
+        _keep_place(kernel, target_room_id, target_support, actor)
         if node.parent_id != target_support:
             kernel.move_node(item_id, target_support)
         spec = resolve_geometry_spec("evrak", existing_model)
@@ -1167,32 +1439,110 @@ def move_item(
             )
         return {**placement, "id": item_id, "kind": "evrak", "room_id": target_room_id}
 
-    # Decor move in room_decor.json
-    assert src_decor is not None and src_room_id is not None
-    all_decor = load_decor(kernel.root_dir)
-    src_list = [d for d in all_decor.get(src_room_id, []) if d.get("id") != item_id]
-    all_decor[src_room_id] = src_list
-    updated_entry = {
-        **src_decor,
-        "id": item_id,
-        "x": validated["x"],
-        "y": validated["y"],
-        "z": validated["z"],
-        "rot_y": validated["rot_y"],
-        "surface": validated["surface"],
-        "support_id": validated["support_id"],
-    }
-    all_decor.setdefault(target_room_id, []).append(updated_entry)
-    _decor_path(kernel.root_dir).write_text(json.dumps(all_decor, ensure_ascii=False, indent=2), encoding="utf-8")
-    with kernel._tx() as conn:  # noqa: SLF001
-        kernel._audit(  # noqa: SLF001
-            conn,
-            actor,
-            "layout_move_item",
-            None,
-            f"kind=decor id={item_id} room={target_room_id} x={validated['x']} z={validated['z']}",
-        )
-    return {**updated_entry, "kind": "decor", "room_id": target_room_id}
+    _keep_place(kernel, target_room_id, validated["support_id"], actor)
+    with decor_changes(kernel) as decor:
+        entry = _move_decor(decor, item_id, target_room_id, {key: validated[key] for key in ("x", "y", "z", "rot_y", "surface", "support_id")})
+        with kernel._tx() as conn:  # noqa: SLF001
+            kernel._audit(  # noqa: SLF001
+                conn,
+                actor,
+                "layout_move_item",
+                None,
+                f"kind=decor id={item_id} room={target_room_id} x={validated['x']} z={validated['z']}",
+            )
+    _take_along(kernel, before, item_id, validated, target_room_id, actor)
+    return {**entry, "kind": "decor", "room_id": target_room_id}
+
+
+def _move_decor(decor: dict[str, list[dict[str, Any]]], item_id: str, to_room: str, place: dict[str, Any]) -> dict[str, Any]:
+    room_id, entry = _find_decor(decor, item_id)
+    if room_id != to_room:
+        decor[room_id].remove(entry)
+        decor.setdefault(to_room, []).append(entry)
+    entry.update(place)
+    return entry
+
+
+def load_of(items: list[dict[str, Any]], table_id: str) -> list[dict[str, Any]]:
+    """What somebody has put on a table. Papers that nobody has touched are laid out anew by the city."""
+    return [it for it in items if it["support_id"] == table_id and it["explicit_placement"]]
+
+
+def _take_along(kernel: DistraKernel, before: list[dict[str, Any]], table_id: str, now: dict[str, Any], to_room: str, actor: str) -> bool:
+    """After a table has gone to a new place: its load keeps the place that it has on the table. True if there is one.
+
+    before: the things that stood in its room until then.
+    """
+    load = load_of(before, table_id)
+    if load:
+        was = next(it for it in before if it["id"] == table_id)
+        with decor_changes(kernel) as decor:
+            for it in load:
+                x, z = _to_room(now, *_from_table(was, it["x"], it["z"]))
+                place = {"x": x, "y": now["height"], "z": z, "rot_y": round(it["rot_y"] + now["rot_y"] - was["rot_y"], 2) % 360.0}
+                if it["kind"] == "decor":
+                    _move_decor(decor, it["id"], to_room, place)
+                else:
+                    placement = (kernel.get_node(it["id"]).metadata or {})["placement"]
+                    kernel.update_node_metadata(it["id"], {"placement": {**placement, **place}}, actor=actor, merge=True)
+    return bool(load)
+
+
+@_one_step
+def rehouse(kernel: DistraKernel, item_id: str, room_id: str, *, actor: str) -> Node:
+    """A desk or cabinet comes into another room, where the city finds its place. What somebody has put on it goes with it."""
+    node = kernel.get_node(item_id)
+    stood = {room: get_room_layout(kernel, room)["items"] for room in (str(node.parent_id), room_id)}
+    moved = kernel.move_node(node.id, room_id)
+    _forget_place(kernel, node.id, actor)
+    find_places(kernel, stood)
+    if _take_along(kernel, stood[str(node.parent_id)], node.id, _in_room(kernel, room_id, node.id), room_id, actor):
+        _keep_place(kernel, room_id, node.id, actor)
+    return moved
+
+
+def find_places(kernel: DistraKernel, stood: dict[str, list[dict[str, Any]]]) -> None:
+    """After a desk or cabinet has come into a room or left it: the others that nobody has placed find a new place, or stay as
+    in `carry_items`. stood: the things of these rooms before.
+
+    The city does that: whoever carries a desk of their own away needs no right to the others.
+    """
+    for room_id, items in stood.items():
+        now = get_room_layout(kernel, room_id)
+        was = {it["id"]: {key: it[key] for key in ("x", "z", "rot_y")} for it in items if it["surface"] == "floor" and not it["explicit_placement"]}
+        before = [it if it["explicit_placement"] else {**it, **was.get(it["id"], {})} for it in now["items"]]
+        for it in carry_items({**now, "items": before}, now["bounds"], 0.0)["node_adjustments"]:
+            kernel.update_node_metadata(it["id"], {"placement": it["placement"]})
+
+
+def _forget_place(kernel: DistraKernel, item_id: str, actor: str) -> dict[str, Any]:
+    """Nobody has chosen the place of a desk, cabinet or document any more: the city finds one by itself."""
+    placement = (kernel.get_node(item_id).metadata or {}).get("placement") or {}
+    placement = {key: placement[key] for key in ("model_id", "material") if placement.get(key)}
+    kernel.update_node_metadata(item_id, {"placement": placement}, actor=actor, merge=True)
+    return {**placement, "id": item_id}
+
+
+def hand_back(kernel: DistraKernel, room_id: str, item_id: str, *, actor: str) -> dict[str, Any]:
+    """Nobody has chosen where this desk or cabinet stands: the city finds the place, or keeps it here if that is another one by now."""
+    here = _in_room(kernel, room_id, item_id)
+    placement = _forget_place(kernel, item_id, actor)
+    own = _in_room(kernel, room_id, item_id)
+    if here["rot_y"] != own["rot_y"] or math.dist((here["x"], here["z"]), (own["x"], own["z"])) > SAME_PLACE:
+        placement = {**{key: here[key] for key in PLACEMENT}, "kept": True}
+        kernel.update_node_metadata(item_id, {"placement": placement}, actor=actor)
+    return placement
+
+
+def _in_room(kernel: DistraKernel, room_id: str, item_id: str) -> dict[str, Any]:
+    return next(it for it in get_room_layout(kernel, room_id)["items"] if it["id"] == item_id)
+
+
+def _keep_place(kernel: DistraKernel, room_id: str, desk_id: str | None, actor: str) -> None:
+    """Desks that nobody has moved make room for new ones. One on which something got its own place stays where it is."""
+    desk = next((m for m in get_room_layout(kernel, room_id)["masas"] if m["id"] == desk_id), None)
+    if desk is not None and not desk["explicit_placement"]:
+        kernel.update_node_metadata(desk["id"], {"placement": {key: desk[key] for key in PLACEMENT}}, actor=actor, merge=True)
 
 
 def _unique_child_name(kernel: DistraKernel, parent_id: str, node_type: NodeType, base_name: str) -> str:
@@ -1205,6 +1555,7 @@ def _unique_child_name(kernel: DistraKernel, parent_id: str, node_type: NodeType
     return f"{clean}-{idx}"
 
 
+@_one_step
 def place_catalog_item(
     kernel: DistraKernel,
     *,
@@ -1251,6 +1602,7 @@ def place_catalog_item(
     if spec["node_type"] in ("masa", "dolap") and create_node:
         nt = NodeType(spec["node_type"])
         node_name = _unique_child_name(kernel, room_id, nt, name or model_id)
+        stood = {room_id: get_room_layout(kernel, room_id)["items"]}
         node = kernel.create_node(nt, node_name, owner=actor, parent_id=room_id)
         placement = {
             "model_id": model_id,
@@ -1263,6 +1615,7 @@ def place_catalog_item(
             "support_id": None,
         }
         kernel.update_node_metadata(node.id, {"placement": placement}, actor=actor, merge=True)
+        find_places(kernel, stood)
         with kernel._tx() as conn:  # noqa: SLF001
             kernel._audit(conn, actor, "layout_place_item", node.id, f"model={model_id} material={chosen_material}")  # noqa: SLF001
         return {
@@ -1276,8 +1629,9 @@ def place_catalog_item(
             "height": spec["height"],
         }
 
+    _keep_place(kernel, room_id, validated["support_id"], actor)
     items = add_room_decor(
-        kernel.root_dir,
+        kernel,
         room_id,
         model_id,
         x=validated["x"],
@@ -1301,6 +1655,7 @@ def place_catalog_item(
     }
 
 
+@_one_step
 def update_item_style(
     kernel: DistraKernel,
     *,
@@ -1342,6 +1697,7 @@ def update_item_style(
 
         new_material = material or cur["material"] or spec["default_material"]
         if model_id is not None:
+            keep_doors(kernel, target_room_id)
             validate_item_placement(
                 kernel,
                 item_kind=item_kind,
@@ -1366,13 +1722,12 @@ def update_item_style(
             "support_id": cur.get("support_id"),
         }
         kernel.update_node_metadata(item_id, {"placement": placement}, actor=actor, merge=True)
+        if not cur["explicit_placement"]:  # another colour does not mean that somebody has chosen the place
+            hand_back(kernel, target_room_id, item_id, actor=actor)
         return {**placement, "id": item_id, "kind": item_kind, "room_id": target_room_id}
 
     if item_kind == "decor":
-        src_room_id, entry = _find_decor_item(kernel.root_dir, item_id)
-        if src_room_id is None or entry is None:
-            raise SpatialLayoutError(f"Eşya bulunamadı: {item_id}")
-        target_room_id = room_id or src_room_id
+        target_room_id, entry = _find_decor(load_decor(kernel.root_dir), item_id)
         if kernel.strict_acl:
             kernel.require_write_access(actor, target_room_id)
 
@@ -1382,6 +1737,7 @@ def update_item_style(
         new_material = material or entry.get("material") or spec["default_material"]
 
         if model_id is not None:
+            keep_doors(kernel, target_room_id)
             validate_item_placement(
                 kernel,
                 item_kind="decor",
@@ -1395,15 +1751,10 @@ def update_item_style(
                 support_id=entry.get("support_id"),
             )
 
-        all_decor = load_decor(kernel.root_dir)
-        for it in all_decor.get(src_room_id, []):
-            if it.get("id") == item_id:
-                it["model_id"] = new_model
-                it["type"] = new_model
-                it["label"] = spec.get("label", it.get("label", new_model))
-                it["material"] = new_material
-                break
-        _decor_path(kernel.root_dir).write_text(json.dumps(all_decor, ensure_ascii=False, indent=2), encoding="utf-8")
+        with decor_changes(kernel) as decor:
+            _, entry = _find_decor(decor, item_id)
+            entry.update(model_id=new_model, type=new_model, label=spec.get("label", entry.get("label", new_model)),
+                         material=new_material)
         return {
             "id": item_id,
             "kind": "decor",
@@ -1415,13 +1766,18 @@ def update_item_style(
     raise SpatialLayoutError(f"Desteklenmeyen eşya türü: {item_kind}")
 
 
+def presence_row(session: Session) -> dict[str, Any]:
+    """Somebody in the lists of who is in which room."""
+    return {"actor": session.actor, "actor_kind": session.actor_kind, "masa_id": session.masa_id}
+
+
 def build_presence(kernel: DistraKernel, *, actor: str | None = None) -> dict[str, list[dict[str, Any]]]:
     """Live people per room id, in the same shape as ``build_world_map`` room ``agents``."""
     out: dict[str, list[dict[str, Any]]] = {}
     for room_id, sessions in kernel.list_live_presence().items():
         if actor and kernel.strict_acl and not kernel.can_read(actor, room_id):
             continue
-        out[room_id] = [{"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id} for s in sessions]
+        out[room_id] = [presence_row(s) for s in sessions]
     return out
 
 
@@ -1451,79 +1807,122 @@ def paper_model_id(meta: dict[str, Any]) -> str | None:
     return None
 
 
-def build_world_map(
-    kernel: DistraKernel,
-    *,
-    actor: str | None = None,
-) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
-    """Build architectural Land -> Building -> Floor -> Room map for 2D & 3D views."""
-    countries = kernel.list_children(None, NodeType.ULKE)
-    if not countries:
-        return None, []
-    ulke = countries[0]
-    arazis = kernel.list_children(ulke.id, NodeType.ARAZI)
-    if not arazis:
-        return {"ulke": ulke.name, "arazi": "-", "beylik": "-"}, []
+def build_world_map(kernel: DistraKernel, *, actor: str | None = None) -> dict[str, Any]:
+    """The city for the 2D and 3D views: `sovereignty`, `world_map` (its buildings, floors and rooms) and `terrain`.
 
-    decor_map = load_decor(kernel.root_dir)
-    live_presence = kernel.list_live_presence()
-    sov: dict[str, str] | None = None
+    What `actor` may not see takes its place: all others stand where they stand for everybody. In a house that is open one
+    meets a wall there (`closed` of a floor), and of a house that is closed one sees the outside (`closed` of the terrain).
+    """
+    country = kernel.home_country()
+    if country is None:
+        return {"sovereignty": None, "world_map": [], "terrain": None}
+
+    sovereignty = {"ulke": country.name, "arazi": "-", "beylik": "-"}
     buildings: list[dict[str, Any]] = []
-    for li, arazi in enumerate(arazis):
-        beyliks = kernel.list_children(arazi.id, NodeType.BEYLIK)
-        if not beyliks:
-            if sov is None:
-                sov = {"ulke": ulke.name, "arazi": arazi.name, "beylik": "-"}
-            continue
+    for li, land in enumerate(kernel.list_children(country.id, NodeType.ARAZI)):
+        beyliks = kernel.list_children(land.id, NodeType.BEYLIK)
+        if li == 0:
+            sovereignty = {"ulke": country.name, "arazi": land.name, "beylik": beyliks[0].name if beyliks else "-"}
         for beylik in beyliks:
-            if sov is None:
-                sov = {"ulke": ulke.name, "arazi": arazi.name, "beylik": beylik.name}
             for b in kernel.list_children(beylik.id):
-                if b.node_type not in (NodeType.SARAY, NodeType.BINA):
-                    continue
-                if actor and kernel.strict_acl and not kernel.can_read(actor, b.id):
-                    continue
-                floors: list[dict[str, Any]] = []
-                for f in kernel.list_children(b.id, NodeType.KAT):
-                    rooms: list[dict[str, Any]] = []
-                    for r in kernel.list_children(f.id, NodeType.ODA):
-                        if actor and kernel.strict_acl and not kernel.can_read(actor, r.id):
-                            continue
-                        room_layout = get_room_layout(kernel, r.id, decor_map=decor_map)
-                        masas = [{"id": m["id"], "name": m["name"], **m} for m in room_layout["masas"]]
-                        dolaps = [{"id": d["id"], "name": d["name"], **d} for d in room_layout["dolaps"]]
-                        agents = [
-                            {"actor": s.actor, "actor_kind": s.actor_kind, "masa_id": s.masa_id}
-                            for s in live_presence.get(r.id, [])
-                        ]
-                        rooms.append(
-                            {
-                                "id": r.id,
-                                "name": r.name,
-                                "main_masa_id": masas[0]["id"] if masas else None,
-                                "masas": masas,
-                                "dolaps": dolaps,
-                                "evraks": room_layout["evraks"],
-                                "bounds": room_layout["bounds"],
-                                "agents": agents,
-                                "decor": room_layout["decor"],
-                            }
-                        )
-                    floors.append({"id": f.id, "name": f.name, "rooms": rooms})
-                buildings.append(
-                    {
+                if b.node_type in (NodeType.SARAY, NodeType.BINA):
+                    venue = ((b.metadata or {}).get("public_profile") or {}).get("kind")
+                    buildings.append({
                         "id": b.id,
                         "name": b.name,
                         "node_type": b.node_type.value,
-                        "arazi_id": arazi.id,
-                        "arazi_name": arazi.name,
+                        "venue": venue,
+                        "style": _style(b, venue),
+                        "look": crc32(b.id.encode()),  # its colours follow from this number
+                        "arazi_id": land.id,
+                        "arazi_name": land.name,
+                        "beylik_id": beylik.id,
                         "beylik_name": beylik.name,
                         "land_index": li,
                         "floorplan": get_building_floorplan(kernel, b.id),
-                        "floors": floors,
-                    }
-                )
-    if sov is None:
-        sov = {"ulke": ulke.name, "arazi": arazis[0].name, "beylik": "-"}
-    return sov, buildings
+                        "floors": kernel.list_children(b.id, NodeType.KAT),
+                    })
+    age = kernel.creation_order(NodeType.SARAY, NodeType.BINA)
+    buildings.sort(key=lambda b: (b["land_index"], age[b["id"]]))
+    terrain = place_buildings(buildings)
 
+    def visible(node_id: str) -> bool:
+        return not actor or not kernel.strict_acl or kernel.can_read(actor, node_id)
+
+    decor_map = load_decor(kernel.root_dir)
+    people = build_presence(kernel)
+    houses: list[dict[str, Any]] = []
+    closed: list[dict[str, Any]] = []
+    for index, building in enumerate(buildings):
+        inside = visible if visible(building["id"]) else lambda _node_id: False
+        door = street_door(kernel, building["id"])
+        building["street_door"] = door if door["room"] is None or inside(door["room"]) else {"x": door["x"]}
+        building["floors"] = [_map_floor(kernel, floor, decor_map, people, inside) for floor in building["floors"]]
+        if inside is visible:
+            houses.append(building)
+        else:
+            closed.append({"index": index, **_from_outside(building)})
+    return {"sovereignty": sovereignty, "world_map": houses, "terrain": terrain | ({"closed": closed} if closed else {})}
+
+
+def _style(building: Node, venue: str | None) -> str:
+    """How a house looks from the street: like what it is for, or else like what its name says."""
+    if building.node_type == NodeType.SARAY:
+        return "saray"
+    if venue in ("cafe", "library"):
+        return "kafe" if venue == "cafe" else "kutuphane"
+    name = building.name.lower()
+    return "kutuphane" if re.search("k[uü]t[uü]phane", name) else "kafe" if re.search("kafe|cafe|kahve", name) else "bina"
+
+
+def _from_outside(building: dict[str, Any]) -> dict[str, Any]:
+    """What everybody in the street sees of a house: no names, no ids and nothing of what is inside."""
+    return {key: building[key] for key in ("node_type", "venue", "style", "look", "land_index", "site", "floorplan")} | {
+        "street_door": {"x": building["street_door"]["x"]},
+        "floors": [{"closed": floor.get("closed", [])} for floor in building["floors"]],
+    }
+
+
+def _map_floor(
+    kernel: DistraKernel, floor: Node, decor_map: dict[str, Any], people: dict[str, Any], visible: Callable[[str], bool]
+) -> dict[str, Any]:
+    """A floor with its rooms and the doors between them: `door` is the one in the left wall of a room.
+
+    Of a room that one may not see it only tells from where to where it goes and, if the room to the left is open, the
+    door between the two (`closed`): there one meets a wall with a locked door.
+    """
+    rooms: list[dict[str, Any]] = []
+    closed: list[list[float]] = []
+    left: dict[str, Any] | None = None
+    left_open = False
+    for room in kernel.list_children(floor.id, NodeType.ODA):
+        layout = get_room_layout(kernel, room.id, decor_map=decor_map)
+        is_open = visible(room.id)
+        door = None
+        if left is not None and (is_open or left_open):
+            door = door_between(left, layout, (room.metadata or {}).get("door"))[0]
+        if is_open:
+            rooms.append(_map_room(room, layout, people))
+            if door is not None:
+                rooms[-1]["door"] = door
+        else:
+            bounds = layout["bounds"]
+            closed.append([round(bounds["center_x"] + side * bounds["half_w"], 3) for side in (-1, 1)])
+            if door is not None:
+                closed[-1].append(door)
+        left, left_open = layout, is_open
+    return {"id": floor.id, "name": floor.name, "rooms": rooms, **({"closed": closed} if closed else {})}
+
+
+def _map_room(room: Node, layout: dict[str, Any], people: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": room.id,
+        "name": room.name,
+        "main_masa_id": layout["masas"][0]["id"] if layout["masas"] else None,
+        "masas": layout["masas"],
+        "dolaps": layout["dolaps"],
+        "evraks": layout["evraks"],
+        "bounds": layout["bounds"],
+        "agents": people.get(room.id, []),
+        "decor": layout["decor"],
+    }

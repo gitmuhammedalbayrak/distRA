@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "distra"
-version = "1.3.1"
+version = "1.4.0"
 description = "Spatial, non-recursive OS kernel, filesystem interface, and MCP server for humans and AI agents."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -32,7 +32,7 @@ distra-mcp = "distra.mcp_server:main"
 include = ["distra*"]
 
 [tool.setuptools.package-data]
-distra = ["three.min.js", "web/*.html", "web/*.css", "web/js/*.js", "web/js/world3d/*.js"]
+distra = ["three.min.js", "web/*.html", "web/*.css", "web/js/**/*", "web/assets/**/*"]
 
 [tool.ruff]
 target-version = "py311"
@@ -56,7 +56,11 @@ files = ["distra/kernel.py", "distra/network.py", "distra/travel.py", "distra/pa
          "distra/resmi", "distra/muhasebe.py", "distra/gorev_panosu.py", "distra/connections.py",
          "distra/directory.py", "distra/history.py", "distra/operations.py", "distra/reports.py",
          "distra/search.py", "distra/snapshots.py", "distra/staff_tasks.py",
-         "distra/apps.py", "distra/registry.py", "distra/records.py", "distra/sync.py", "distra/timeline.py"]
+         "distra/apps.py", "distra/registry.py", "distra/records.py", "distra/sync.py", "distra/timeline.py",
+         "distra/realtime.py", "distra/realtime_api.py", "distra/realtime_bus.py", "distra/realtime_stream.py",
+         "distra/agent_talk.py", "distra/crew.py", "distra/gui_routes/_changes.py", "distra/gui_routes/realtime.py",
+         "distra/visit_link.py", "distra/visitors.py", "distra/gui_common.py", "distra/building_sites.py",
+         "distra/construction.py", "distra/doors.py", "distra/furnishing.py"]
 follow_imports = "silent"
 ignore_missing_imports = true
 warn_unused_ignores = true

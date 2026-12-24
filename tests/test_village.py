@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from distra.gui import _build_world_map
 from distra.kernel import DistraKernel
+from distra.spatial_layout import build_world_map
 from distra.village import (
     add_room_decor,
     collect_recent_agent_outputs,
@@ -32,7 +32,7 @@ class TestVillageAndProviders(unittest.TestCase):
         self.assertTrue(res["created"])
         self.assertEqual(res["lands"], ["ar-ge-koyu", "uretim-vadisi"])
 
-        _, world_map = _build_world_map(self.kernel)
+        world_map = build_world_map(self.kernel)["world_map"]
         all_agents = [
             ag["actor"]
             for b in world_map
@@ -48,7 +48,7 @@ class TestVillageAndProviders(unittest.TestCase):
         self.assertIn("ajan-robotik", owners)
         self.assertIn("ajan-prototip", owners)
 
-        decor = add_room_decor(self.kernel.root_dir, "room-1", "tablo-manzara", x=0.0, y=2.1, z=-3.9)
+        decor = add_room_decor(self.kernel, "room-1", "tablo-manzara", x=0.0, y=2.1, z=-3.9)
         self.assertEqual(len(decor), 1)
         self.assertEqual(load_decor(self.kernel.root_dir)["room-1"][0]["type"], "tablo-manzara")
 

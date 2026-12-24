@@ -8,14 +8,14 @@ electronic signature; institution numbers are distRA unit ids, never real DETSİ
 from __future__ import annotations
 
 import json
-import os
 import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from ..kernel import DistraKernel
-from ..paper import PaperValidationError
+from ..paper import PaperValidationError, one_change
+from ..records import write_json
 
 RESMI_KIND = "resmi_yazi"
 SETTINGS_FILE = "resmi_kurum.json"
@@ -123,6 +123,7 @@ def load_settings(kernel: DistraKernel) -> dict[str, Any]:
     return data
 
 
+@one_change
 def save_settings(kernel: DistraKernel, changes: dict[str, Any]) -> dict[str, Any]:
     data = load_settings(kernel)
     unknown = set(changes) - set(default_settings())
@@ -134,10 +135,7 @@ def save_settings(kernel: DistraKernel, changes: dict[str, Any]) -> dict[str, An
     for code in data["dosya_plani"]:
         if not re.fullmatch(r"\d{3}(\.\d{2}){0,3}", code):
             raise PaperValidationError(f"Dosya planı kodu '{code}' 903.07.02 biçiminde olmalıdır.")
-    path = _settings_path(kernel)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    write_json(_settings_path(kernel), data)
     return data
 
 

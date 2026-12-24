@@ -1,18 +1,38 @@
-"""Spatial records and SQLite row adapters, re-exported by the kernel."""
+"""Spatial records and their form in SQLite, re-exported by the kernel, and the JSON files next to it."""
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
+import math
+import os
+import secrets
 import sqlite3
+import time
+import uuid
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, TypeVar
 
 from .ontology import NodeType, Role
+
+T = TypeVar("T")
+LOGGER = logging.getLogger("distra.records")
 
 
 class KernelError(RuntimeError):
     """Raised when a kernel-level invariant or lookup fails."""
+
+
+class UnknownNodeError(KernelError):
+    """Raised for the id of a node that does not exist, or that somebody has removed in the meantime."""
+
+    def __init__(self, node_id: str, what: str = "Düğüm") -> None:
+        super().__init__(f"{what} bulunamadı: {node_id}")
+        self.node_id = node_id
 
 
 class PermissionDeniedError(KernelError):
@@ -169,6 +189,15 @@ def _now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def seconds_since(stamp: str, now: datetime | None = None) -> float:
+    """How long ago a time from the database was; endless if it cannot be read."""
+    try:
+        at = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return math.inf
+    return ((now or datetime.now(UTC)) - (at if at.tzinfo else at.replace(tzinfo=UTC))).total_seconds()
+
+
 def _row_to_node(row: sqlite3.Row) -> Node:
     return Node(
         id=row["id"],
@@ -192,3 +221,64 @@ def _row_to_session(row: sqlite3.Row) -> Session:
         joined_at=row["joined_at"],
         last_seen=row["last_seen"],
     )
+
+
+@contextlib.contextmanager
+def _draft(path: Path, text: str) -> Iterator[Path]:
+    """A new file next to `path` that nobody else writes to; what is left of it at the end is thrown away."""
+    draft = path.with_name(f"{path.name}.{uuid.uuid4().hex[:12]}.tmp")
+    try:
+        draft.write_text(text, encoding="utf-8", newline="\n")
+        yield draft
+    finally:
+        remove_file(draft)
+
+
+def patiently(step: Callable[[], T]) -> T:
+    """On Windows a file cannot be replaced while somebody reads it, nor be opened at the moment at which that happens."""
+    for _ in range(200 if os.name == "nt" else 0):
+        try:
+            return step()
+        except PermissionError:
+            time.sleep(0.01)
+    return step()
+
+
+def read_text(path: Path) -> str:
+    """What is in a file that somebody may be replacing at this moment; nothing if there is no such file."""
+    try:
+        return patiently(lambda: path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+
+
+def write_text(path: Path, text: str) -> None:
+    """Put the new file in place in one step, so that nobody ever reads half of it."""
+    with _draft(path, text) as draft:
+        patiently(lambda: os.replace(draft, path))
+
+
+def remove_file(path: Path) -> None:
+    """For what nobody needs any more: if it cannot be removed, the log tells whoever looks after the city."""
+    try:
+        patiently(lambda: path.unlink(missing_ok=True))
+    except OSError:
+        LOGGER.warning("Could not remove %s", path, exc_info=True)
+
+
+def write_json(path: Path, data: Any) -> None:
+    write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def world_secret(path: Path) -> str:
+    """The secret in this file, 64 hex digits. The first who needs it makes it; if two do at once, both get the same one."""
+    if not read_text(path).strip():
+        with _draft(path, secrets.token_hex(32)) as draft:
+            with contextlib.suppress(OSError):
+                draft.chmod(0o600)
+            try:
+                os.link(draft, path)  # does not touch what another program has put there in the meantime
+            except OSError:
+                if not read_text(path).strip():  # a file that stayed empty on a full disk, or a file system without links
+                    patiently(lambda: os.replace(draft, path))
+    return read_text(path).strip()

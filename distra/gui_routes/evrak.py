@@ -57,12 +57,7 @@ def _get_json(self: Any, fn: Any) -> None:
 def _send_file(self: Any, body: bytes, ctype: str, name: str, ext: str) -> None:
     stem = name.rsplit(".", 1)[0] if "." in name else name
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-") or "belge"
-    self.send_response(200)
-    self.send_header("Content-Type", ctype)
-    self.send_header("Content-Disposition", f'attachment; filename="{safe}.{ext}"')
-    self.send_header("Content-Length", str(len(body)))
-    self.end_headers()
-    self.wfile.write(body)
+    self._send_body(200, body, ctype, ("Content-Disposition", f'attachment; filename="{safe}.{ext}"'))
 
 
 # --- leaves ---------------------------------------------------------------------
@@ -74,9 +69,10 @@ def get_leaf_list(self: Any, ctx: RouteContext) -> None:
 
 def post_leaf_create(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = leaves.create_leaf(ctx.kernel, d["parent_id"], d["name"], owner=_actor(d), ruling=d.get("ruling", "lined"),
-                                   paper_size=d.get("paper_size", "A4"), margin=d.get("margin", "standard"),
-                                   title=d.get("title", ""), content=d.get("content", ""))
+    with ctx.new_name() as name:
+        node, doc = leaves.create_leaf(ctx.kernel, d["parent_id"], name, owner=_actor(d), ruling=d.get("ruling", "lined"),
+                                       paper_size=d.get("paper_size", "A4"), margin=d.get("margin", "standard"),
+                                       title=d.get("title", ""), content=d.get("content", ""))
     self._send_json(200, {"node": node.to_dict(), "paper": doc})
 
 
@@ -104,8 +100,9 @@ def post_leaf_move(self: Any, ctx: RouteContext) -> None:
 
 def post_leaf_bind(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = leaves.bind_leaves(ctx.kernel, list(d["leaf_ids"]), d["target_parent_id"], d["name"], actor=_actor(d),
-                                   title=d["title"], binding=d.get("binding", "bound"), certify=bool(d.get("certify")))
+    with ctx.new_name("target_parent_id") as name:
+        node, doc = leaves.bind_leaves(ctx.kernel, list(d["leaf_ids"]), d["target_parent_id"], name, actor=_actor(d),
+                                       title=d["title"], binding=d.get("binding", "bound"), certify=bool(d.get("certify")))
     self._send_json(200, {"node": node.to_dict(), "paper": doc})
 
 
@@ -147,8 +144,9 @@ def get_workbook_export(self: Any, ctx: RouteContext) -> None:
 
 def post_workbook_create(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = create_workbook(ctx.kernel, d["parent_id"], d["name"], owner=_actor(d), title=d["title"],
-                                sheets=d.get("sheets"), paper_size=d.get("paper_size", "A4"))
+    with ctx.new_name() as name:
+        node, doc = create_workbook(ctx.kernel, d["parent_id"], name, owner=_actor(d), title=d["title"],
+                                    sheets=d.get("sheets"), paper_size=d.get("paper_size", "A4"))
     self._send_json(200, {"node": node.to_dict(), "paper": doc})
 
 
@@ -165,7 +163,7 @@ def post_workbook_sheet(self: Any, ctx: RouteContext) -> None:
 
 def post_workbook_import_xlsx(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = import_workbook_xlsx(ctx.kernel, d["parent_id"], d["name"], _b64(d, "xlsx_base64"), owner=_actor(d),
+    node, doc = import_workbook_xlsx(ctx.kernel, d["parent_id"], str(d["name"]), _b64(d, "xlsx_base64"), owner=_actor(d),
                                      title=d.get("title") or d["name"])
     self._send_json(200, {"node": node.to_dict(), "paper": doc})
 
@@ -200,10 +198,11 @@ def get_document_export(self: Any, ctx: RouteContext) -> None:
 
 def post_document_create(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = create_document(ctx.kernel, d["parent_id"], d["name"], owner=_actor(d), title=d["title"],
-                                blocks=d.get("blocks"), template=d.get("template"), fields=d.get("fields"),
-                                page_setup=d.get("page_setup"), header=d.get("header", ""), footer=d.get("footer", ""),
-                                page_numbers=bool(d.get("page_numbers", True)))
+    with ctx.new_name() as name:
+        node, doc = create_document(ctx.kernel, d["parent_id"], name, owner=_actor(d), title=d["title"],
+                                    blocks=d.get("blocks"), template=d.get("template"), fields=d.get("fields"),
+                                    page_setup=d.get("page_setup"), header=d.get("header", ""), footer=d.get("footer", ""),
+                                    page_numbers=bool(d.get("page_numbers", True)))
     self._send_json(200, {"node": node.to_dict(), "paper": doc})
 
 
@@ -217,7 +216,7 @@ def post_document_update(self: Any, ctx: RouteContext) -> None:
 
 def post_document_import_docx(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = import_document_docx(ctx.kernel, d["parent_id"], d["name"], _b64(d, "docx_base64"), owner=_actor(d),
+    node, doc = import_document_docx(ctx.kernel, d["parent_id"], str(d["name"]), _b64(d, "docx_base64"), owner=_actor(d),
                                      title=d.get("title") or d["name"])
     self._send_json(200, {"node": node.to_dict(), "paper": doc})
 

@@ -34,7 +34,9 @@ new schema version is read alongside the old one, never instead of it.
 ## What is not stable
 
 - **`/api/gui/*` is internal.** It serves distRA's own web interface and can change in any
-  release. Do not build integrations on it; use `/api/v1/*` or MCP.
+  release. Do not build integrations on it; use `/api/v1/*` or MCP. Without
+  `DISTRA_GUI_TOKEN` it answers 403 to requests that a browser sends for another web page and, on the
+  same computer, to every host name but `127.0.0.1`, `localhost` and the computer's own name.
 - Python module internals (names starting with `_`, and modules not listed here).
 - The layout of the data folder other than through the CLI and the APIs.
 - Log and audit message wording.
@@ -43,20 +45,53 @@ new schema version is read alongside the old one, never instead of it.
 
 Served by `distra serve` (`DistraNetServer`). JSON in and out, UTF-8.
 
-**Errors.** Every error is `{"error": "<message>"}` with these status codes:
+**Errors.** Every error is `{"error": "<message>"}` with these status codes. Refusals of the live
+endpoints may add a `reason` for programs, or `by`, the person who already sits there:
 
 | Status | Meaning |
 |---|---|
 | 400 | Bad request, invalid path or spatial rule broken |
 | 401 | Missing, invalid or expired visitor token |
 | 403 | Permission denied |
-| 404 | Unknown endpoint or node |
+| 404 | Unknown endpoint or node; the person or agent spoken to is not there (`reason`: `absent`) |
+| 409 | The seat is taken (`by`) |
+| 411 | A body without a valid `Content-Length` (chunked bodies are not read) |
+| 413 | A body of more than 8 MB |
+| 429 | Too many messages or questions in a short time (`reason`: `rate`) |
+| 503 | The agent cannot answer now (`reason`: `agent_failed`) |
+
+**Connections.** The server keeps connections open (HTTP/1.1) and closes them after 30 seconds
+without a request. A client that visits a city should keep one open: each new one costs two to four
+round trips. Clients are programs, not web pages: a `POST` that a browser sends for a page of another
+site gets 403.
 
 **Authentication.** `POST /api/v1/auth/visitor` returns a visitor token. Send it as
 `Authorization: Bearer <token>` (or `X-Distra-Token: <token>`). The token is
 `<base64url(JSON payload)>.<hex HMAC-SHA256>`; the payload holds `actor`, `origin_land`,
-`scope_node_id` and `exp` (Unix seconds, default one hour). Clients must treat the token as
-opaque. In strict-ACL lands most endpoints require it.
+`scope_node_id`, `since` and `exp` (Unix seconds). Clients must treat the token as
+opaque. In strict-ACL lands most endpoints require it. In every land these require it: the city
+stream, seats, gestures, typing, questions to agents, whispering and shouting, and entering a room
+with a position.
+
+A token is valid for one hour (`expires_in` seconds). `POST /api/v1/auth/renew`, sent with a token
+that is still valid, returns a new one for the same person; a city stream that is open goes on. A
+visit can be prolonged up to 24 hours in this way, then the visitor arrives anew. The answer is 401
+if the token is no longer valid, and 403 if the visitor has been banned or their name now belongs to
+somebody who lives in the city.
+
+**Names.** A visitor never gets the name of somebody who lives in the city: an owner, somebody with
+rights, a member of the AI staff, or anybody who has been there in person. Upper and lower case, marks on
+letters (`ayse` and `Ayşe`) and invisible characters make no difference; a space, `-` and `_` are the same
+sign. Such a visitor is called `name@city` after the land they come from (`name@city-2` if that is taken
+too), and so is a second visitor with the name of a first, and everybody whose name mixes Latin, Greek and
+Cyrillic letters. An `@` in the name that is asked for becomes `-`. The answer to
+`auth/visitor` holds the name in `actor`; it is the one in the token, and the only one that counts: an
+`actor` in a later request changes nothing.
+Clients may send a `traveller`, a secret text of up to 64 characters that stays the same for one
+world. It tells apart two cities with the same name, and the visitor gets the same name again at the
+next visit. Rights for a visitor who is away should be given to the full `name@city`. In open lands
+a request without a token can name any `actor` who is not known there; a known name becomes
+`name@misafir`.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -64,21 +99,27 @@ opaque. In strict-ACL lands most endpoints require it.
 | GET | `/api/v1/public/places` | Public places a visitor may travel to |
 | GET | `/api/v1/presence` | Who is where (live sessions by room) |
 | POST | `/api/v1/presence` | Move the visitor's presence to a room (`room_id`) |
-| GET | `/api/v1/world-map` | Buildings, floors and rooms for 2D/3D views |
-| GET | `/api/v1/ls` | List a spatial path (`?path=`) |
+| GET | `/api/v1/world-map` | Buildings, floors and rooms for 2D/3D views. `site` (`x`, `z`) says where a building stands, `terrain` where the river (`river_z`) and the front of the first street (`front_z`) are, in metres. `style` and `look` say how a house looks. Of what the caller may not see only the outside is told, without names and ids: `closed` rooms of a floor (from `x` to `x`, then where the door in the left wall is, if an open room lies behind it) and `closed` houses of the `terrain`, each with its `index` among all houses |
+| GET | `/api/v1/ls` | List a spatial path (`?path=`); `writable` says whether the caller may write there |
 | GET | `/api/v1/evrak` | Read a document (`?path=`) |
 | POST | `/api/v1/evrak/receive` | Receive a document sent from another land |
-| GET | `/api/v1/realtime/events` | Room event stream |
+| GET | `/api/v1/realtime/world` | Everything that happens in the city, on one event stream; see `LIVE_POSE.md` |
+| GET | `/api/v1/realtime/events` | Event stream of one room |
 | POST | `/api/v1/auth/visitor` | Issue a visitor token |
+| POST | `/api/v1/auth/renew` | Prolong a visit: a new token for one that is still valid |
 | POST | `/api/v1/travel/arrive` | Arrive as a visitor; returns the arrival room |
 | POST | `/api/v1/travel/depart` | Leave; the visitor's presence ends |
-| POST | `/api/v1/desk/terminal` | Run a restricted desk terminal command at a remote desk |
-| POST | `/api/v1/chat/send` | Send a room chat message |
+| POST | `/api/v1/desk/terminal` | Run a restricted desk terminal command (`cmd`) at a remote desk (`node_id`). For `write` a program can send `name`, the name of the document with its blanks, which replaces the word in the command, and `new: true` if it must not write over a document of the same name |
+| POST | `/api/v1/chat/send` | Say something in a room or outdoors; `mode` is `say`, `whisper` (with `to`) or `shout` |
 | GET | `/api/v1/chat/history` | Room chat history |
 | POST | `/api/v1/voice/state` | Publish voice state (muted, speaking) |
 | POST | `/api/v1/voice/signal` | Send a WebRTC signalling message |
 | GET | `/api/v1/voice/signals` | Fetch pending signalling messages |
-| POST | `/api/v1/pose` | Share the visitor's position inside a room (room-local metres, heading); see `LIVE_POSE.md` |
+| POST | `/api/v1/pose` | Share the visitor's position in a room or outdoors (metres, heading); see `LIVE_POSE.md` |
+| POST | `/api/v1/seat` | Take a seat, or stand up with `seat` null |
+| POST | `/api/v1/act` | Make a gesture (`act`) that everybody around sees |
+| POST | `/api/v1/typing` | Tell that the visitor is writing something (`on`) |
+| POST | `/api/v1/agent-chat` | Ask an agent that is present a `question`; with `room_id` everybody in the room hears it |
 | GET | `/api/v1/library/books` | Published books of the library |
 | GET | `/api/v1/library/book` | One published book (`?evrak_id=`) |
 

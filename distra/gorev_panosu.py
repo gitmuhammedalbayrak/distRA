@@ -8,21 +8,20 @@ the room; adding or moving cards needs write access, so someone who may only loo
 from __future__ import annotations
 
 import json
-import os
-import threading
 import uuid
+from collections.abc import Collection
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 from .kernel import DistraKernel, KernelError, PermissionDeniedError
 from .ontology import Role
+from .records import read_text, write_json
 from .village import load_decor
 
 MODEL_ID = "gorev-panosu"
 SUTUNLAR = {"yapilacak": "Yapılacak", "yapiliyor": "Yapılıyor", "bitti": "Bitti"}
 MAX_KART = 300
-_LOCK = threading.RLock()
 
 
 class PanoError(KernelError):
@@ -34,21 +33,15 @@ def _path(kernel: DistraKernel) -> Path:
 
 
 def _load_all(kernel: DistraKernel) -> dict[str, Any]:
-    p = _path(kernel)
-    if not p.exists():
-        return {}
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(read_text(_path(kernel)) or "{}")
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
 def _save_all(kernel: DistraKernel, data: dict[str, Any]) -> None:
-    p = _path(kernel)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    write_json(_path(kernel), data)
 
 
 def _find_board(kernel: DistraKernel, pano_id: str) -> str:
@@ -58,6 +51,26 @@ def _find_board(kernel: DistraKernel, pano_id: str) -> str:
             if str(item.get("id")) == pano_id and (item.get("model_id") or item.get("type")) == MODEL_ID:
                 return room_id
     raise PanoError(f"Görev panosu bulunamadı: {pano_id}")
+
+
+def panolar(kernel: DistraKernel, room_ids: Collection[str]) -> list[str]:
+    """Ids of the boards that hang in these rooms."""
+    return [str(item.get("id")) for room_id, items in load_decor(kernel.root_dir).items() if room_id in room_ids
+            for item in items if (item.get("model_id") or item.get("type")) == MODEL_ID]
+
+
+def kart_sayisi(kernel: DistraKernel, pano_ids: Collection[str]) -> int:
+    boards = _load_all(kernel)
+    return sum(len(boards.get(pano_id, {}).get("kartlar", [])) for pano_id in pano_ids)
+
+
+def kartlari_sil(kernel: DistraKernel, pano_ids: Collection[str]) -> None:
+    """For boards that are gone for good."""
+    with kernel._tx():  # noqa: SLF001 - one after the other, also among several programs
+        boards = _load_all(kernel)
+        left = {pano_id: board for pano_id, board in boards.items() if pano_id not in pano_ids}
+        if len(left) < len(boards):
+            _save_all(kernel, left)
 
 
 def _audit(kernel: DistraKernel, actor: str, action: str, room_id: str, details: dict[str, Any]) -> None:
@@ -79,8 +92,7 @@ def pano(kernel: DistraKernel, pano_id: str, *, actor: str) -> dict[str, Any]:
         yazabilir = True
     except PermissionDeniedError:
         yazabilir = False
-    with _LOCK:
-        board = _load_all(kernel).get(pano_id, {"kartlar": []})
+    board = _load_all(kernel).get(pano_id, {"kartlar": []})
     return _view(pano_id, room_id, board, yazabilir=yazabilir)
 
 
@@ -103,7 +115,7 @@ def kart_ekle(kernel: DistraKernel, pano_id: str, *, actor: str, baslik: str, so
         raise PanoError("Kart başlığı 1-200 karakter olmalıdır.")
     if sutun not in SUTUNLAR:
         raise PanoError(f"Sütun şunlardan biri olmalıdır: {', '.join(SUTUNLAR)}")
-    with _LOCK:
+    with kernel._tx():  # noqa: SLF001
         data = _load_all(kernel)
         board = data.setdefault(pano_id, {"oda_id": room_id, "kartlar": []})
         if len(board["kartlar"]) >= MAX_KART:
@@ -129,7 +141,7 @@ def kart_tasi(kernel: DistraKernel, pano_id: str, kart_id: str, *, actor: str, s
     role = kernel.require_write_access(actor, room_id)
     if sutun not in SUTUNLAR:
         raise PanoError(f"Sütun şunlardan biri olmalıdır: {', '.join(SUTUNLAR)}")
-    with _LOCK:
+    with kernel._tx():  # noqa: SLF001
         data = _load_all(kernel)
         board = data.get(pano_id) or {"kartlar": []}
         kart = next((k for k in board["kartlar"] if k["id"] == kart_id), None)
@@ -168,8 +180,7 @@ def kart_tasi(kernel: DistraKernel, pano_id: str, kart_id: str, *, actor: str, s
 def ozet(kernel: DistraKernel, pano_id: str) -> dict[str, Any]:
     """What the 3D board shows from across the room: card titles per column (no permission check:
     the board hangs in plain sight of whoever may enter the room)."""
-    with _LOCK:
-        board = _load_all(kernel).get(pano_id, {"kartlar": []})
+    board = _load_all(kernel).get(pano_id, {"kartlar": []})
     out: dict[str, list[str]] = {k: [] for k in SUTUNLAR}
     for k in sorted(board.get("kartlar", []), key=lambda k: k["sira"]):
         out[k["sutun"]].append(k["baslik"])

@@ -34,6 +34,7 @@ from .paper import (
     _save_paper_doc,
     _validate_paper_size,
     _xml_escape,
+    one_change,
 )
 
 MAX_CELLS = 200_000
@@ -153,6 +154,19 @@ def update_cells(
     cells: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Write cells: `{"B2": {"input": "=TOPLA(A1:A9)", "format": {...}, "style": {...}}}`; empty input clears."""
+    # The others only wait until the cells are stored; working out a big sheet takes much longer.
+    return compute_workbook(_store_cells(kernel, evrak_id, actor=actor, sheet=sheet, cells=cells))
+
+
+@one_change
+def _store_cells(
+    kernel: DistraKernel,
+    evrak_id: str,
+    *,
+    actor: str,
+    sheet: str,
+    cells: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
     if kernel.strict_acl:
         kernel.require_write_access(actor, evrak_id)
     node, doc = _load_workbook(kernel, evrak_id)
@@ -187,10 +201,15 @@ def update_cells(
         raise PaperValidationError(f"Bir çalışma kâğıdında en çok {MAX_CELLS} dolu hücre olabilir.")
     assert node.parent_id is not None
     _, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=node.owner)
-    return compute_workbook(saved)
+    return saved
 
 
 def add_sheet(kernel: DistraKernel, evrak_id: str, *, actor: str, name: str) -> dict[str, Any]:
+    return compute_workbook(_store_sheet(kernel, evrak_id, actor=actor, name=name))
+
+
+@one_change
+def _store_sheet(kernel: DistraKernel, evrak_id: str, *, actor: str, name: str) -> dict[str, Any]:
     if kernel.strict_acl:
         kernel.require_write_access(actor, evrak_id)
     node, doc = _load_workbook(kernel, evrak_id)
@@ -202,7 +221,7 @@ def add_sheet(kernel: DistraKernel, evrak_id: str, *, actor: str, name: str) -> 
     doc["sheets"].append({"name": name.strip(), "cells": {}})
     assert node.parent_id is not None
     _, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=node.owner)
-    return compute_workbook(saved)
+    return saved
 
 
 # ----------------------------------------------------------------------------
@@ -334,7 +353,7 @@ def import_workbook_xlsx(
     owner: str,
     title: str,
 ) -> tuple[Node, dict[str, Any]]:
-    """Create a workbook from an `.xlsx`; formulas (`<f>`) are kept, other cells keep their values."""
+    """Create a new workbook from an `.xlsx`; formulas (`<f>`) are kept, other cells keep their values."""
     if len(xlsx_bytes) > MAX_XLSX_BYTES:
         raise PaperValidationError("XLSX dosyası çok büyük.")
     try:
@@ -388,12 +407,14 @@ def import_workbook_xlsx(
             sheets_out.append({"name": sheet_name, "cells": cells})
     if not sheets_out:
         raise PaperValidationError("XLSX içinde sayfa bulunamadı.")
-    node, _ = create_workbook(kernel, parent_id, name, owner=owner, title=title,
-                              sheets=[s["name"] for s in sheets_out])
-    _, doc = _load_workbook(kernel, node.id)
-    doc["sheets"] = sheets_out
-    assert node.parent_id is not None
-    node, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=owner)
+    with kernel._tx():  # noqa: SLF001
+        kernel.require_new(parent_id, name)
+        node, _ = create_workbook(kernel, parent_id, name, owner=owner, title=title,
+                                  sheets=[s["name"] for s in sheets_out])
+        _, doc = _load_workbook(kernel, node.id)
+        doc["sheets"] = sheets_out
+        assert node.parent_id is not None
+        node, saved = _save_paper_doc(kernel, node.parent_id, node.name, doc, owner=owner)
     return node, compute_workbook(saved)
 
 

@@ -1,7 +1,7 @@
 """One-process distRA city node for containers and Kubernetes (#33).
 
-``python3 -m distra.cluster_bootstrap`` seeds an idempotent starter world
-(country, land, principality, palace), a café, a library with a sample book and
+``python3 -m distra.cluster_bootstrap`` creates a starter world at the first start
+(country, land, principality, palace, a café and a library with a sample book), adds
 transit routes to peer cities, then runs the federation server (`serve`) and the
 GUI server (`gui`) in the same process.
 
@@ -26,9 +26,11 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .furnishing import furnish
 from .gui import DistraGUIServer
 from .kernel import DistraKernel
 from .network import DistraNetServer
@@ -37,6 +39,7 @@ from .public_spaces import create_cafe_venue, create_library_venue, publish_book
 from .realtime import RoomRealtimeHub
 from .runtime import configure_logging, ensure_utf8_stdio, is_loopback_host, resolve_log_level
 from .travel import VEHICLE_TYPES, add_route, load_routes
+from .village import all_or_nothing
 
 SAMPLE_BOOK_NAME = "distRA-Rehberi.txt"
 SAMPLE_BOOK_TEXT = (
@@ -96,23 +99,28 @@ def load_config(env: dict[str, str] | None = None) -> dict[str, Any]:
     return cfg
 
 
-def seed_world(kernel: DistraKernel, cfg: dict[str, Any]) -> dict[str, Any]:
-    """Create the starter city. Safe to call on every start (idempotent)."""
-    world = kernel.bootstrap_world(ulke=cfg["ulke"], arazi=cfg["arazi"], beylik=cfg["beylik"], egemen=cfg["egemen"])
+def _new_city(kernel: DistraKernel, cfg: dict[str, Any]) -> None:
+    """The starter city: a palace, a café and a library, all furnished, and a guide on the desk and in the library."""
     owner = cfg["egemen"]
-    beylik_id = world["beylik"].id
-    cafe = create_cafe_venue(kernel, parent_id=beylik_id, name=cfg["kafe"], access="open", owner=owner)
-    library = create_library_venue(kernel, parent_id=beylik_id, name=cfg["kutuphane"], access="open", owner=owner)
-    lib_id = library["bina"]["id"]
+    world = kernel.bootstrap_world(ulke=cfg["ulke"], arazi=cfg["arazi"], beylik=cfg["beylik"], egemen=owner)
+    furnish(kernel, world["saray"].id, actor=owner)
 
-    masa = kernel.get_child_by_name(world["oda"].id, "main", NodeType.MASA)
-    if masa is not None:
-        source = kernel.get_child_by_name(masa.id, SAMPLE_BOOK_NAME, NodeType.EVRAK)
-        if source is None:
-            source = kernel.write_evrak(masa.id, SAMPLE_BOOK_NAME, SAMPLE_BOOK_TEXT, owner=owner)
-        if not (source.metadata or {}).get("published_to"):
-            publish_book(kernel, lib_id, source.id, actor=owner, title="distRA Şehir Rehberi", author=owner, subject="rehber")
-            kernel.update_node_metadata(source.id, {"published_to": lib_id}, actor=owner)
+    def venue(create: Callable[..., dict[str, Any]], name: str) -> str:
+        house_id = str(create(kernel, parent_id=world["beylik"].id, name=name, access="open", owner=owner)["bina"]["id"])
+        furnish(kernel, house_id, actor=owner)
+        return house_id
+
+    venue(create_cafe_venue, cfg["kafe"])
+    library_id = venue(create_library_venue, cfg["kutuphane"])
+    guide = kernel.write_evrak(world["masa"].id, SAMPLE_BOOK_NAME, SAMPLE_BOOK_TEXT, owner=owner)
+    publish_book(kernel, library_id, guide.id, actor=owner, title="distRA Şehir Rehberi", author=owner, subject="rehber")
+
+
+def seed_world(kernel: DistraKernel, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Create the starter city on the first start. After that the city is as its people made it, and only routes are added."""
+    if not kernel.list_nodes_by_type(NodeType.ODA):
+        with all_or_nothing(kernel):  # a start that was cut off is a first start again
+            _new_city(kernel, cfg)
 
     existing = {(r.get("endpoint") or "").rstrip("/") for r in load_routes(kernel)}
     added = []
@@ -123,9 +131,8 @@ def seed_world(kernel: DistraKernel, cfg: dict[str, Any]) -> dict[str, Any]:
                   to_ulke=peer["to_ulke"], to_arazi=peer["to_arazi"])
         added.append(peer["name"])
     return {
-        "path": kernel.format_path(world["oda"].id),
-        "cafe": cafe["path"],
-        "library": library["path"],
+        "buildings": [kernel.format_path(house.id)
+                      for kind in (NodeType.SARAY, NodeType.BINA) for house in kernel.list_nodes_by_type(kind)],
         "routes_added": added,
         "routes_total": len(load_routes(kernel)),
     }

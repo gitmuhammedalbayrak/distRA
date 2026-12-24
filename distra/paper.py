@@ -14,9 +14,11 @@ import re
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from datetime import date as dt_date
-from typing import Any
+from functools import wraps
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from .kernel import DistraKernel, KernelError, Node, PermissionDeniedError
 from .ontology import NodeType, Role, validate_containment
@@ -38,6 +40,10 @@ DEFAULT_TABLE_COLUMNS: list[dict[str, Any]] = [
     {"key": "planlanan", "label": "Planlanan Adet", "type": "number", "sum": True},
     {"key": "gerceklesen", "label": "Gerçekleşen Adet", "type": "number", "sum": True},
 ]
+
+
+P = ParamSpec("P")
+T = TypeVar("T")
 
 
 class PaperError(KernelError):
@@ -208,6 +214,18 @@ def _save_paper_doc(
     return node, enrich_paper_doc(clean_doc)
 
 
+def one_change(change: Callable[Concatenate[DistraKernel, P], T]) -> Callable[Concatenate[DistraKernel, P], T]:
+    """For what reads a document, changes it and stores it: who does so at the same moment waits and then reads the new text.
+
+    Storing comes last, because the text does not come back when something goes wrong after it.
+    """
+    @wraps(change)
+    def alone(kernel: DistraKernel, *args: P.args, **kwargs: P.kwargs) -> T:
+        with kernel._tx():  # noqa: SLF001
+            return change(kernel, *args, **kwargs)
+    return alone
+
+
 def _load_paper_doc(kernel: DistraKernel, evrak_id: str) -> tuple[Node, dict[str, Any]]:
     node = kernel.get_node(evrak_id)
     content = kernel.read_evrak(evrak_id)
@@ -348,6 +366,7 @@ def create_table_notebook(
     return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
 
 
+@one_change
 def add_page(
     kernel: DistraKernel,
     evrak_id: str,
@@ -412,6 +431,7 @@ def _find_page(doc: dict[str, Any], page_no: int) -> dict[str, Any]:
     raise PaperValidationError(f"Sayfa bulunamadı: {page_no}")
 
 
+@one_change
 def upsert_table_row(
     kernel: DistraKernel,
     evrak_id: str,
@@ -456,6 +476,7 @@ def upsert_table_row(
     return saved
 
 
+@one_change
 def delete_table_row(
     kernel: DistraKernel,
     evrak_id: str,
@@ -481,6 +502,7 @@ def delete_table_row(
     return saved
 
 
+@one_change
 def add_suggestion(
     kernel: DistraKernel,
     evrak_id: str,
@@ -570,6 +592,7 @@ def add_suggestion(
     return saved
 
 
+@one_change
 def resolve_suggestion(
     kernel: DistraKernel,
     evrak_id: str,
@@ -836,6 +859,7 @@ def create_book(
     return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
 
 
+@one_change
 def update_page_content(
     kernel: DistraKernel,
     evrak_id: str,
@@ -969,6 +993,7 @@ def create_envelope(
     return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
 
 
+@one_change
 def enclose_in_envelope(
     kernel: DistraKernel,
     envelope_id: str,
@@ -996,6 +1021,7 @@ def enclose_in_envelope(
     return saved
 
 
+@one_change
 def seal_envelope(
     kernel: DistraKernel,
     envelope_id: str,
@@ -1026,6 +1052,7 @@ def _can_access_sealed_envelope(env_node: Node, env_doc: dict[str, Any], actor: 
     return actor in {env_doc.get("recipient"), env_doc.get("sender"), env_node.owner}
 
 
+@one_change
 def open_envelope(
     kernel: DistraKernel,
     envelope_id: str,
@@ -1036,6 +1063,8 @@ def open_envelope(
     env_node, env_doc = _load_paper_doc(kernel, envelope_id)
     if env_doc.get("doc_kind") != "envelope":
         raise PaperValidationError("Yalnızca zarf açılabilir.")
+    if kernel.strict_acl and actor != env_doc.get("recipient"):
+        kernel.require_write_access(actor, envelope_id)
     if env_doc.get("sealed") and not _can_access_sealed_envelope(env_node, env_doc, actor):
         raise PermissionDeniedError(
             f"Bu kapalı zarfı yalnızca yetkili alıcı ('{env_doc.get('recipient')}') açabilir."
@@ -1077,6 +1106,14 @@ def read_paper_for_actor(kernel: DistraKernel, evrak_id: str, *, actor: str) -> 
     if parsed.get("doc_kind") == "envelope":
         return read_envelope_for_actor(kernel, evrak_id, actor=actor)
     return parsed
+
+
+def read_unsealed(kernel: DistraKernel, evrak_id: str, *, actor: str) -> str:
+    """A document as it is stored. Only its recipient gets what is in a sealed envelope."""
+    paper = read_paper_for_actor(kernel, evrak_id, actor=actor)
+    if paper and paper.get("locked"):
+        raise PermissionDeniedError("Bu zarf mühürlü. İçindekini yalnızca alıcısı açıp okuyabilir.")
+    return kernel.read_evrak(evrak_id)
 
 
 def create_postcard(
@@ -1128,6 +1165,7 @@ def create_postcard(
     return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
 
 
+@one_change
 def update_paper_fields(
     kernel: DistraKernel,
     evrak_id: str,
@@ -1135,7 +1173,7 @@ def update_paper_fields(
     actor: str,
     fields: dict[str, Any],
 ) -> dict[str, Any]:
-    """Update editable fields on letter, envelope (if unsealed), or postcard."""
+    """Change what is written on a letter, envelope (if unsealed), postcard, petition, minutes, checklist or loose leaf."""
     if kernel.strict_acl:
         kernel.require_write_access(actor, evrak_id)
     node, doc = _load_paper_doc(kernel, evrak_id)
@@ -1212,6 +1250,16 @@ def update_paper_fields(
             doc.setdefault("cover", {})["title"] = str(fields["title"]).strip()
         if "items" in fields and isinstance(fields["items"], list):
             doc["items"] = _normalize_checklist_items(fields["items"])
+    elif kind == "leaf":
+        if fields.get("title"):
+            doc.setdefault("cover", {})["title"] = str(fields["title"]).strip()
+        if "columns" in doc and isinstance(fields.get("rows"), list):
+            doc["rows"] = [
+                {"id": f"row-{uuid.uuid4().hex[:8]}", "cells": _validate_row_cells(doc["columns"], dict(cells))}
+                for cells in fields["rows"]
+            ]
+        elif "columns" not in doc and fields.get("content") is not None:
+            doc["content"] = str(fields["content"])
     else:
         raise PaperValidationError(f"'{kind}' için alan güncelleme desteklenmiyor.")
 
@@ -1220,6 +1268,7 @@ def update_paper_fields(
     return saved
 
 
+@one_change
 def deliver_correspondence(
     kernel: DistraKernel,
     source_evrak_id: str,
@@ -1233,6 +1282,8 @@ def deliver_correspondence(
 
     The delivered copy is fully independent from the sender's draft.
     """
+    if kernel.strict_acl:  # whoever delivers may name another recipient, who can then open the envelope
+        kernel.require_write_access(actor, source_evrak_id)
     src_node, src_doc = _load_paper_doc(kernel, source_evrak_id)
     kind = src_doc.get("doc_kind")
     if kind not in ("envelope", "postcard"):
@@ -1487,6 +1538,7 @@ def _map_header_to_col(columns: list[dict[str, Any]], header: str) -> str | None
     return None
 
 
+@one_change
 def import_table_csv(
     kernel: DistraKernel,
     evrak_id: str,
@@ -1639,6 +1691,7 @@ def export_table_xlsx(doc: dict[str, Any], page_no: int = 1) -> bytes:
     return out.getvalue()
 
 
+@one_change
 def import_table_xlsx(
     kernel: DistraKernel,
     evrak_id: str,

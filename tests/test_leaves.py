@@ -105,7 +105,7 @@ class LeafTests(unittest.TestCase):
         spiral, _ = lv.bind_leaves(self.kernel, spiral_ids, self.desk.id, "spiral.json", actor="ali", title="S",
                                    binding="spiral")
         bound, _ = lv.bind_leaves(self.kernel, self._stack(1), self.desk.id, "cilt.json", actor="ali", title="C")
-        _, buildings = build_world_map(self.kernel)
+        buildings = build_world_map(self.kernel)["world_map"]
         models = {ev["id"]: ev["model_id"] for b in buildings for fl in b.get("floors", [])
                   for rm in fl.get("rooms", []) for ev in rm.get("evraks", [])}
         self.assertEqual(models.get(leaf.id), "evrak-yaprak")

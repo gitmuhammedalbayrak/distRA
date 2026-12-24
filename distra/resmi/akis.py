@@ -15,7 +15,7 @@ from typing import Any
 
 from ..evrak_flow import _log, _seal_value
 from ..kernel import DistraKernel, PermissionDeniedError
-from ..paper import PaperValidationError, paper_content_digest
+from ..paper import PaperValidationError, one_change, paper_content_digest
 from .belge import ResmiError, effective, load, save
 from .kurallar import blocking, lint
 from .model import INTEGRITY_NOTICE, format_tarih, kisi_bilgisi, load_settings
@@ -77,6 +77,7 @@ def _step(kernel: DistraKernel, node_id: str, doc: dict[str, Any], tur: str, act
     return step
 
 
+@one_change
 def akis_baslat(
     kernel: DistraKernel,
     evrak_id: str,
@@ -154,6 +155,7 @@ def _expect(doc: dict[str, Any], tur: str, actor: str) -> None:
         raise PermissionDeniedError(f"Sıradaki adım '{nxt['tur']}' ve {who} kişisine ait.")
 
 
+@one_change
 def paraf(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     node, doc = load(kernel, evrak_id)
     _expect(doc, "paraf", actor)
@@ -161,6 +163,7 @@ def paraf(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     return save(kernel, node, doc)
 
 
+@one_change
 def koordine_et(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     node, doc = load(kernel, evrak_id)
     _expect(doc, "koordinasyon", actor)
@@ -189,6 +192,7 @@ def _seal(kernel: DistraKernel, node_id: str, doc: dict[str, Any], signer: str) 
     kod_kaydet(kernel, akis["dogrulama"]["kod"], node_id)
 
 
+@one_change
 def imzala(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     """Sign: all initials and coordination first, authority checked, rules clean, then lock and seal."""
     node, doc = load(kernel, evrak_id)
@@ -216,6 +220,7 @@ def imzala(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]
     return save(kernel, node, doc)
 
 
+@one_change
 def gorus_ver(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     """Intermediate office joins an 'olur' with 'Uygun görüşle arz ederim.' (md. 20)."""
     node, doc = load(kernel, evrak_id)
@@ -225,6 +230,7 @@ def gorus_ver(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, A
     return save(kernel, node, doc)
 
 
+@one_change
 def olur_ver(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     """The office approves ('OLUR'). The document's date is the moment of approval."""
     node, doc = load(kernel, evrak_id)

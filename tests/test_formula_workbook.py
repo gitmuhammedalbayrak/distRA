@@ -12,6 +12,7 @@ from pathlib import Path
 from distra.formula import CIRC, DIV0, NAME, FormulaSyntaxError, Workbook, format_value, parse_formula, unparse
 from distra.kernel import DistraKernel
 from distra.paper import PaperValidationError
+from distra.public_spaces import create_library_venue, publish_book, read_published_book
 from distra.workbook import (
     add_sheet,
     create_workbook,
@@ -79,9 +80,9 @@ class FormulaEngineTests(unittest.TestCase):
         cells["C1"] = "=TOPLA(B1:B10000)"
         wb = wb_with(cells)
         self.assertEqual(wb.get("Sayfa1", "C1"), 2 * sum(range(1, 10_001)))
-        start = time.perf_counter()
+        start = time.process_time()  # not the clock: a busy computer must not fail the test
         affected = wb.set("Sayfa1", "A5000", "0")
-        elapsed = time.perf_counter() - start
+        elapsed = time.process_time() - start
         self.assertEqual(wb.last_recalc_count, 2)  # B5000 and C1 only
         self.assertIn(("Sayfa1", "C1"), affected)
         self.assertEqual(wb.get("Sayfa1", "C1"), 2 * (sum(range(1, 10_001)) - 5000))
@@ -129,6 +130,14 @@ class WorkbookDocumentTests(unittest.TestCase):
             update_cells(self.kernel, node.id, actor="ali", sheet="Sayfa1", cells={"B1": {"input": "=TOPLA(("}})
         with self.assertRaises(PaperValidationError):
             update_cells(self.kernel, node.id, actor="ali", sheet="Sayfa1", cells={"B1": {"input": "1", "style": {"x": 1}}})
+
+    def test_a_reader_in_the_library_sees_results_and_no_formulas(self) -> None:
+        node, _ = create_workbook(self.kernel, self.desk.id, "gelir.paper", owner="ali", title="Gelir")
+        update_cells(self.kernel, node.id, actor="ali", sheet="Sayfa1", cells={"A1": {"input": "40"}, "A2": {"input": "=A1*2"}})
+        library = create_library_venue(self.kernel, owner="ali")["bina"]["id"]
+        book = publish_book(self.kernel, library, node.id, actor="ali")["book"]
+        paper = read_published_book(self.kernel, book["id"], actor="ziyaretci")["paper"]
+        self.assertEqual(paper["sheets"][0]["cells"]["A2"]["display"], "80")
 
     def test_xlsx_keeps_formulas_both_ways(self) -> None:
         node, _ = create_workbook(self.kernel, self.desk.id, "x.json", owner="ali", title="X", sheets=["Ana", "Veri"])

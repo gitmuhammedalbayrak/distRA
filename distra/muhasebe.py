@@ -24,7 +24,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from .kernel import DistraKernel, Node
-from .paper import PAPER_SCHEMA, PaperValidationError, _load_paper_doc, _now_iso, _save_paper_doc
+from .paper import PAPER_SCHEMA, PaperValidationError, _load_paper_doc, _now_iso, _save_paper_doc, one_change
 
 DOC_KIND = "muhasebe"
 ZERO = Decimal("0.00")
@@ -144,6 +144,7 @@ def hesap_adi(doc: dict[str, Any], kod: str) -> str | None:
     return TDHP.get(kod)
 
 
+@one_change
 def hesap_ekle(kernel: DistraKernel, evrak_id: str, kod: str, ad: str, *, actor: str) -> dict[str, Any]:
     """Add a sub-account (its parent must exist) or a main account missing from the built-in list."""
     kod = kod.strip()
@@ -214,6 +215,7 @@ def _append_entry(doc: dict[str, Any], *, tarih: str, aciklama: str, satirlar: l
     return entry
 
 
+@one_change
 def yevmiye_kaydet(kernel: DistraKernel, evrak_id: str, *, tarih: str, aciklama: str,
                    satirlar: list[dict[str, Any]], actor: str) -> dict[str, Any]:
     """Record a balanced journal entry; it is numbered and chained to the previous one."""
@@ -226,6 +228,7 @@ def yevmiye_kaydet(kernel: DistraKernel, evrak_id: str, *, tarih: str, aciklama:
     return entry
 
 
+@one_change
 def ters_kayit(kernel: DistraKernel, evrak_id: str, madde_no: int, *, tarih: str, actor: str,
                gerekce: str) -> dict[str, Any]:
     """Correct an entry by reversing it: the original stays, a mirror entry cancels it."""
@@ -317,6 +320,7 @@ def kasa_defteri(doc: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 # ----------------------------------------------------------------------------- inventory and business book
+@one_change
 def envanter_kaydet(kernel: DistraKernel, evrak_id: str, *, tarih: str, kalem: str, miktar: Any, birim: str,
                     birim_fiyat: Any, actor: str) -> dict[str, Any]:
     """Inventory book line (stock count at period end); amount = quantity × unit price."""
@@ -332,6 +336,7 @@ def envanter_kaydet(kernel: DistraKernel, evrak_id: str, *, tarih: str, kalem: s
     return row
 
 
+@one_change
 def isletme_kaydet(kernel: DistraKernel, evrak_id: str, *, tarih: str, tur: str, aciklama: str, tutar_: Any,
                    belge: str = "", actor: str) -> dict[str, Any]:
     """Business book line (işletme hesabı esası): an income ("gelir") or an expense ("gider")."""

@@ -33,6 +33,7 @@ from .paper import (
     _today_iso,
     _validate_paper_size,
     _xml_escape,
+    one_change,
 )
 
 BLOCK_TYPES = ("heading", "paragraph", "list", "table", "page_break")
@@ -329,6 +330,7 @@ def _load_document(kernel: DistraKernel, evrak_id: str) -> tuple[Node, dict[str,
     return node, doc
 
 
+@one_change
 def update_document(
     kernel: DistraKernel,
     evrak_id: str,
@@ -914,4 +916,6 @@ def import_document_docx(
             continue  # spacer paragraph Word needs after a table / around a page break
         else:
             blocks.append({"type": "paragraph", "runs": runs, "align": align})
-    return create_document(kernel, parent_id, name, owner=owner, title=title, blocks=blocks or None)
+    with kernel._tx():  # noqa: SLF001
+        kernel.require_new(parent_id, name)
+        return create_document(kernel, parent_id, name, owner=owner, title=title, blocks=blocks or None)

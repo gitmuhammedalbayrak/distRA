@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import glob
 import re
 import sys
 import tomllib
@@ -45,14 +46,14 @@ class TestPackagingAndVersionSync(unittest.TestCase):
         referenced = re.findall(r'(?:href|src)="/web/([^"]+)"', index_html)
         self.assertGreaterEqual(len(referenced), 6)
 
-        required_rel_files = ["three.min.js", "web/index.html"] + [f"web/{rel}" for rel in referenced]
-        packaged = {asset for pattern in patterns for asset in distra_dir.glob(pattern)}
-        nested = sorted((distra_dir / "web/js/world3d").glob("*.js"))
-        self.assertTrue(nested, "Expected nested world3d JavaScript assets")
-        required = [distra_dir / rel for rel in required_rel_files] + nested
-        for asset in required:
-            self.assertTrue(asset.is_file(), f"Missing packaged asset: {asset}")
-            self.assertTrue(asset in packaged, f"{asset} not matched by [tool.setuptools.package-data]: {patterns}")
+        # As setuptools expands them: names that begin with a dot are left out.
+        packaged = {Path(name).as_posix() for pattern in patterns
+                    for name in glob.glob(pattern, root_dir=distra_dir, recursive=True)}
+        on_disk = {path.relative_to(distra_dir).as_posix() for path in (distra_dir / "web").rglob("*") if path.is_file()}
+        self.assertTrue([name for name in on_disk if name.startswith("web/js/world3d/")])
+        self.assertTrue([name for name in on_disk if name.startswith("web/assets/")])
+        self.assertLessEqual({"three.min.js", *(f"web/{name}" for name in referenced)}, packaged)
+        self.assertEqual(sorted(on_disk - packaged), [], f"not matched by [tool.setuptools.package-data]: {patterns}")
 
 
 if __name__ == "__main__":
