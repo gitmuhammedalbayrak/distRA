@@ -34,6 +34,9 @@ def call(base: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         return exc.code, json.loads(exc.read() or b"{}")
 
 
+NEXT_POSE = RoomRealtimeHub.POSE_MIN_INTERVAL + 0.02  # the clock of Windows goes on by 16 ms at a time
+
+
 class HubRules(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -61,7 +64,7 @@ class HubRules(unittest.TestCase):
         results = [self.hub.publish_pose(self.k, self.room.id, "ali", x=i * 0.1, y=0, z=0, yaw=0)["accepted"]
                    for i in range(5)]
         self.assertEqual(results, [True, False, False, False, False])
-        time.sleep(RoomRealtimeHub.POSE_MIN_INTERVAL + 0.02)
+        time.sleep(NEXT_POSE)
         self.assertTrue(self.hub.publish_pose(self.k, self.room.id, "ali", x=1, y=0, z=0, yaw=0)["accepted"])
         self.assertEqual(self.hub.pose_stats["dropped_rate"], 4)
 
@@ -88,7 +91,7 @@ class HubRules(unittest.TestCase):
                 self.hub._tick(self.k)  # noqa: SLF001
                 self.assertEqual("ali" in self.hub.get_poses(self.room.id), stays)
                 self.assertEqual([s.actor for s in self.k.list_room_sessions(self.room.id)] == ["ali"], stays)
-                time.sleep(RoomRealtimeHub.POSE_MIN_INTERVAL)
+                time.sleep(NEXT_POSE)
 
     def test_who_is_silent_on_an_open_stream_leaves_once(self) -> None:
         """A proxy on the way keeps the line of a computer that has fallen asleep open."""
@@ -111,7 +114,7 @@ class HubRules(unittest.TestCase):
         # The 2D page of the same person may go on: what it keeps alive is not taken from them again and again.
         self.k.move_presence(self.room.id, actor="ali")
         self.assertEqual(is_there(quiet=40), [False, True])
-        time.sleep(RoomRealtimeHub.POSE_MIN_INTERVAL)
+        time.sleep(NEXT_POSE)
         self.assertTrue(self.hub.publish_pose(self.k, self.room.id, "ali", **where)["accepted"])
         self.assertEqual(is_there(quiet=0), [True, True])
 
@@ -164,7 +167,7 @@ class VisitorPath(unittest.TestCase):
         here = {"actor": "alice", "room_id": None, "x": -7, "y": 0, "z": 13, "yaw": 0}
         for boarding in (True, False):
             with self.subTest(boarding=boarding):
-                time.sleep(RoomRealtimeHub.POSE_MIN_INTERVAL)
+                time.sleep(NEXT_POSE)
                 self.assertEqual(call(self.a, "/api/gui/pose", here)[0], 200)
                 st, emb = call(self.a, "/api/gui/travel/embark",
                                {"route_id": self.route["id"], "actor": "alice", "boarding": boarding})

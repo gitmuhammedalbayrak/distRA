@@ -31,6 +31,8 @@ from tests.test_world_realtime import Someone, Stream, call, until
 class SeveralHubs(unittest.TestCase):
     """Hubs of one world inside this process, as if each belonged to another program."""
 
+    number = 0.0
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
@@ -51,7 +53,7 @@ class SeveralHubs(unittest.TestCase):
               what="one leads and the others follow")
 
     def pose(self, hub: RoomRealtimeHub, actor: str, x: float, seat: str | None = None) -> None:
-        now = time.time() * 1000
+        now = self.number = max(time.time() * 1000, self.number + 1)  # the clock may stand still between two positions
         answer = hub.publish_pose(self.k, self.room, actor, x=x, y=0, z=0, yaw=0, seat=seat, seq=now, ct=now)
         self.assertEqual(answer, {"accepted": True})
 

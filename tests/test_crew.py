@@ -255,13 +255,14 @@ class Working(CrewCase):
 
         def work_while(something: Callable[[], Any], room: str) -> dict[str, Any]:
             """How the task ends if this happens while the model thinks. She says so in the room where her desk is then."""
-            asked, before = len(self.prompts), len(bobs.events)
+            asked, before = len(self.prompts), bobs.lines_heard()
             self.go.clear()
             self.assertEqual(self.bob.post("staff/run", {"name": "Zeynep", "background": True})[0], 200)
             until(lambda: len(self.prompts) > asked)
             something()
             self.go.set()
-            until(lambda: any(e["type"] == "chat" and (e["actor"], e["room_id"]) == ("Zeynep", room) for e in bobs.events[before:]))
+            until(lambda: any((line["actor"], line["room_id"]) == ("Zeynep", room)
+                              for key, line in bobs.lines_heard().items() if key not in before))
             return self.known()["last"]
 
         self.assertTrue(work_while(lambda: self.carry(self.office), self.office)["ok"])

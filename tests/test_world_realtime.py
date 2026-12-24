@@ -112,6 +112,11 @@ class Stream:
     def people(self, room_id: str) -> list[str]:
         return [person["actor"] for person in self.room(room_id)]
 
+    def lines_heard(self) -> dict[str, dict]:
+        """Everything said, by id. What is said while a new full state is on its way comes as a part of that."""
+        return {line["id"]: line for e in list(self.events)
+                for line in (e["chat"] if e["type"] == "hello" else [e] if e["type"] == "chat" else [])}
+
     def wait_end(self, seconds: float = 5.0) -> None:
         with self._news:
             self._news.wait_for(lambda: self.ended, seconds)
@@ -409,6 +414,7 @@ class Positions(WorldCase):
         ilgaz.enter(self.giris)
         with mock.patch.object(self.k_net, "_tx", side_effect=AssertionError("a write")):
             for n in range(5):
+                time.sleep(self.net.realtime_hub.POSE_MIN_INTERVAL)  # as fast as a page sends them
                 self.assertEqual(ilgaz.pose(self.giris, x=n), (200, {"accepted": True}))
 
     def test_nonsense_is_refused(self) -> None:
