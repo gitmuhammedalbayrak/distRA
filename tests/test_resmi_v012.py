@@ -71,7 +71,7 @@ class PhysicalTests(Case):
         self.assertIn("ACELE", pdf_text(pdf))
         from distra.spatial_layout import build_world_map
 
-        _, buildings = build_world_map(self.k)
+        buildings = build_world_map(self.k)["world_map"]
         ev = next(ev for b in buildings for fl in b.get("floors", []) for rm in fl.get("rooms", [])
                   for ev in rm.get("evraks", []) if ev["id"] == zarf.id)
         self.assertEqual(ev["model_id"], "evrak-zarf-resmi")
@@ -88,6 +88,7 @@ class PhysicalTests(Case):
         zarf, doc = fiziksel.zarf_hazirla(self.k, eid, self.desk.id, "zarf.json", actor="can", kisiye_ozel=True,
                                           muhatap_actor="veli")
         self.assertIn("KİŞİYE ÖZEL", doc["cover"]["zarf_yuzu"]["sag_ust"])
+        self.k.strict_acl = True  # the addressee needs no other right
         with self.assertRaises(PermissionDeniedError):
             fiziksel.zarf_ac(self.k, zarf.id, actor="evrak-servisi")
         self.assertEqual(_load_paper_doc(self.k, zarf.id)[1]["durum"], "kapali")
@@ -198,6 +199,9 @@ class ArchiveTests(Case):
         later = date.today().replace(year=date.today().year + 2)
         items = arsiv.ayiklama_listesi(self.k, bugun=later)
         self.assertEqual([(i["evrak_id"], i["islem"]) for i in items], [(eid, "kurum_arsivine_devir")])
+        self.k.strict_acl = True
+        with self.assertRaises(PermissionDeniedError):
+            arsiv.arsive_kaldir(self.k, [eid], actor="yabanci")
         devir = arsiv.arsive_kaldir(self.k, [eid], actor="ali")
         self.assertEqual(devir["liste"][0]["dosya_plani_kodu"], "903.07.02")
         self.assertEqual(arsiv.ayiklama_listesi(self.k, bugun=later), [])
@@ -220,6 +224,10 @@ class ArchiveTests(Case):
             arsiv.imha_et(self.k, [eid], actor="ali", komisyon_karari="", tutanak_evrak_id=tut.id, bugun=later)
         with self.assertRaises(PaperError):
             arsiv.imha_et(self.k, [eid], actor="ali", komisyon_karari="2026/1", tutanak_evrak_id=tut.id)  # not due
+        self.k.strict_acl = True
+        with self.assertRaises(PermissionDeniedError):
+            arsiv.imha_et(self.k, [eid], actor="yabanci", komisyon_karari="2026/1", tutanak_evrak_id=tut.id, bugun=later)
+        self.assertNotIn("resmi_imha", [g["action"] for g in akis.islem_gunlugu(self.k, eid)])
         arsiv.imha_et(self.k, [eid], actor="ali", komisyon_karari="2026/1", tutanak_evrak_id=tut.id, bugun=later)
         with self.assertRaises(KernelError):
             self.k.get_node(eid)

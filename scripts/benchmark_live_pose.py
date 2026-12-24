@@ -1,143 +1,271 @@
-"""Measure the cost of live positions inside a room (#47).
+"""Measure how fast live positions travel and what they cost the server (#47, docs/LIVE_POSE.md).
 
-Two parts:
-1. Hub fan-out: N people in one room each publish at 8 Hz for a few seconds while every one of them
-   listens; reports CPU time per published pose and the event bytes each listener receives per second.
-2. HTTP path: POST /api/gui/pose round-trip time on localhost (what one browser pays per update).
+1. Way: `distra gui` and `distra serve` of one city and the `distra gui` of a visitor run as separate processes, as
+   people start them. Somebody walks; how long until the position is in the other person's browser? Between the two
+   cities lies a line on which everything needs its time, as between two computers that are far from each other.
+2. Cost: N people walk through one room, each of them listens to the whole city. CPU time of the server and the
+   amount of data for each of them. The browsers are simulated by a second process.
 
-Usage: python scripts/benchmark_live_pose.py [--people 2 5 10] [--seconds 3]
+Usage: python scripts/benchmark_live_pose.py [--people 2 5 10 20] [--round-trip 0 50 100] [--seconds 5]
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import http.client
 import json
 import queue
-import statistics
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.request
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from distra.gui import DistraGUIServer  # noqa: E402
-from distra.kernel import DistraKernel  # noqa: E402
-from distra.realtime import RoomRealtimeHub  # noqa: E402
+from distra.gui import DistraGUIServer
+from distra.kernel import DistraKernel
+from distra.public_spaces import create_cafe_venue
+from distra.travel import add_route
 
-RATE_HZ = 8
-
-
-def frame_bytes(ev: dict) -> int:
-    return len(f"event: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n".encode())
+RATE_HZ = 10  # so often a browser sends the position of somebody who walks
+IN_FLIGHT = 3  # so many positions of one person may be on the way
 
 
-def hub_fanout(kernel: DistraKernel, room_id: str, people: int, seconds: float) -> dict[str, float]:
-    hub = RoomRealtimeHub()
-    actors = [f"kisi{i}" for i in range(people)]
-    for a in actors:
-        kernel.move_presence(room_id, actor=a)
-    queues = [hub.subscribe(room_id) for _ in actors]
-    received = [0] * people
-    rx_bytes = [0] * people
-    stop = threading.Event()
+class Line:
+    """A line to another computer: a TCP proxy in which everything takes half a round trip."""
 
-    def drain(i: int) -> None:
-        while not stop.is_set():
+    def __init__(self, target: str, round_trip: float) -> None:
+        self.target = urllib.parse.urlparse(target)
+        self.delay = round_trip / 2
+        self.listener = socket.create_server(("127.0.0.1", 0), backlog=32)
+        self.address = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        with contextlib.suppress(OSError):  # until the listener is closed
+            while True:
+                near, _ = self.listener.accept()
+                far = socket.create_connection((self.target.hostname, self.target.port))
+                # Who called is connected at once here. In truth the greeting there and back comes first.
+                greeted = time.perf_counter() + 2 * self.delay
+                for source, sink, ready in ((near, far, greeted), (far, near, 0.0)):
+                    sink.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    threading.Thread(target=self._carry, args=(source, sink, ready), daemon=True).start()
+
+    def _carry(self, source: socket.socket, sink: socket.socket, ready: float) -> None:
+        on_the_way: queue.Queue[tuple[float, bytes]] = queue.Queue()
+
+        def deliver() -> None:
+            with contextlib.suppress(OSError):
+                while True:
+                    arrives, data = on_the_way.get()
+                    time.sleep(max(0.0, arrives - time.perf_counter()))
+                    if not data:
+                        sink.shutdown(socket.SHUT_WR)
+                        return
+                    sink.sendall(data)
+
+        threading.Thread(target=deliver, daemon=True).start()
+        data = b"-"
+        while data:
             try:
-                ev = queues[i].get(timeout=0.2)
-            except queue.Empty:
-                continue
-            received[i] += 1
-            rx_bytes[i] += frame_bytes(ev)
-
-    threads = [threading.Thread(target=drain, args=(i,), daemon=True) for i in range(people)]
-    for t in threads:
-        t.start()
-    wall0 = time.perf_counter()
-    published = 0
-    period = 1.0 / RATE_HZ
-    next_tick = time.perf_counter()
-    while time.perf_counter() - wall0 < seconds:
-        for i, a in enumerate(actors):
-            res = hub.publish_pose(kernel, room_id, a, x=(published % 40) * 0.05, y=0, z=i * 0.3, yaw=0.1)
-            published += int(res["accepted"])
-        next_tick += period
-        time.sleep(max(0.0, next_tick - time.perf_counter()))
-    wall = time.perf_counter() - wall0
-    time.sleep(0.3)
-    stop.set()
-    us_per_pose = publish_cost(kernel, room_id, people)
-    return {
-        "people": people,
-        "published_per_s": published / wall,
-        "cpu_us_per_pose": us_per_pose,
-        "cpu_ms_per_s": us_per_pose * published / wall / 1000,
-        "events_per_listener_per_s": statistics.mean(received) / wall,
-        "kbytes_per_listener_per_s": statistics.mean(rx_bytes) / wall / 1024,
-    }
+                data = source.recv(1 << 16)
+            except OSError:
+                data = b""
+            on_the_way.put((max(time.perf_counter(), ready) + self.delay, data))
 
 
-def publish_cost(kernel: DistraKernel, room_id: str, listeners: int, calls: int = 20000) -> float:
-    """Microseconds of one publish_pose including fan-out to `listeners` queues (rate limit off)."""
-    hub = RoomRealtimeHub()
-    hub.POSE_MIN_INTERVAL = 0.0  # type: ignore[misc]
-    kernel.move_presence(room_id, actor="olcum")
-    queues = [hub.subscribe(room_id) for _ in range(listeners)]
-    t0 = time.perf_counter()
-    for i in range(calls):
-        hub.publish_pose(kernel, room_id, "olcum", x=i * 0.001, y=0, z=0, yaw=0)
-        if i % 100 == 0:
-            for q in queues:
-                while not q.empty():
-                    q.get_nowait()
-    return (time.perf_counter() - t0) * 1e6 / calls
+class Browser:
+    """One person: the city arrives on one connection, positions leave on others."""
+
+    def __init__(self, base: str, name: str, *, remote: bool = False) -> None:
+        self.address = urllib.parse.urlparse(base).netloc
+        self.name, self.remote = name, remote
+        self.number = int(time.time() * 1000)
+        self.poses = self.size = 0
+        self.arrived: dict[tuple[str, float], float] = {}  # (person, x) -> time
+        self.greeted = threading.Event()  # the state of the city is there
+        self.kept = threading.local()  # connection of each thread that sends
+        self.stream = http.client.HTTPConnection(self.address, timeout=30)
+
+    def post(self, what: str, body: dict[str, Any]) -> dict[str, Any]:
+        body = {**body, "actor": self.name, **({"remote": True} if self.remote else {})}
+        if not hasattr(self.kept, "connection"):
+            self.kept.connection = http.client.HTTPConnection(self.address, timeout=10)
+        connection = self.kept.connection
+        connection.request("POST", f"/api/gui/{what}", json.dumps(body), {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        answer = json.loads(response.read())
+        if response.status != 200:
+            raise RuntimeError(f"{what}: {answer}")
+        return answer
+
+    def pose(self, room_id: str, x: float, *, enter: bool = False) -> bool:
+        self.number += 1
+        return self.post("pose", {"room_id": room_id, "x": x, "y": 0, "z": 0, "yaw": 1.25, "mode": "walk", "look": "f02",
+                                  "seq": self.number, "ct": int(time.time() * 1000), "enter": enter})["accepted"]
+
+    def listen(self, *, note: bool) -> None:
+        """Open the stream. With `note`, remember when each position arrived."""
+        self.stream.request("GET", f"/api/gui/realtime/world?actor={self.name}{'&remote=1' if self.remote else ''}")
+        response = self.stream.getresponse()
+
+        def read() -> None:
+            with contextlib.suppress(OSError, ValueError):
+                for line in response:
+                    now = time.perf_counter()
+                    self.size += len(line)
+                    self.poses += line == b"event: pose\n"
+                    if line == b"event: hello\n":
+                        self.greeted.set()
+                    if note and line.startswith(b'data: {"type": "pose"'):
+                        event = json.loads(line[6:])
+                        self.arrived[event["actor"], event["x"]] = now
+
+        threading.Thread(target=read, daemon=True).start()
 
 
-def http_round_trip(kernel: DistraKernel, room_id: str, n: int = 200) -> dict[str, float]:
-    gui = DistraGUIServer(kernel, port=0)
-    gui.start_background()
-    kernel.move_presence(room_id, actor="olcum")
-    url = f"http://127.0.0.1:{gui.port}/api/gui/pose"
-    times = []
+def start(root: Path, command: str) -> tuple[subprocess.Popen[str], str]:
+    """Start `distra gui` or `distra serve` and return its address."""
+    process = subprocess.Popen([sys.executable, "-u", "-m", "distra", "--root", str(root), command, "--port", "0"],
+                               cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+    assert process.stdout is not None
+    for line in process.stdout:
+        if "http://" in line:
+            return process, "http://" + line.split("http://")[1].strip()
+    raise RuntimeError(f"distra {command} did not start")
+
+
+def walk(who: Browser, room_id: str, watcher: Browser, seconds: float) -> list[float]:
+    """`who` walks; milliseconds until each position was in the browser of `watcher`."""
+    sent: dict[float, float] = {}
+    who.pose(room_id, -1, enter=True)
+    with ThreadPoolExecutor(IN_FLIGHT) as requests:
+        begin = time.perf_counter()
+        for n in range(int(seconds * RATE_HZ)):
+            time.sleep(max(0.0, begin + n / RATE_HZ - time.perf_counter()))
+            sent[n / 100] = time.perf_counter()
+            requests.submit(who.pose, room_id, n / 100)
+    time.sleep(0.5)
+    ways = [(watcher.arrived[who.name, x] - at) * 1000 for x, at in sent.items() if (who.name, x) in watcher.arrived]
+    return sorted(ways)
+
+
+def show(title: str, ways: list[float]) -> None:
+    print(f"  {title:45} {len(ways):6} {ways[len(ways) // 2]:7.1f} {ways[int(len(ways) * 0.95)]:7.1f} {ways[-1]:7.1f}")
+
+
+def measure_way(tmp: Path, round_trips: list[float], seconds: float) -> None:
+    host = DistraKernel(tmp / "host")
+    host.bootstrap_world(ulke="ozbekistan", egemen="bob")
+    room_id = create_cafe_venue(host, name="kafe", access="open", owner="bob")["salon"]["id"]
+    host.close()
+    servers = []
     try:
-        for i in range(n):
-            body = json.dumps({"room_id": room_id, "actor": "olcum", "x": i * 0.01, "y": 0, "z": 0, "yaw": 0}).encode()
-            t0 = time.perf_counter()
-            req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=5) as res:
-                res.read()
-            times.append((time.perf_counter() - t0) * 1000)
-            time.sleep(RoomRealtimeHub.POSE_MIN_INTERVAL)
+        (process, gui), (net_process, net) = start(tmp / "host", "gui"), start(tmp / "host", "serve")
+        servers += [process, net_process]
+        lines = {ms: Line(net, ms / 1000) for ms in round_trips}
+        guest = DistraKernel(tmp / "guest")
+        guest.bootstrap_world(egemen="alice")
+        routes = {ms: add_route(guest, name=f"kafe {ms:g}", endpoint=line.address, target_bina="kafe")
+                  for ms, line in lines.items()}
+        guest.close()
+        process, abroad = start(tmp / "guest", "gui")
+        servers.append(process)
+
+        bob, carol = Browser(gui, "bob"), Browser(gui, "carol")
+        for browser in (bob, carol):
+            browser.listen(note=True)
+            browser.greeted.wait(10)
+        print("Way of a position from one browser to another   arrived     p50     p95     max (ms)")
+        show("two people at home, one process", walk(bob, room_id, carol, seconds))
+        journeys = []
+        for ms, route in routes.items():
+            alice = Browser(abroad, "alice", remote=True)
+            begin = time.perf_counter()
+            alice.post("travel/embark", {"route_id": route["id"]})
+            alice.listen(note=True)
+            alice.greeted.wait(10)
+            journeys.append(f"{(time.perf_counter() - begin) * 1000:.0f} ms ({ms:g} ms)")
+            print(f"  three processes, {ms:g} ms there and back between the cities")
+            show("  visitor to host", walk(alice, room_id, bob, seconds))
+            show("  host to visitor", walk(bob, room_id, alice, seconds))
+            alice.post("travel/return", {})
+        print(f"\nJourney until the visited city is there: {', '.join(journeys)}")
     finally:
-        gui.stop()
-    times.sort()
-    return {"requests": n, "mean_ms": statistics.mean(times), "p95_ms": times[int(len(times) * 0.95) - 1],
-            "request_bytes": len(body)}
+        for process in servers:
+            process.kill()
+            process.wait()
+
+
+def drive(base: str, room_id: str, people: int, seconds: float) -> None:
+    """The browsers of the cost measurement; prints as JSON what they sent and received."""
+    crowd = [Browser(base, f"kisi{n}") for n in range(people)]
+    accepted = [0] * people
+    for browser in crowd:
+        browser.listen(note=False)
+
+    def stroll(n: int) -> None:
+        begin = time.perf_counter() + n / people / RATE_HZ
+        for step in range(int(seconds * RATE_HZ)):
+            time.sleep(max(0.0, begin + step / RATE_HZ - time.perf_counter()))
+            accepted[n] += crowd[n].pose(room_id, step / 100, enter=step == 0)
+
+    walkers = [threading.Thread(target=stroll, args=(n,)) for n in range(people)]
+    begin = time.perf_counter()
+    for walker in walkers:
+        walker.start()
+    for walker in walkers:
+        walker.join()
+    print(json.dumps({"seconds": time.perf_counter() - begin, "poses": sum(accepted),
+                      "heard": sum(b.poses for b in crowd) / people, "bytes": sum(b.size for b in crowd) / people}))
+
+
+def measure_cost(tmp: Path, crowds: list[int], seconds: float) -> None:
+    kernel = DistraKernel(tmp / "crowd")
+    room_id = kernel.bootstrap_world(egemen="ali")["oda"].id
+    print(f"\nCost, everybody walks ({RATE_HZ} positions a second)\n"
+          "  people   positions/s   CPU of the server   heard/s by each   download of each")
+    for people in crowds:
+        server = DistraGUIServer(kernel, port=0)
+        server.start_background()
+        try:
+            begin = time.process_time()
+            done = subprocess.run([sys.executable, __file__, "--drive", f"http://127.0.0.1:{server.port}", room_id,
+                                   str(people), str(seconds)], check=True, capture_output=True, text=True)
+            cpu = time.process_time() - begin
+        finally:
+            server.stop()
+        result = json.loads(done.stdout)
+        took = result["seconds"]
+        print(f"  {people:6} {result['poses'] / took:13.0f} {100 * cpu / took:18.1f}% {result['heard'] / took:17.0f} "
+              f"{result['bytes'] / took / 1024:12.1f} KiB/s")
+    kernel.close()
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--people", type=int, nargs="+", default=[2, 5, 10])
-    ap.add_argument("--seconds", type=float, default=3.0)
-    args = ap.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--people", type=int, nargs="+", default=[2, 5, 10, 20])
+    parser.add_argument("--round-trip", type=float, nargs="+", default=[0, 50, 100], metavar="MS")
+    parser.add_argument("--seconds", type=float, default=5.0)
+    parser.add_argument("--drive", nargs=4, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.drive:
+        base, room_id, people, seconds = args.drive
+        drive(base, room_id, int(people), float(seconds))
+        return
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        kernel = DistraKernel(Path(tmp))
-        room = kernel.bootstrap_world(egemen="ali")["oda"]
-        print(f"Hub fan-out at {RATE_HZ} Hz per person ({args.seconds:.0f} s each)")
-        print("people | poses/s | CPU ms/s | CPU us/pose | events/s per listener | KiB/s per listener")
-        for n in args.people:
-            r = hub_fanout(kernel, room.id, n, args.seconds)
-            print(f"{r['people']:>6} | {r['published_per_s']:7.1f} | {r['cpu_ms_per_s']:8.1f} | {r['cpu_us_per_pose']:11.1f} | "
-                  f"{r['events_per_listener_per_s']:21.1f} | {r['kbytes_per_listener_per_s']:18.2f}")
-        h = http_round_trip(kernel, room.id)
-        print(f"\nHTTP POST /api/gui/pose on localhost: mean {h['mean_ms']:.2f} ms, p95 {h['p95_ms']:.2f} ms "
-              f"over {h['requests']} requests, {h['request_bytes']} bytes of JSON per request")
-        kernel.close()
+        measure_way(Path(tmp), args.round_trip, args.seconds)
+        measure_cost(Path(tmp), args.people, args.seconds)
 
 
 if __name__ == "__main__":

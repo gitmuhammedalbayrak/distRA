@@ -3,21 +3,49 @@
 from __future__ import annotations
 
 import urllib.request
+from contextlib import nullcontext
 from typing import Any
 
-from ..gui_common import _build_world_map, _default_desk_id, _local_actor
-from ..kernel import KernelError
+from ..construction import add_node, remove_node, rename_node
+from ..gui_common import _default_desk_id, _local_actor
+from ..kernel import DistraKernel, KernelError, Node
+from ..network import NetworkError
 from ..ontology import NodeType, OntologyError, parse_node_type
 from ..operations import overview
 from ..paper import read_paper_for_actor
 from ..search import search_documents
+from ..spatial_layout import build_world_map
 from ..travel import get_travel_state, remote_world_map
 from ..village import DECOR_CATALOG, collect_recent_agent_outputs, load_ai_providers
 from ._context import RouteContext
+from .layout import tell_people_inside
+
+_FROM_ROOM_DOWN = (NodeType.ODA, NodeType.MASA, NodeType.DOLAP, NodeType.KLASOR, NodeType.DOSYA)
+
+
+def _written(kernel: DistraKernel, node: Node | None, actor: str) -> dict[str, Any]:
+    """The text of a document and, for a formatted one, its parts; nothing for everything else."""
+    if node is None or node.node_type != NodeType.EVRAK:
+        return {"evrak_content": None, "paper_doc": None}
+    paper = read_paper_for_actor(kernel, node.id, actor=actor)
+    sealed = paper is not None and paper.get("locked")
+    return {"evrak_content": "" if sealed else kernel.read_evrak(node.id), "paper_doc": paper}
+
+
+def get_node(self: Any, ctx: RouteContext) -> None:
+    """GET /api/gui/node?node_id=&actor= : a document, or a place with what lies in it. For windows that open one after the
+    other: the whole state brings the map of the city as well."""
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+    node = ctx.kernel.get_node(query.get("node_id", [""])[0])
+    self._send_json(200, {
+        "current": node.to_dict(),
+        "children": [child.to_dict() for child in ctx.kernel.list_children(node.id)],
+        **_written(ctx.kernel, node, query.get("actor", ["egemen"])[0]),
+    })
 
 
 def get_state(self: Any, ctx: RouteContext) -> None:
-    """GET /api/gui/state (prefix)"""
+    """GET /api/gui/state (prefix): the city of a visit, or home if that is asked for (`home=1`) or cannot be reached"""
     kernel = ctx.kernel
     try:
         parsed = urllib.parse.urlparse(self.path)
@@ -32,26 +60,25 @@ def get_state(self: Any, ctx: RouteContext) -> None:
         children = [c.to_dict() for c in kernel.list_children(node_id)]
         allowed = [t.value for t in kernel.allowed_children_for(node_id)]
         audit = [e.to_dict() for e in kernel.list_audit_log(limit=12)]
-        sovereignty, world_map = _build_world_map(kernel)
+        local_actor = viewer_actor = _local_actor(kernel)
+        city: dict[str, Any] | None = None
         remote_visit: dict[str, Any] | None = None
-        if qs.get("local", ["0"])[0] != "1":
-            tstate = get_travel_state(kernel)
-            if tstate.get("active"):
+        travel = get_travel_state(kernel)
+        if travel.get("active"):
+            if qs.get("home") != ["1"]:
                 try:
-                    rem_map = remote_world_map(kernel)
-                    sovereignty = rem_map.get("sovereignty") or sovereignty
-                    world_map = rem_map.get("world_map") or world_map
-                    remote_visit = {
-                        "active": True,
-                        "route_name": tstate.get("route_name"),
-                        "endpoint": tstate.get("endpoint"),
-                        "vehicle": tstate.get("vehicle"),
-                        "remote_bina": tstate.get("remote_bina"),
-                        "remote_oda": tstate.get("remote_oda"),
-                        "arrived_at": tstate.get("arrived_at"),
-                    }
-                except Exception:
-                    remote_visit = None
+                    city = remote_world_map(kernel)
+                    viewer_actor = travel.get("actor") or local_actor
+                except (NetworkError, ValueError):
+                    pass  # the way there is closed for now: home has to do, and the page tells why
+            remote_visit = {
+                "active": city is not None,
+                **{key: travel.get(key) for key in ("route_name", "endpoint", "vehicle", "remote_identity", "remote_bina",
+                                                    "remote_oda", "arrived_at", "origin")},
+            }
+        if city is None:
+            layout_rev = ctx.hub.read_layout(kernel)  # first: a change in between leads to one more look, not to none
+            city = {**build_world_map(kernel), "layout_rev": layout_rev}
 
         active_oda = None
         room_furniture: list[dict[str, Any]] = []
@@ -65,20 +92,11 @@ def get_state(self: Any, ctx: RouteContext) -> None:
                 ]
                 break
 
-        evrak_content = None
-        paper_doc = None
         sessions = None
         board = None
-        req_actor = qs.get("actor", ["egemen"])[0]
-        if current is not None:
-            if current.node_type == NodeType.EVRAK:
-                evrak_content = kernel.read_evrak(current.id)
-                paper_doc = read_paper_for_actor(kernel, current.id, actor=req_actor)
-                if paper_doc is not None and paper_doc.get("locked"):
-                    evrak_content = ""
-            if active_oda is not None:
-                sessions = [s.to_dict() for s in kernel.list_room_sessions(active_oda.id)]
-                board = [m.to_dict() for m in kernel.list_room_messages(active_oda.id)]
+        if active_oda is not None:
+            sessions = [s.to_dict() for s in kernel.list_room_sessions(active_oda.id)]
+            board = [m.to_dict() for m in kernel.list_room_messages(active_oda.id)]
 
         self._send_json(
             200,
@@ -87,17 +105,17 @@ def get_state(self: Any, ctx: RouteContext) -> None:
                 "ancestors": ancestors,
                 "children": children,
                 "allowed": allowed,
-                "evrak_content": evrak_content,
-                "paper_doc": paper_doc,
+                **_written(kernel, current, qs.get("actor", ["egemen"])[0]),
                 "sessions": sessions,
                 "board": board,
                 "audit": audit,
-                "sovereignty": sovereignty,
-                "world_map": world_map,
+                "sovereignty": city.get("sovereignty"),
+                "world_map": city.get("world_map") or [],
+                "terrain": city.get("terrain"),  # hosts of version 1.3 do not tell; then the browser works it out
+                "layout_rev": city.get("layout_rev", 0),
                 "remote_visit": remote_visit,
-                "viewer_actor": (
-                    get_travel_state(kernel).get("actor") if remote_visit else None
-                ) or _local_actor(kernel),
+                "viewer_actor": viewer_actor,
+                "local_actor": local_actor,
                 "active_oda": active_oda.to_dict() if active_oda else None,
                 "room_furniture": room_furniture,
                 "recent_agent_outputs": collect_recent_agent_outputs(kernel, limit=12),
@@ -114,8 +132,12 @@ def post_create(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/create"""
     data = ctx.data
     kernel = ctx.kernel
-    node = kernel.create_node(
-        parse_node_type(data["node_type"]),
+    kind = parse_node_type(data["node_type"])
+    if kind == NodeType.ULKE:
+        ctx.require_master()
+    node = add_node(
+        kernel,
+        kind,
         data["name"],
         owner=data.get("actor", "egemen"),
         parent_id=data.get("parent_id"),
@@ -126,41 +148,24 @@ def post_create(self: Any, ctx: RouteContext) -> None:
 
 def post_rename(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/rename"""
-    data = ctx.data
-    kernel = ctx.kernel
-    node = kernel.rename_node(
-        data["node_id"],
-        data["new_name"],
-        actor=data.get("actor"),
-    )
-    self._send_json(200, node.to_dict())
-    return
+    actor = ctx.data.get("actor") or _local_actor(ctx.kernel)
+    self._send_json(200, rename_node(ctx.kernel, str(ctx.data["node_id"]), str(ctx.data["new_name"]), actor=actor).to_dict())
 
 
 def post_delete(self: Any, ctx: RouteContext) -> None:
-    """POST /api/gui/delete"""
-    data = ctx.data
-    kernel = ctx.kernel
-    count = kernel.delete_node(
-        data["node_id"],
-        actor=data.get("actor"),
-    )
-    self._send_json(200, {"deleted": count})
-    return
+    """POST /api/gui/delete ; `only_empty` for who takes back that they have made it"""
+    actor = ctx.data.get("actor") or _local_actor(ctx.kernel)
+    gone = remove_node(ctx.kernel, str(ctx.data["node_id"]), actor=actor, only_empty=bool(ctx.data.get("only_empty", False)))
+    tell_people_inside(ctx, gone, actor)
+    self._send_json(200, {"deleted": gone["nodes"]})
 
 
 def post_evrak(self: Any, ctx: RouteContext) -> None:
-    """POST /api/gui/evrak"""
+    """POST /api/gui/evrak ; with `new` a document of the same name is not written over"""
     data = ctx.data
-    kernel = ctx.kernel
-    evrak = kernel.write_evrak(
-        data["parent_id"],
-        data["name"],
-        data.get("content", ""),
-        owner=data.get("actor", "egemen"),
-    )
+    with ctx.new_name() if data.get("new") else nullcontext(data["name"]) as name:
+        evrak = ctx.kernel.write_evrak(data["parent_id"], name, data.get("content", ""), owner=data.get("actor", "egemen"))
     self._send_json(200, evrak.to_dict())
-    return
 
 
 def get_operations(self: Any, ctx: RouteContext) -> None:
@@ -169,11 +174,17 @@ def get_operations(self: Any, ctx: RouteContext) -> None:
 
 def get_search(self: Any, ctx: RouteContext) -> None:
     query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("q", [""])[0]
-    matches = search_documents(ctx.kernel, actor=_local_actor(ctx.kernel), query=query)
+    matches = search_documents(ctx.kernel, actor=_local_actor(ctx.kernel), query=query, folders=True)
+    for match in matches:       # from the room down to the document, so that one can be led there
+        node = ctx.kernel.get_node(match["id"])
+        match["node_type"], match["doc_kind"] = node.node_type.value, (node.metadata or {}).get("doc_kind")
+        match["place"] = [{"id": n.id, "node_type": n.node_type.value, "name": n.name}
+                          for n in ctx.kernel.get_ancestors(node.id) if n.node_type in _FROM_ROOM_DOWN and n.id != node.id]
     self._send_json(200, {"results": matches})
 
 
 GET_ROUTES = {
+    "/api/gui/node": get_node,
     "/api/gui/operations": get_operations,
     "/api/gui/search": get_search,
 }

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from distra.gui import DistraGUIServer
 from distra.kernel import DistraKernel
+from distra.ontology import NodeType
 
 DESK = "/turkiye/disk0/ana-beylik/saray/kat-1/ana-oda/main"
 
@@ -40,6 +41,44 @@ class EvrakGuiApiTests(unittest.TestCase):
     def get(self, path: str) -> tuple[bytes, str]:
         with urllib.request.urlopen(self.base + path, timeout=20) as resp:
             return resp.read(), resp.headers["Content-Type"]
+
+    def test_search_says_where_a_document_lies_and_what_it_is(self) -> None:
+        room = self.kernel.get_node(self.desk.parent_id)
+        cabinet = self.kernel.create_node(NodeType.DOLAP, "arsiv", owner="ali", parent_id=room.id)
+        file = self.kernel.create_node(NodeType.DOSYA, "cagrilar", owner="ali", parent_id=cabinet.id)
+        for parent, name in ((self.desk.id, "cagri.paper"), (file.id, "eski-cagri.paper")):
+            self.post("/api/gui/document/create", {
+                "actor": "ali", "parent_id": parent, "name": name, "title": "Çağrı", "template": "tutanak", "fields": {}})
+        body, _ = self.get("/api/gui/search?q=CAGRI")
+        found = {match["name"]: match for match in json.loads(body)["results"]}
+        self.assertEqual([step["name"] for step in found["cagri.paper"]["place"]], [room.name, "main"])
+        self.assertEqual([step["node_type"] for step in found["eski-cagri.paper"]["place"]], ["oda", "dolap", "dosya"])
+        self.assertEqual(found["cagri.paper"]["doc_kind"], "document")
+        self.assertEqual([step["name"] for step in found["cagrilar"]["place"]], [room.name, "arsiv"])
+        self.assertEqual({name: match["node_type"] for name, match in found.items()},
+                         {"cagrilar": "dosya", "cagri.paper": "evrak", "eski-cagri.paper": "evrak"})
+
+    def test_a_document_comes_without_the_map_of_the_city(self) -> None:
+        def node(node_id: str, actor: str = "ali") -> dict:
+            return json.loads(self.get(f"/api/gui/node?node_id={node_id}&actor={actor}")[0])
+
+        note = self.kernel.write_evrak(self.desk.id, "not.txt", "Süt, ekmek", owner="ali")
+        letter, envelope = (self.post("/api/gui/paper/create", {
+            "actor": "ali", "parent_id": self.desk.id, "name": f"{kind}.paper", "doc_kind": kind, "body": "Gizli", "recipient": "veli",
+        })["evrak"]["id"] for kind in ("letter", "envelope"))
+        self.post("/api/gui/paper/envelope/enclose", {"actor": "ali", "envelope_id": envelope, "letter_id": letter})
+        self.post("/api/gui/paper/envelope/seal", {"actor": "ali", "envelope_id": envelope})
+
+        desk = node(self.desk.id)
+        self.assertEqual(set(desk), {"current", "children", "evrak_content", "paper_doc"})
+        self.assertTrue({"not.txt", "letter.paper", "envelope.paper"} <= {child["name"] for child in desk["children"]})
+        self.assertEqual((node(note.id)["evrak_content"], node(note.id)["paper_doc"]), ("Süt, ekmek", None))
+        self.assertEqual(node(envelope)["paper_doc"]["enclosed_doc"]["body"], "Gizli", "who has written it reads it")
+        for stranger in (node(envelope, "ayse"), json.loads(self.get(f"/api/gui/state?node_id={envelope}&actor=ayse")[0])):
+            self.assertEqual((stranger["evrak_content"], stranger["paper_doc"]["enclosed_doc"], stranger["paper_doc"]["locked"]), ("", None, True))
+        with self.assertRaises(urllib.error.HTTPError) as gone:
+            node("yok")
+        self.assertEqual(gone.exception.code, 400)
 
     def test_official_letter_flow_and_exports(self) -> None:
         created = self.post("/api/gui/document/create", {
@@ -87,6 +126,41 @@ class EvrakGuiApiTests(unittest.TestCase):
                                                  "name": "defter.json", "title": "Defter"})
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.post("/api/gui/paper/page/remove", {"actor": "ali", "evrak_id": bound["node"]["id"], "page_no": 1})
+        self.assertEqual(cm.exception.code, 400)
+
+    def test_a_new_document_never_writes_over_another_one(self) -> None:
+        first = self.post("/api/gui/paper/create", {"actor": "ali", "parent_id": self.desk.id, "name": "ad.paper",
+                                                    "doc_kind": "letter", "body": "Kalsın."})["evrak"]["id"]
+        leaf = self.post("/api/gui/leaf/create", {"actor": "ali", "parent_id": self.desk.id, "name": "y.paper"})["node"]["id"]
+        forms: dict[str, dict] = {
+            "evrak": {"content": "", "new": True}, "paper/create": {"doc_kind": "sheet"}, "leaf/create": {}, "workbook/create": {"title": "Hesap"},
+            "document/create": {"title": "Belge"}, "resmi/create": {"fields": {}}, "muhasebe/create": {"unvan": "X A.Ş."},
+            "leaf/bind": {"leaf_ids": [leaf], "target_parent_id": self.desk.id, "title": "Defter"},
+            "resmi/tekit": {"kayit_id": 1}, "resmi/zarf": {"evrak_id": first},
+        }
+        for route, fields in forms.items():
+            with self.subTest(route), self.assertRaises(urllib.error.HTTPError) as cm:
+                self.post(f"/api/gui/{route}", {"actor": "ali", "parent_id": self.desk.id, "name": "ad.paper", **fields})
+            self.assertEqual(cm.exception.code, 400)
+            self.assertIn("Başka bir ad verin", json.loads(cm.exception.read())["error"])
+        paper, _ = self.get(f"/api/gui/paper?evrak_id={first}&actor=ali")
+        self.assertEqual(json.loads(paper)["paper"]["body"], "Kalsın.")
+        self.kernel.get_node(leaf)
+
+    def test_loose_leaves_can_be_written_on(self) -> None:
+        def leaf(name: str, ruling: str) -> str:
+            return self.post("/api/gui/leaf/create", {"actor": "ali", "parent_id": self.desk.id, "name": name,
+                                                      "ruling": ruling})["node"]["id"]
+
+        lined, ledger = leaf("not.paper", "lined"), leaf("kasa.paper", "ledger")
+        write = "/api/gui/paper/update"
+        doc = self.post(write, {"actor": "ali", "evrak_id": lined, "fields": {"title": "Alışveriş", "content": "süt\nekmek"}})
+        self.assertEqual((doc["paper"]["cover"]["title"], doc["paper"]["content"]), ("Alışveriş", "süt\nekmek"))
+        doc = self.post(write, {"actor": "ali", "evrak_id": ledger, "fields": {"rows": [
+            {"tarih": "2026-12-24", "aciklama": "Kira", "borc": "1250.5", "alacak": ""}]}})
+        self.assertEqual(doc["paper"]["rows"][0]["cells"], {"tarih": "2026-12-24", "aciklama": "Kira", "borc": 1250.5, "alacak": ""})
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.post(write, {"actor": "ali", "evrak_id": ledger, "fields": {"rows": [{"borc": "çok"}]}})
         self.assertEqual(cm.exception.code, 400)
 
 

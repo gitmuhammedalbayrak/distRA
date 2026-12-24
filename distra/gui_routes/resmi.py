@@ -57,13 +57,22 @@ def get_resmi_dogrula(self: Any, ctx: RouteContext) -> None:
     _get_json(self, lambda q: akis.dogrula(ctx.kernel, q["evrak_id"]))
 
 
+def _require_clerk(ctx: RouteContext) -> None:
+    """Who may write on the desk of the document service keeps its registers, and so does the master of the city."""
+    kernel, desk = ctx.kernel, resmi.load_settings(ctx.kernel).get("evrak_servisi_masa_id")
+    if not (desk and kernel.has_node(desk) and kernel.can_write(_actor(ctx.data), desk)):
+        ctx.require_master()
+
+
 def post_resmi_settings(self: Any, ctx: RouteContext) -> None:
+    ctx.require_master()
     self._send_json(200, {"ayarlar": resmi.save_settings(ctx.kernel, dict(ctx.data.get("ayarlar") or {}))})
 
 
 def post_resmi_create(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = resmi.create(ctx.kernel, d["parent_id"], d["name"], owner=_actor(d), fields=dict(d.get("fields") or {}))
+    with ctx.new_name() as name:
+        node, doc = resmi.create(ctx.kernel, d["parent_id"], name, owner=_actor(d), fields=dict(d.get("fields") or {}))
     self._send_json(200, {"node": node.to_dict(), "paper": doc, "bulgular": resmi.lint(resmi.effective(doc))})
 
 
@@ -103,6 +112,7 @@ def post_resmi_adim(self: Any, ctx: RouteContext) -> None:
 
 
 def post_resmi_gelen(self: Any, ctx: RouteContext) -> None:
+    _require_clerk(ctx)
     d = dict(ctx.data)
     actor = _actor(d)
     allowed = {"gonderen", "konu", "belge_sayisi", "belge_tarihi", "ek_sayisi", "ivedilik", "sure_gun", "talep_turu",
@@ -112,6 +122,7 @@ def post_resmi_gelen(self: Any, ctx: RouteContext) -> None:
 
 
 def post_resmi_havale(self: Any, ctx: RouteContext) -> None:
+    _require_clerk(ctx)
     d = ctx.data
     self._send_json(200, {"havale": kayit.havale(ctx.kernel, int(d["kayit_id"]), actor=_actor(d), hedef=d["hedef"],
                                                  amac=d.get("amac", "geregi"), not_=d.get("not", ""),
@@ -119,14 +130,16 @@ def post_resmi_havale(self: Any, ctx: RouteContext) -> None:
 
 
 def post_resmi_defter_kur(self: Any, ctx: RouteContext) -> None:
+    ctx.require_master()  # it names the one desk of the document service
     d = ctx.data
     self._send_json(200, {"defterler": kayit.defterleri_kur(ctx.kernel, d["masa_id"], actor=_actor(d))})
 
 
 def post_resmi_tekit(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    self._send_json(200, {"paper": kayit.tekit_hazirla(ctx.kernel, int(d["kayit_id"]), d["parent_id"], d["name"],
-                                                       actor=_actor(d))})
+    with ctx.new_name() as name:
+        doc = kayit.tekit_hazirla(ctx.kernel, int(d["kayit_id"]), d["parent_id"], name, actor=_actor(d))
+    self._send_json(200, {"paper": doc})
 
 
 def get_resmi_kod(self: Any, ctx: RouteContext) -> None:
@@ -177,9 +190,10 @@ def get_resmi_ara(self: Any, ctx: RouteContext) -> None:
 
 def post_resmi_zarf(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = fiziksel.zarf_hazirla(ctx.kernel, d["evrak_id"], d["parent_id"], d["name"], actor=_actor(d),
-                                      muhatap_actor=d.get("muhatap_actor"), kisiye_ozel=bool(d.get("kisiye_ozel")),
-                                      ek_sayfa=int(d.get("ek_sayfa") or 0))
+    with ctx.new_name() as name:
+        node, doc = fiziksel.zarf_hazirla(ctx.kernel, d["evrak_id"], d["parent_id"], name, actor=_actor(d),
+                                          muhatap_actor=d.get("muhatap_actor"), kisiye_ozel=bool(d.get("kisiye_ozel")),
+                                          ek_sayfa=int(d.get("ek_sayfa") or 0))
     self._send_json(200, {"node": node.to_dict(), "paper": doc})
 
 
@@ -200,10 +214,12 @@ def post_resmi_zarf_ac(self: Any, ctx: RouteContext) -> None:
 
 
 def post_resmi_gunluk_muhurle(self: Any, ctx: RouteContext) -> None:
+    ctx.require_master()
     self._send_json(200, eortam.gunluk_muhurle(ctx.kernel))
 
 
 def post_resmi_dosya_plani(self: Any, ctx: RouteContext) -> None:
+    ctx.require_master()
     d = ctx.data
     plan = arsiv.dosya_plani_ice_aktar(ctx.kernel, str(d["csv"]), birlestir=bool(d.get("birlestir", True)))
     self._send_json(200, {"dosya_plani": plan})

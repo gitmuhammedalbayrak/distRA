@@ -40,8 +40,9 @@ def get_muhasebe_export(self: Any, ctx: RouteContext) -> None:
 
 def post_muhasebe_create(self: Any, ctx: RouteContext) -> None:
     d = ctx.data
-    node, doc = M.create_books(ctx.kernel, d["parent_id"], d["name"], owner=_actor(d), unvan=str(d["unvan"]),
-                               donem=str(d.get("donem") or ""), vkn=str(d.get("vkn") or ""))
+    with ctx.new_name() as name:
+        node, doc = M.create_books(ctx.kernel, d["parent_id"], name, owner=_actor(d), unvan=str(d["unvan"]),
+                                   donem=str(d.get("donem") or ""), vkn=str(d.get("vkn") or ""))
     self._send_json(200, {"node": node.to_dict(), "paper": doc})
 
 

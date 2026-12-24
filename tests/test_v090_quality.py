@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 import urllib.error
@@ -42,7 +43,7 @@ class GuiRouteSplitTests(unittest.TestCase):
                      "/api/gui/venues/library/publish", "/api/gui/staff/run"):
             self.assertIsNotNone(gui_routes.find_post(path), path)
         self.assertEqual(len(gui_routes.POST_ROUTES),
-                         48 + len(gui_routes.evrak.POST_ROUTES) + len(gui_routes.resmi.POST_ROUTES)
+                         56 + len(gui_routes.evrak.POST_ROUTES) + len(gui_routes.resmi.POST_ROUTES)
                          + len(gui_routes.muhasebe.POST_ROUTES) + 1 + len(gui_routes.gorev.POST_ROUTES))  # + v0.10, v0.11, v1.1, v1.2
         self.assertIsNone(gui_routes.find_post("/api/gui/yok"))
 
@@ -72,18 +73,22 @@ class GuiRouteSplitTests(unittest.TestCase):
 
 
 class World3DModuleTests(unittest.TestCase):
-    """#44: world3d.js is a native ES module entry with helpers in web/js/world3d/."""
+    """#44: world3d.js is a native ES module entry; it loads three.js and web/js/world3d/main.js on demand."""
 
-    MODULES = ("scene", "people", "furniture", "travel", "presence")
+    MODULES = ("main", "render", "player", "people3d", "worldsync", "chat3d")
 
-    def test_index_loads_world3d_as_module_and_modules_are_imported(self) -> None:
+    def test_index_loads_world3d_as_module_and_every_import_exists(self) -> None:
         html = (ROOT / "distra" / "web" / "index.html").read_text(encoding="utf-8")
         self.assertIn('<script type="module" src="/web/js/world3d.js"></script>', html)
         entry = (ROOT / "distra" / "web" / "js" / "world3d.js").read_text(encoding="utf-8")
-        self.assertIn("window.render3DTwin = render3DTwin;", entry)
+        self.assertIn("window.render3DTwin =", entry)
+        self.assertIn('import("./world3d/main.js")', entry)
+        folder = ROOT / "distra" / "web" / "js" / "world3d"
         for name in self.MODULES:
-            self.assertIn(f'from "./world3d/{name}.js"', entry)
-            self.assertTrue((ROOT / "distra" / "web" / "js" / "world3d" / f"{name}.js").is_file())
+            self.assertTrue((folder / f"{name}.js").is_file(), name)
+        for path in folder.rglob("*.js"):
+            for target in re.findall(r'from "(\.[^"]+)"', path.read_text(encoding="utf-8")):
+                self.assertTrue((path.parent / target).is_file(), f"{path.name} imports {target}")
 
     def test_node_check_passes_on_every_module(self) -> None:
         import shutil
@@ -93,7 +98,7 @@ class World3DModuleTests(unittest.TestCase):
         if node is None:
             self.skipTest("node yok")
         files = [ROOT / "distra" / "web" / "js" / "world3d.js",
-                 *sorted((ROOT / "distra" / "web" / "js" / "world3d").glob("*.js"))]
+                 *sorted((ROOT / "distra" / "web" / "js" / "world3d").rglob("*.js"))]
         for path in files:
             proc = subprocess.run([node, "--check", str(path)], capture_output=True, timeout=60)
             self.assertEqual(proc.returncode, 0, f"{path.name}: {proc.stderr!r}")

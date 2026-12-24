@@ -23,7 +23,8 @@ from distra.desk_terminal import run_restricted_command, safe_calc
 from distra.gui import DistraGUIServer
 from distra.kernel import DistraKernel, PermissionDeniedError
 from distra.network import DistraNetClient, DistraNetServer, NetworkError
-from distra.ontology import NodeType
+from distra.ontology import NodeType, Role
+from distra.paper import create_envelope, create_letter, enclose_in_envelope, seal_envelope
 from distra.public_spaces import create_cafe_venue
 from distra.spatial_layout import build_presence, build_world_map
 from distra.travel import add_route
@@ -95,6 +96,7 @@ class TestPresenceAndRemoteDesk(unittest.TestCase):
         self.assertEqual(state["viewer_actor"], "alice")
         self.assertEqual(state["remote_visit"]["remote_oda"]["name"], "giris")
         self.assertTrue(state["remote_visit"]["arrived_at"])
+        self.assertEqual(state["remote_visit"]["origin"]["arazi"], "marmara")
 
     def test_host_sees_visitor_and_visitor_sees_host_live(self) -> None:
         self._embark()
@@ -105,7 +107,7 @@ class TestPresenceAndRemoteDesk(unittest.TestCase):
         st, pres_b = _call(self.b, "GET", "/api/gui/presence")
         self.assertEqual(st, 200)
         self.assertEqual(_actors(pres_b["rooms"], giris_id), {"alice": "visitor"})
-        _, buildings = build_world_map(self.k_b)
+        buildings = build_world_map(self.k_b)["world_map"]
         agents = [a for b in buildings for f in b["floors"] for r in f["rooms"] if r["id"] == giris_id for a in r["agents"]]
         self.assertEqual([a["actor"] for a in agents], ["alice"])
 
@@ -158,6 +160,61 @@ class TestPresenceAndRemoteDesk(unittest.TestCase):
             self.assertEqual(res["mode"], "restricted")
             self.assertTrue(res["blocked"])
 
+    def test_visitor_is_told_beforehand_where_writing_is_allowed(self) -> None:
+        self._embark()
+        desk = self.salon_desk.id
+        listing = f"/api/gui/travel/remote-ls?path={self.k_b.format_path(desk)}"
+        help_text = {"node_id": desk, "cmd": "help", "remote": True}
+        st, res = _call(self.a, "GET", listing)
+        self.assertEqual((st, res["writable"], [n["name"] for n in res["items"]]), (200, False, ["menu.txt"]))
+        self.assertNotIn("write", _call(self.a, "POST", "/api/gui/terminal", help_text)[1]["output"])
+        self.k_b.grant_access(desk, "alice", Role.ESYA_SAHIBI, by_actor="bob")
+        self.assertTrue(_call(self.a, "GET", listing)[1]["writable"])
+        self.assertIn("write <evrak>", _call(self.a, "POST", "/api/gui/terminal", help_text)[1]["output"])
+
+    def test_a_visitor_changes_the_document_they_opened_and_no_other(self) -> None:
+        """Names may hold blanks. The terminal takes a word for the name, so programs send it beside the command."""
+        self._embark()
+        desk = self.salon_desk.id
+        self.k_b.grant_access(desk, "alice", Role.ESYA_SAHIBI, by_actor="bob")
+        self.k_b.write_evrak(desk, "Toplantı notu.txt", "Pazartesi 10:00", owner="bob")
+
+        def write(name: str, text: str, **more: object) -> dict:
+            word = "-".join(name.split())
+            body = {"node_id": desk, "cmd": f"write {word} {text}", "name": name, "remote": True, **more}
+            return _call(self.a, "POST", "/api/gui/terminal", body)[1]
+
+        def papers() -> dict[str, str]:
+            return {p.name: self.k_b.read_evrak(p.id) for p in self.k_b.list_children(desk, NodeType.EVRAK)}
+        self.assertEqual(write("Toplantı notu.txt", "Salı 14:00\niki satır")["output"], "Kaydedildi: Toplantı notu.txt")
+        self.assertEqual(papers(), {"menu.txt": "cay 10", "Toplantı notu.txt": "Salı 14:00\niki satır"})
+        refused = write("menu.txt", "Boş", new=True)
+        self.assertTrue(refused["blocked"])
+        self.assertIn("Başka bir ad verin", refused["output"])
+        self.assertEqual(write("Alışveriş listesi.txt", "Süt", new=True)["output"], "Kaydedildi: Alışveriş listesi.txt")
+        self.assertEqual(papers(), {"menu.txt": "cay 10", "Toplantı notu.txt": "Salı 14:00\niki satır", "Alışveriş listesi.txt": "Süt"})
+        # As a person types it, and as cities send it that do not know the names beside the command.
+        typed = {"node_id": desk, "cmd": "write not.txt bir iki", "remote": True}
+        self.assertEqual(_call(self.a, "POST", "/api/gui/terminal", typed)[1]["output"], "Kaydedildi: not.txt")
+        self.assertEqual(papers()["not.txt"], "bir iki")
+        status, answer = _call(self.a, "POST", "/api/gui/terminal", {"node_id": None, "cmd": "read menu.txt", "remote": True})
+        self.assertEqual((status, answer["error"]), (400, "node_id gerekli"))
+
+    def test_visitor_reads_the_papers_of_a_desk_but_no_sealed_envelope(self) -> None:
+        desk = self.salon_desk.id
+        letter, _ = create_letter(self.k_b, desk, "davet.paper", owner="bob", body="Bahçede görüşelim.")
+        envelope, _ = create_envelope(self.k_b, desk, "zarf.paper", owner="bob", sender="bob", recipient="ayse")
+        enclose_in_envelope(self.k_b, envelope.id, letter.id, actor="bob")
+        seal_envelope(self.k_b, envelope.id, actor="bob")
+        city = DistraNetClient(self.net_url)
+        city.request_visitor_token("alice")
+        path = self.k_b.format_path(desk)
+        self.assertIn("Bahçede", city.read_evrak(f"{path}/davet.paper")["content"])
+        with self.assertRaises(NetworkError) as ctx:
+            city.read_evrak(f"{path}/zarf.paper")
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertIn("mühürlü", str(ctx.exception))
+
     def test_network_mutations_require_visitor_token(self) -> None:
         anon = DistraNetClient(self.net_url)
         with self.assertRaises(NetworkError) as ctx:
@@ -178,6 +235,23 @@ class TestPresenceAndRemoteDesk(unittest.TestCase):
         self.k_a.join_room(oda_id, actor="ajan-1", actor_kind="agent", masa_name="ajan-masa", create_masa=True)
         conn.execute("UPDATE sessions SET last_seen = ? WHERE actor = 'ajan-1'", (old,))
         self.assertEqual(_actors(build_presence(self.k_a), oda_id), {"ajan-1": "agent"})
+
+    def test_the_time_of_joining_is_that_of_the_present_stay(self) -> None:
+        room = self.k_a.list_nodes_by_type(NodeType.ODA)[0].id
+        conn = self.k_a._connect_readonly()  # noqa: SLF001
+        old = (datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds")
+        for enter in (
+            lambda: self.k_a.move_presence(room, actor="alice"),
+            lambda: self.k_a.join_room(room, actor="alice", create_masa=True),
+        ):
+            enter()
+            conn.execute("UPDATE sessions SET joined_at = ? WHERE actor = 'alice'", (old,))
+            self.assertEqual(enter().joined_at, old)  # has been here all the time
+            conn.execute("UPDATE sessions SET last_seen = ? WHERE actor = 'alice'", (old,))
+            self.assertGreater(enter().joined_at, old)  # went without a word and is back
+            conn.execute("UPDATE sessions SET joined_at = ? WHERE actor = 'alice'", (old,))
+            self.k_a.leave_room(room, "alice")
+            self.assertGreater(enter().joined_at, old)
 
     def test_departure_clears_visitor_from_every_room(self) -> None:
         self._embark()

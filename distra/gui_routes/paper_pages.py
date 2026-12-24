@@ -63,12 +63,7 @@ def get_paper_export(self: Any, ctx: RouteContext) -> None:
         stem = node.name.rsplit(".", 1)[0] if "." in node.name else node.name
         safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-") or "tablo"
         filename = f"{safe_stem}-sayfa{page_no}.{fmt}"
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._send_body(200, body, ctype, ("Content-Disposition", f'attachment; filename="{filename}"'))
     except PermissionDeniedError as exc:
         self._send_json(403, {"error": str(exc)})
     except (PaperError, OntologyError, ValueError) as exc:

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .furnishing import join_room
 from .kernel import DistraKernel
 from .ollama_agent import generate_specialist_report
 from .ontology import NodeType
@@ -151,12 +152,11 @@ MEDICAVET_ROLES: tuple[DepartmentRole, ...] = (
 
 def ensure_medicavet_building(kernel: DistraKernel, *, owner: str = "fedg") -> dict[str, str]:
     """Ensure the Medicavet building, floor, and department rooms exist."""
-    countries = kernel.list_children(None, NodeType.ULKE)
-    if not countries:
+    ulke = kernel.home_country()
+    if ulke is None:
         world = kernel.bootstrap_world(egemen=owner)
         beylik = world["beylik"]
     else:
-        ulke = countries[0]
         arazis = kernel.list_children(ulke.id, NodeType.ARAZI)
         arazi = arazis[0] if arazis else kernel.ensure_node(NodeType.ARAZI, "disk0", owner=owner, parent_id=ulke.id)
         beyliks = kernel.list_children(arazi.id, NodeType.BEYLIK)
@@ -198,13 +198,7 @@ def run_medicavet_department(
     for idx, role in enumerate(MEDICAVET_ROLES):
         oda_path = room_paths[role.oda_name]
         oda_node = kernel.resolve_path(oda_path)
-        kernel.join_room(
-            oda_node.id,
-            actor=role.actor,
-            actor_kind="agent",
-            masa_name=role.masa_name,
-            create_masa=True,
-        )
+        join_room(kernel, oda_node.id, actor=role.actor, actor_kind="agent", masa_name=role.masa_name)
         task = role.task_template.format(
             oda_path=oda_path,
             masa_name=role.masa_name,

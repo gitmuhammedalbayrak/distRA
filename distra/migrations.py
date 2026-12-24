@@ -182,12 +182,29 @@ def _resmi_eortam(conn: sqlite3.Connection) -> None:
     )
 
 
+def _visitors(conn: sqlite3.Connection) -> None:
+    """v6: who has come from another city, and under which name they are known here (`distra/visitors.py`)."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS visitors (
+            name_key TEXT NOT NULL,
+            origin TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            actor_key TEXT NOT NULL UNIQUE,
+            until TEXT NOT NULL,
+            PRIMARY KEY (name_key, origin)
+        )
+        """
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline-v0.7.0", _baseline),
     Migration(2, "schema-migrations-log", _migration_log),
     Migration(3, "evrak-registers", _evrak_registers),
     Migration(4, "resmi-yazisma", _resmi_yazisma),
     Migration(5, "resmi-eortam", _resmi_eortam),
+    Migration(6, "visitors", _visitors),
 )
 
 SCHEMA_VERSION = MIGRATIONS[-1].version

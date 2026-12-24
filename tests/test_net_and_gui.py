@@ -74,9 +74,7 @@ class TestDistraNetworkAndGUI(unittest.TestCase):
             with urllib.request.urlopen(f"{base}/") as resp:
                 html = resp.read().decode("utf-8")
                 self.assertIn("distRA Spatial Desktop", html)
-                self.assertIn("TPS (3. Şahıs)", html)
-                self.assertIn("FPS (1. Şahıs)", html)
-                self.assertIn("renderer.xr.enabled = true", html)
+                self.assertIn('id="twin3d-canvas"', html)
 
             # Default GUI state (no node_id) must land directly on sovereign's main desk
             # with distRA-Nedir.txt and Sistem-Ayrintilari binder
@@ -225,7 +223,7 @@ class TestDistraNetworkAndGUI(unittest.TestCase):
             for asset_path, expected_snippet in [
                 ("/web/app.css", ".desk-surface"),
                 ("/web/js/desktop.js", "function switchTab"),
-                ("/web/js/world3d.js", "async function render3DTwin"),
+                ("/web/js/world3d.js", "window.render3DTwin"),
                 ("/web/js/staff.js", "async function loadStaffView"),
             ]:
                 with urllib.request.urlopen(f"{base}{asset_path}") as resp:

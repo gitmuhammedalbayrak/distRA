@@ -373,7 +373,7 @@ class RegisterTests(WorldCase):
 
         self.assertEqual(len(_load_paper_doc(self.k, ids[0])[1]["rows"]), 1)
         self.assertEqual(len(_load_paper_doc(self.k, ids[1])[1]["rows"]), 1)
-        _, buildings = build_world_map(self.k)
+        buildings = build_world_map(self.k)["world_map"]
         models = {ev["id"]: ev["model_id"] for b in buildings for fl in b.get("floors", [])
                   for rm in fl.get("rooms", []) for ev in rm.get("evraks", [])}
         self.assertEqual(models.get(ids[0]), "evrak-defter-ciltli")

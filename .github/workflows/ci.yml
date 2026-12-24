@@ -24,8 +24,9 @@ jobs:
           node-version: "22"
       - name: Check Web JavaScript syntax
         run: |
-          for file in distra/web/js/*.js distra/web/js/world3d/*.js; do node --check "$file"; done
-          node --test tests/js/*.test.mjs
+          find distra/web/js tools -name "*.js" -not -path "*/vendor/*" -print0 | xargs -0 -n1 node --check
+          find tools -name "*.mjs" -print0 | xargs -0 -n1 node --check
+          node --test --test-timeout=120000 tests/js/*.test.mjs
       - name: Import and version smoke check
         run: python3 -c "import distra, distra.mcp_server as m; assert distra.__version__ == m.SERVER_VERSION; print('distra', distra.__version__)"
       - name: Run unit tests
@@ -94,7 +95,7 @@ jobs:
   # Browser end-to-end tests of the 3D interface (#46): headless Chromium through Playwright.
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45  # without a graphics card a 3D page needs ten seconds and more until it is there
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

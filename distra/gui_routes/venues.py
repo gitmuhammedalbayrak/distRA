@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
-from ..gui_common import _build_world_map
-from ..kernel import KernelError, PermissionDeniedError
+from ..furnishing import furnish
+from ..kernel import KernelError, NodeType, PermissionDeniedError
 from ..network import DistraNetClient, NetworkError
 from ..public_spaces import (
     configure_public_venue,
@@ -20,7 +21,7 @@ from ..public_spaces import (
     search_library_books,
     unpublish_book,
 )
-from ..travel import get_travel_state
+from ..travel import introduce, visit_client
 from ._context import RouteContext
 
 
@@ -57,13 +58,8 @@ def get_library_books(self: Any, ctx: RouteContext) -> None:
             self._send_json(200, {"books": books})
             return
         if remote:
-            st = get_travel_state(kernel)
-            if not st.get("active") or not st.get("endpoint"):
-                raise ValueError("Aktif uzak ziyaret oturumu yok.")
-            rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
-            books = rc.library_books(
+            books = visit_client(kernel).library_books(
                 building_id=b_id, query=q_val, title=t_val, author=a_val, subject=s_val,
-                actor=st.get("actor") or actor,
             )
             self._send_json(200, {"books": books})
             return
@@ -81,7 +77,7 @@ def get_library_books(self: Any, ctx: RouteContext) -> None:
         self._send_json(403, {"error": str(exc)})
     except NetworkError as exc:
         code = exc.status_code if exc.status_code in (401, 403) else 502
-        self._send_json(code, {"error": str(exc)})
+        self._send_json(code, {"error": exc.words})
     except (KernelError, ValueError) as exc:
         self._send_json(400, {"error": str(exc)})
     return
@@ -100,44 +96,47 @@ def get_library_book(self: Any, ctx: RouteContext) -> None:
         endpoint = qs.get("endpoint", [""])[0].strip()
         if endpoint:
             rc = DistraNetClient(endpoint, timeout=4.0)
-            rc.request_visitor_token(actor)
+            introduce(kernel, rc, actor)
             self._send_json(200, rc.library_book(evrak_id))
             return
         if remote:
-            st = get_travel_state(kernel)
-            if not st.get("active") or not st.get("endpoint"):
-                raise ValueError("Aktif uzak ziyaret oturumu yok.")
-            rc = DistraNetClient(st["endpoint"], token=st.get("token"), timeout=4.0)
-            self._send_json(200, rc.library_book(evrak_id))
+            self._send_json(200, visit_client(kernel).library_book(evrak_id))
             return
         self._send_json(200, read_published_book(kernel, evrak_id, actor=actor))
     except PermissionDeniedError as exc:
         self._send_json(403, {"error": str(exc)})
     except NetworkError as exc:
         code = exc.status_code if exc.status_code in (401, 403) else 502
-        self._send_json(code, {"error": str(exc)})
+        self._send_json(code, {"error": exc.words})
     except (KernelError, ValueError) as exc:
         self._send_json(400, {"error": str(exc)})
     return
 
 
-def post_venues_cafe_create(self: Any, ctx: RouteContext) -> None:
-    """POST /api/gui/venues/cafe/create"""
+def _open_venue(ctx: RouteContext, create: Callable[..., dict[str, Any]], name: str, title: str) -> dict[str, Any]:
+    """Create a café or library with its furniture. If it is there already, it only gets the new settings."""
     data = ctx.data
     kernel = ctx.kernel
-    cafe = create_cafe_venue(
+    owner = data.get("owner") or data.get("actor") or "egemen"
+    before = {node.id for node in kernel.list_nodes_by_type(NodeType.BINA)}
+    venue = create(
         kernel,
         parent_id=data.get("parent_id"),
-        name=data.get("name", "kafe"),
-        title=data.get("title", "Sosyal Kafe"),
+        name=data.get("name", name),
+        title=data.get("title", title),
         access=data.get("access", "open"),
-        owner=data.get("owner") or data.get("actor") or "egemen",
+        owner=owner,
         invited_actors=data.get("invited_actors"),
         description=data.get("description", ""),
     )
-    _, world_map = _build_world_map(kernel)
-    cafe["world_map"] = world_map
-    self._send_json(200, cafe)
+    if venue["bina"]["id"] not in before:
+        furnish(kernel, venue["bina"]["id"], actor=owner)
+    return venue
+
+
+def post_venues_cafe_create(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/venues/cafe/create"""
+    self._send_json(200, _open_venue(ctx, create_cafe_venue, "kafe", "Sosyal Kafe"))
     return
 
 
@@ -186,27 +185,14 @@ def post_venues_moderate(self: Any, ctx: RouteContext) -> None:
         by_actor=data.get("actor") or data.get("by_actor") or "egemen",
         realtime_hub=hub,
     )
+    hub.presence_changed(kernel)
     self._send_json(200, res)
     return
 
 
 def post_venues_library_create(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/venues/library/create"""
-    data = ctx.data
-    kernel = ctx.kernel
-    lib = create_library_venue(
-        kernel,
-        parent_id=data.get("parent_id"),
-        name=data.get("name", "kutuphane"),
-        title=data.get("title", "Halk Kütüphanesi"),
-        access=data.get("access", "open"),
-        owner=data.get("owner") or data.get("actor") or "egemen",
-        invited_actors=data.get("invited_actors"),
-        description=data.get("description", ""),
-    )
-    _, world_map = _build_world_map(kernel)
-    lib["world_map"] = world_map
-    self._send_json(200, lib)
+    self._send_json(200, _open_venue(ctx, create_library_venue, "kutuphane", "Halk Kütüphanesi"))
     return
 
 

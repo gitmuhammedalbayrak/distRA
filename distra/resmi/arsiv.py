@@ -16,7 +16,7 @@ from typing import Any
 from ..evrak_flow import _log
 from ..kernel import DistraKernel
 from ..ontology import NodeType
-from ..paper import PaperValidationError
+from ..paper import PaperValidationError, one_change
 from .belge import ResmiError, effective, load, save
 from .model import load_settings, parse_tarih, save_settings
 
@@ -45,6 +45,7 @@ def dosya_plani_csv(kernel: DistraKernel) -> str:
     return out.getvalue()
 
 
+@one_change
 def dosya_plani_ice_aktar(kernel: DistraKernel, text: str, *, birlestir: bool = True) -> dict[str, dict[str, Any]]:
     """Import the file plan from CSV (`;` or `,`); existing codes are kept unless `birlestir=False`."""
     sample = text.splitlines()[0] if text.strip() else ""
@@ -112,24 +113,28 @@ def ayiklama_listesi(kernel: DistraKernel, *, bugun: date | None = None) -> list
     return out
 
 
+@one_change
 def arsive_kaldir(kernel: DistraKernel, evrak_ids: list[str], *, actor: str, hedef: str = "kurum") -> dict[str, Any]:
     """Move files from the unit archive to the institution archive; returns the hand-over list."""
     if hedef not in ("birim", "kurum"):
         raise PaperValidationError("Arşiv 'birim' ya da 'kurum' olmalıdır.")
+    if kernel.strict_acl:
+        for eid in evrak_ids:
+            kernel.require_write_access(actor, eid)
     liste = []
-    for eid in evrak_ids:
-        node, doc = load(kernel, eid)
+    for eid, (node, doc) in [(eid, load(kernel, eid)) for eid in evrak_ids]:
         meta = doc.setdefault("flow", {"events": []}).setdefault("resmi", {})
         meta["arsiv"] = {"yer": hedef, "devreden": actor}
-        save(kernel, node, doc)
         with kernel._tx():  # noqa: SLF001
             _log(kernel, kernel._get_conn(), eid, "resmi_arsiv_devir", actor, hedef)  # noqa: SLF001
+        save(kernel, node, doc)
         r = effective(doc)
         liste.append({"sayi": r.get("sayi"), "tarih": r.get("tarih"), "konu": r["konu"],
                       "dosya_plani_kodu": r.get("dosya_plani_kodu")})
     return {"hedef": hedef, "devreden": actor, "liste": liste}
 
 
+@one_change
 def imha_et(kernel: DistraKernel, evrak_ids: list[str], *, actor: str, komisyon_karari: str,
             tutanak_evrak_id: str | None, bugun: date | None = None) -> dict[str, Any]:
     """Destroy files only with a commission decision and a signed record; each destruction is logged."""
@@ -152,8 +157,12 @@ def imha_et(kernel: DistraKernel, evrak_ids: list[str], *, actor: str, komisyon_
     return {"imha_edilen": list(evrak_ids), "tutanak": tutanak_evrak_id}
 
 
+@one_change
 def dosyala(kernel: DistraKernel, evrak_id: str, dolap_id: str, *, actor: str) -> str:
     """File the letter into the folder of its file plan code inside a cabinet (3D: dolap → klasör)."""
+    if kernel.strict_acl:
+        for place in (evrak_id, dolap_id):
+            kernel.require_write_access(actor, place)
     if kernel.get_node(dolap_id).node_type != NodeType.DOLAP:
         raise PaperValidationError("Dosyalama bir dolabın içine yapılır.")
     node, doc = load(kernel, evrak_id)

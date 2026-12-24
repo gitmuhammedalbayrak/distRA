@@ -1,0 +1,17 @@
+{
+ "day": {
+  "env": "sky/day_env.hdr",
+  "sky": "sky/day_sky.webp",
+  "skyBottomV": 0.53,
+  "sunDir": [
+   0.553,
+   0.743,
+   0.3769
+  ],
+  "src": "kloofendal_48d_partly_cloudy_puresky"
+ },
+ "room": {
+  "env": "sky/room_env.hdr",
+  "src": "lebombo"
+ }
+}

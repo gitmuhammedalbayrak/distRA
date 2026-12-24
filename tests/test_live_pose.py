@@ -19,7 +19,7 @@ from distra.gui import DistraGUIServer  # noqa: E402
 from distra.kernel import DistraKernel, PermissionDeniedError  # noqa: E402
 from distra.network import DistraNetServer  # noqa: E402
 from distra.public_spaces import create_cafe_venue  # noqa: E402
-from distra.realtime import RoomRealtimeHub  # noqa: E402
+from distra.realtime import OUTDOORS, RoomRealtimeHub  # noqa: E402
 from distra.travel import add_route  # noqa: E402
 
 
@@ -32,6 +32,9 @@ def call(base: str, path: str, body: dict | None = None) -> tuple[int, dict]:
             return res.status, json.loads(res.read() or b"{}")
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read() or b"{}")
+
+
+NEXT_POSE = RoomRealtimeHub.POSE_MIN_INTERVAL + 0.02  # the clock of Windows goes on by 16 ms at a time
 
 
 class HubRules(unittest.TestCase):
@@ -61,7 +64,7 @@ class HubRules(unittest.TestCase):
         results = [self.hub.publish_pose(self.k, self.room.id, "ali", x=i * 0.1, y=0, z=0, yaw=0)["accepted"]
                    for i in range(5)]
         self.assertEqual(results, [True, False, False, False, False])
-        time.sleep(RoomRealtimeHub.POSE_MIN_INTERVAL + 0.02)
+        time.sleep(NEXT_POSE)
         self.assertTrue(self.hub.publish_pose(self.k, self.room.id, "ali", x=1, y=0, z=0, yaw=0)["accepted"])
         self.assertEqual(self.hub.pose_stats["dropped_rate"], 4)
 
@@ -69,6 +72,51 @@ class HubRules(unittest.TestCase):
         for bad in ({"x": "a"}, {"x": float("nan")}, {"x": 1e6}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.hub.publish_pose(self.k, self.room.id, "ali", **{"x": 0, "y": 0, "z": 0, "yaw": 0, **bad})
+
+    def test_who_has_no_stream_any_more_leaves(self) -> None:
+        """At once, if the line was dead for a while, and never, while they are connected to another process."""
+        now = time.monotonic()
+        for dead, moved, elsewhere, stays in ((False, 20, None, True), (True, 20, None, False), (True, 1, None, True),
+                                              (True, 20, "alive", True), (True, 20, "pose", True)):
+            with self.subTest(dead=dead, moved=moved, elsewhere=elsewhere):
+                self.k.move_presence(self.room.id, actor="ali")
+                stream = self.hub.subscribe_world("ali", "human")
+                self.hub.publish_pose(self.k, self.room.id, "ali", x=0, y=0, z=0, yaw=0)
+                pose = self.hub.get_poses(self.room.id)["ali"]
+                self.hub._active["ali"] = ("human", now - moved)  # noqa: SLF001
+                self.hub._elsewhere.clear()  # noqa: SLF001
+                if elsewhere:
+                    self.hub._receive({**pose, "t": 0, "actors": ["ali"], "type": elsewhere})  # noqa: SLF001
+                self.hub.unsubscribe_world(stream, dead=dead)
+                self.hub._tick(self.k)  # noqa: SLF001
+                self.assertEqual("ali" in self.hub.get_poses(self.room.id), stays)
+                self.assertEqual([s.actor for s in self.k.list_room_sessions(self.room.id)] == ["ali"], stays)
+                time.sleep(NEXT_POSE)
+
+    def test_who_is_silent_on_an_open_stream_leaves_once(self) -> None:
+        """A proxy on the way keeps the line of a computer that has fallen asleep open."""
+        self.addCleanup(self.hub.unsubscribe_world, self.hub.subscribe_world("ali", "human"))
+
+        def is_there(quiet: float) -> list[bool]:
+            """With a position and with a session, when the page has been silent for so long."""
+            self.hub._active["ali"] = ("human", time.monotonic() - quiet)  # noqa: SLF001
+            self.hub._tick(self.k)  # noqa: SLF001
+            return ["ali" in self.hub.get_poses(self.room.id), bool(self.k.list_room_sessions(self.room.id))]
+
+        where: dict = {"x": 0, "y": 0, "z": 0, "yaw": 0, "seat": "masa:0"}
+        self.hub.publish_pose(self.k, self.room.id, "ali", **where)
+        self.assertEqual(is_there(quiet=20), [True, True])
+        self.hub._receive({"type": "alive", "actors": ["ali"]})  # noqa: SLF001
+        self.assertEqual(is_there(quiet=40), [True, True])  # another process hears from them
+        self.hub._elsewhere.clear()  # noqa: SLF001
+        self.assertEqual(is_there(quiet=40), [False, False])
+        self.assertEqual(self.hub._seats, {})  # noqa: SLF001
+        # The 2D page of the same person may go on: what it keeps alive is not taken from them again and again.
+        self.k.move_presence(self.room.id, actor="ali")
+        self.assertEqual(is_there(quiet=40), [False, True])
+        time.sleep(NEXT_POSE)
+        self.assertTrue(self.hub.publish_pose(self.k, self.room.id, "ali", **where)["accepted"])
+        self.assertEqual(is_there(quiet=0), [True, True])
 
     def test_old_poses_leave_the_snapshot(self) -> None:
         self.hub.publish_pose(self.k, self.room.id, "ali", x=0, y=0, z=0, yaw=0)
@@ -114,6 +162,19 @@ class VisitorPath(unittest.TestCase):
         st, res = call(self.a, "/api/gui/pose", {"room_id": self.cafe["salon"]["id"], "x": 0, "y": 0, "z": 0,
                                                  "yaw": 0, "remote": True})
         self.assertIn(st, (403, 502), res)
+
+    def test_who_still_walks_to_the_bus_is_seen_until_they_get_on(self) -> None:
+        here = {"actor": "alice", "room_id": None, "x": -7, "y": 0, "z": 13, "yaw": 0}
+        for boarding in (True, False):
+            with self.subTest(boarding=boarding):
+                time.sleep(NEXT_POSE)
+                self.assertEqual(call(self.a, "/api/gui/pose", here)[0], 200)
+                st, emb = call(self.a, "/api/gui/travel/embark",
+                               {"route_id": self.route["id"], "actor": "alice", "boarding": boarding})
+                self.assertEqual(st, 200, emb)
+                self.assertEqual("alice" in self.gui_a.realtime_hub.get_poses(OUTDOORS), boarding)
+                call(self.a, "/api/gui/pose", {**here, "gone": True})
+                self.assertNotIn("alice", self.gui_a.realtime_hub.get_poses(OUTDOORS))
 
 
 if __name__ == "__main__":

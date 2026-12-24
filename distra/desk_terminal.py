@@ -11,11 +11,13 @@ import operator
 from collections.abc import Callable
 from typing import Any
 
-from .kernel import DistraKernel, PermissionDeniedError
+from .kernel import DistraKernel, KernelError, PermissionDeniedError
 from .ontology import NodeType
+from .paper import read_unsealed
 
+WRITE_HELP = ", write <evrak> <icerik>"
 RESTRICTED_HELP = (
-    "Kısıtlı Masa Terminali | İzinli komutlar: help, whoami, pwd, ls, read <evrak>, write <evrak> <icerik>, calc <ifade>"
+    f"Kısıtlı Masa Terminali | İzinli komutlar: help, whoami, pwd, ls, read <evrak>{WRITE_HELP}, calc <ifade>"
 )
 BLOCKED_MESSAGE = (
     "[YETKİ SINIRI] Tam Linux terminali yalnızca Saray (Egemen) masasında açıktır. "
@@ -68,15 +70,20 @@ def _reply(output: str, *, blocked: bool = False) -> dict[str, Any]:
     return {"mode": "restricted", "blocked": blocked, "output": output}
 
 
-def run_restricted_command(kernel: DistraKernel, node_id: str, cmd: str, *, actor: str) -> dict[str, Any]:
-    """Run one restricted desk-terminal command, enforcing Read/Write ACL when strict mode is on."""
+def run_restricted_command(kernel: DistraKernel, node_id: str, cmd: str, *, actor: str, name: str = "",
+                           new: bool = False) -> dict[str, Any]:
+    """Run one restricted desk-terminal command, enforcing Read/Write ACL when strict mode is on.
+
+    For programs that `write`: `name` of the document, which may hold blanks and replaces the word in the command;
+    `new` if no document of this name may be there yet.
+    """
     node = kernel.get_node(node_id)
     cmd = (cmd or "").strip()
     if kernel.strict_acl:
         kernel.require_read_access(actor, node_id)
 
     if not cmd or cmd == "help":
-        return _reply(RESTRICTED_HELP)
+        return _reply(RESTRICTED_HELP if kernel.can_write(actor, node_id) else RESTRICTED_HELP.replace(WRITE_HELP, ""))
     if cmd == "whoami":
         return _reply(f"Aktör: {actor} | Konum: {node.name} (Kısıtlı)")
     if cmd == "pwd":
@@ -94,16 +101,26 @@ def run_restricted_command(kernel: DistraKernel, node_id: str, cmd: str, *, acto
         )
         if match is None or (kernel.strict_acl and not kernel.can_read(actor, match.id)):
             return _reply(f"Evrak bulunamadı: {target_name}")
-        return _reply(kernel.read_evrak(match.id))
+        try:
+            return _reply(read_unsealed(kernel, match.id, actor=actor))
+        except PermissionDeniedError as exc:
+            return _reply(str(exc), blocked=True)
     if cmd.startswith("write "):
         parts = cmd[6:].strip().split(" ", 1)
         if len(parts) < 2 or not parts[0]:
             return _reply("Kullanım: write <evrak-adi> <icerik>")
-        try:
-            kernel.write_evrak(node_id, parts[0], parts[1], owner=actor)
-        except PermissionDeniedError as exc:
-            return _reply(f"Yazma izni yok: {exc}", blocked=True)
-        return _reply(f"Kaydedildi: {parts[0]}")
+        target = name.strip() or parts[0]
+        with kernel._tx():  # noqa: SLF001
+            if new:
+                try:
+                    kernel.require_new(node_id, target)
+                except KernelError as exc:
+                    return _reply(str(exc), blocked=True)
+            try:
+                kernel.write_evrak(node_id, target, parts[1], owner=actor)
+            except PermissionDeniedError as exc:
+                return _reply(f"Yazma izni yok: {exc}", blocked=True)
+        return _reply(f"Kaydedildi: {target}")
     if cmd.startswith("calc "):
         try:
             return _reply(str(safe_calc(cmd[5:].strip())))

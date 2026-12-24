@@ -1,0 +1,249 @@
+{
+ "floor.parquet": {
+  "base": "floor_parquet",
+  "size": 3.4,
+  "mean": [
+   0.293,
+   0.163,
+   0.075
+  ],
+  "src": "herringbone_parquet"
+ },
+ "floor.planks": {
+  "base": "floor_planks",
+  "size": 1.7,
+  "mean": [
+   0.329,
+   0.218,
+   0.126
+  ],
+  "src": "laminate_floor_02"
+ },
+ "floor.walnut": {
+  "base": "floor_walnut",
+  "size": 2.1,
+  "mean": [
+   0.326,
+   0.168,
+   0.064
+  ],
+  "src": "laminate_floor_03"
+ },
+ "floor.marble": {
+  "base": "floor_marble",
+  "size": 1.5,
+  "mean": [
+   0.444,
+   0.337,
+   0.195
+  ],
+  "src": "marble_01"
+ },
+ "floor.checker": {
+  "base": "floor_checker",
+  "size": 3,
+  "mean": [
+   0.204,
+   0.168,
+   0.155
+  ],
+  "src": "floor_tiles_06"
+ },
+ "floor.stone": {
+  "base": "floor_stone",
+  "size": 2.3,
+  "mean": [
+   0.076,
+   0.077,
+   0.077
+  ],
+  "src": "granite_tile"
+ },
+ "wall.plaster": {
+  "base": "wall_plaster",
+  "size": 3,
+  "mean": [
+   0.602,
+   0.602,
+   0.602
+  ],
+  "neutral": true,
+  "src": "beige_wall_001"
+ },
+ "wall.stucco": {
+  "base": "wall_stucco",
+  "size": 2,
+  "mean": [
+   0.6,
+   0.6,
+   0.6
+  ],
+  "neutral": true,
+  "src": "painted_plaster_wall"
+ },
+ "wall.stone": {
+  "base": "wall_stone",
+  "size": 2,
+  "mean": [
+   0.448,
+   0.355,
+   0.24
+  ],
+  "src": "white_sandstone_bricks_03"
+ },
+ "wall.ashlar": {
+  "base": "wall_ashlar",
+  "size": 2,
+  "mean": [
+   0.455,
+   0.376,
+   0.285
+  ],
+  "src": "white_sandstone_blocks_02"
+ },
+ "roof.clay": {
+  "base": "roof_clay",
+  "size": 2.5,
+  "mean": [
+   0.301,
+   0.083,
+   0.025
+  ],
+  "src": "clay_roof_tiles_02"
+ },
+ "ground.cobble": {
+  "base": "ground_cobble",
+  "size": 1,
+  "mean": [
+   0.23,
+   0.199,
+   0.143
+  ],
+  "src": "cobblestone_square"
+ },
+ "ground.plaza": {
+  "base": "ground_plaza",
+  "size": 2,
+  "mean": [
+   0.15,
+   0.118,
+   0.069
+  ],
+  "src": "square_cobblestone"
+ },
+ "ground.asphalt": {
+  "base": "ground_asphalt",
+  "size": 3,
+  "mean": [
+   0.104,
+   0.102,
+   0.091
+  ],
+  "src": "asphalt_02"
+ },
+ "ground.pebbles": {
+  "base": "ground_pebbles",
+  "size": 2.2,
+  "mean": [
+   0.226,
+   0.19,
+   0.15
+  ],
+  "src": "ganges_river_pebbles"
+ },
+ "wood.oak": {
+  "base": "wood_oak",
+  "size": 1.8,
+  "mean": [
+   0.358,
+   0.21,
+   0.097
+  ],
+  "src": "oak_veneer_01"
+ },
+ "wood.walnut": {
+  "base": "wood_walnut",
+  "size": 2,
+  "mean": [
+   0.112,
+   0.024,
+   0.009
+  ],
+  "src": "dark_wood"
+ },
+ "fabric.wool": {
+  "base": "fabric_wool",
+  "size": 0.3,
+  "mean": [
+   0.598,
+   0.598,
+   0.598
+  ],
+  "neutral": true,
+  "src": "poly_wool_herringbone"
+ },
+ "fabric.linen": {
+  "base": "fabric_linen",
+  "size": 0.3,
+  "mean": [
+   0.601,
+   0.601,
+   0.601
+  ],
+  "neutral": true,
+  "src": "rough_linen"
+ },
+ "fabric.velvet": {
+  "base": "fabric_velvet",
+  "size": 0.3,
+  "mean": [
+   0.601,
+   0.601,
+   0.601
+  ],
+  "neutral": true,
+  "src": "velour_velvet"
+ },
+ "fabric.leather": {
+  "base": "fabric_leather",
+  "size": 0.3,
+  "mean": [
+   0.601,
+   0.601,
+   0.601
+  ],
+  "neutral": true,
+  "src": "leather_white"
+ },
+ "fabric.carpet": {
+  "base": "fabric_carpet",
+  "size": 0.3,
+  "mean": [
+   0.6,
+   0.6,
+   0.6
+  ],
+  "neutral": true,
+  "src": "curly_teddy_natural"
+ },
+ "bark.plane": {
+  "base": "bark_plane",
+  "size": 2.2,
+  "mean": [
+   0.236,
+   0.185,
+   0.143
+  ],
+  "src": "bark_willow_02"
+ },
+ "bark.pine": {
+  "base": "bark_pine",
+  "size": 2,
+  "mean": [
+   0.136,
+   0.087,
+   0.053
+  ],
+  "src": "pine_bark"
+ }
+}

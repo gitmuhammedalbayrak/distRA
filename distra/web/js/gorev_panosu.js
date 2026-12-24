@@ -14,6 +14,7 @@
       <div class="gp-title">${escapeHtml(k.baslik)}</div>${meta ? `<div class="gp-meta">${meta}</div>` : ""}${moves}</div>`;
   }
 
+  /** Draws the cards anew. What somebody is writing in the line below them stays, whatever happens on the board. */
   function render(modal, pano) {
     const body = modal.querySelector("[data-body]");
     const cols = COLS.map((c) => `
@@ -28,15 +29,47 @@
         <input name="termin" type="date" aria-label="Termin">
         <button class="crumb" type="submit">Kart ekle</button>
       </form>` : '<div class="hint">Bu panoyu yalnızca görüntüleyebilirsiniz.</div>';
-    body.innerHTML = `<div class="gp-board">${cols}</div>${form}`;
+    const board = body.querySelector(".gp-board");
+    if (board && pano.yazabilir === !!body.querySelector("[data-form]")) board.innerHTML = cols;
+    else body.innerHTML = `<div class="gp-board">${cols}</div>${form}`;
+    modal._shown = JSON.stringify(pano);
     wire(modal, pano);
+    modal._onDraw?.(modal);
   }
 
+  /** Draws a change. The keyboard goes on where it was: with the card that has moved. */
+  function redraw(modal, pano) {
+    const at = modal.contains(document.activeElement) ? document.activeElement : null;
+    render(modal, pano);
+    if (!at || at.isConnected) return;
+    const id = at.closest("[data-kart]")?.dataset.kart;
+    const card = [...modal.querySelectorAll("[data-kart]")].find(c => c.dataset.kart === id);
+    const buttons = card ? [...card.querySelectorAll("button")] : [];
+    (buttons.find(b => b.textContent === at.textContent) || buttons[0] || modal.querySelector("[type=submit]"))?.focus({ preventScroll: true });
+  }
+
+  /** One change of my own; true if the board has it now. */
   async function act(modal, url, payload) {
+    modal._turn += 1;
     try {
       const pano = await evrakPost(url, { pano_id: modal.dataset.pano, ...payload });
-      render(modal, pano);
+      modal._turn += 1;                    // what was asked in the meantime may not know of it
+      redraw(modal, pano);
       if (modal._onChange) modal._onChange(summary(pano));
+      return true;
+    } catch (err) {
+      evrakError(modal, err);
+      return false;
+    }
+  }
+
+  const read = (panoId) => api(`/api/gui/pano?id=${encodeURIComponent(panoId)}&actor=${encodeURIComponent(state.actor || "")}`);
+  /** Somebody has changed something in the city, perhaps on this board. */
+  async function refresh(modal) {
+    const turn = modal._turn;
+    try {
+      const pano = await read(modal.dataset.pano);
+      if (modal.isConnected && turn === modal._turn && JSON.stringify(pano) !== modal._shown) redraw(modal, pano);
     } catch (err) {
       evrakError(modal, err);
     }
@@ -69,10 +102,15 @@
       };
     });
     const form = modal.querySelector("[data-form]");
-    form.onsubmit = (e) => {
+    form.onsubmit = async (e) => {
       e.preventDefault();
-      const f = new FormData(form);
-      act(modal, "/api/gui/pano/kart", { baslik: f.get("baslik"), sorumlu: f.get("sorumlu"), termin: f.get("termin") });
+      const fields = ["baslik", "sorumlu", "termin"].map(name => form.querySelector(`[name=${name}]`));
+      const sent = fields.map(field => field.value);
+      const [baslik, sorumlu, termin] = sent;
+      if (!await act(modal, "/api/gui/pano/kart", { baslik, sorumlu, termin })) return;
+      fields.forEach((field, i) => { if (field.value === sent[i]) field.value = ""; });       // not the next title that is already being written
+      const writes = document.activeElement?.matches("input") || matchMedia("(pointer: fine)").matches;      // on a phone a field brings up the keyboard
+      if (writes && form.contains(document.activeElement)) form.querySelector("[name=baslik]").focus({ preventScroll: true });
     };
   }
 
@@ -82,8 +120,11 @@
     modal.dataset.pano = panoId;
     modal.querySelector(".paper-modal").style.maxWidth = "980px";
     modal._onChange = opts && opts.onChange;
+    modal._onDraw = opts && opts.onDraw;
+    modal._turn = 0;                       // counts my own changes
+    modal.refresh = () => refresh(modal);
     try {
-      render(modal, await api(`/api/gui/pano?id=${encodeURIComponent(panoId)}&actor=${encodeURIComponent(state.actor || "")}`));
+      render(modal, await read(panoId));
     } catch (err) {
       evrakError(modal, err);
     }

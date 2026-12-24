@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .ontology import NodeType, OntologyError, Role, allowed_children, parse_node_type, validate_containment
@@ -17,10 +17,14 @@ from .records import PermissionDeniedError as PermissionDeniedError
 from .records import RoomMessage as RoomMessage
 from .records import Session as Session
 from .records import StaffAgent as StaffAgent
+from .records import UnknownNodeError as UnknownNodeError
 from .records import (
     _now_iso,
     _row_to_node,
     _row_to_session,
+    read_text,
+    seconds_since,
+    write_text,
 )
 from .registry import WorldRegistry
 
@@ -74,8 +78,7 @@ class DistraKernel(WorldRegistry):
         dolap_node = self.ensure_node(
             NodeType.DOLAP, "ana-dolap", owner=egemen, parent_id=oda_node.id
         )
-        main_masa = self.get_child_by_name(oda_node.id, "main", NodeType.MASA)
-        assert main_masa is not None
+        main_masa = self.ensure_node(NodeType.MASA, "main", owner=egemen, parent_id=oda_node.id)
 
         # Seed welcoming onboarding items on the sovereign's main desk if empty.
         if not self.list_children(main_masa.id):
@@ -84,12 +87,16 @@ class DistraKernel(WorldRegistry):
                 "distRA-Nedir.txt",
                 (
                     "distRA'ya Hoş Geldiniz!\n\n"
-                    "Şu an ülkenin egemeninin sarayındaki ana odanın baş masasının (MASA'NIN ÜSTÜ) üzerindesiniz.\n"
+                    "Şu an ülkenin egemeninin sarayındaki ana odanın baş masasının (MASA'NIN ÜSTÜ) üzerindesiniz.\n\n"
+                    "Şehirde dolaşmak için:\n"
+                    "- W A S D ile yürüyün, Shift ile koşun, çevrenize fareyle bakın.\n"
+                    "- Koltuğa, belgeye ya da birine bakıp E tuşuna basın veya tıklayın.\n"
+                    "- Enter ile yanınızdakilerle konuşun, F ile yer ve belge arayın, B ile eşya ve yapı ekleyin.\n"
+                    "- Başka bir şehre duraktaki otobüsle gidilir. M tuşu 2B masaüstünü açar.\n\n"
                     "Bu işletim sisteminde klasör içinde klasör yoktur:\n"
                     "- Ülke -> Arazi (Disk) -> Beylik (Root) -> Saray / Bina (User)\n"
                     "- Kat (Çalışma Alanı) -> Oda (Oturum) -> Masa & Dolap -> Klasör -> Dosya -> Evrak\n\n"
-                    "Soldaki mimari haritadan binalar, katlar ve odalar arasında gezinebilir;\n"
-                    "masadaki 'Sistem-Ayrintilari' mavi klasörünü açıp sistem belgelerini inceleyebilirsiniz."
+                    "Masadaki 'Sistem-Ayrintilari' mavi klasörünü açıp sistem belgelerini inceleyebilirsiniz."
                 ),
                 owner=egemen,
             )
@@ -107,7 +114,7 @@ class DistraKernel(WorldRegistry):
                     "1. Hiçbir nesne kendi türünden bir nesneyi içeremez.\n"
                     "2. Bir beylikte en fazla 1 Saray olabilir; birden fazla Bina yapılabilir.\n"
                     "3. Her oturum bir Odadır; boş, masalı veya dolaplı olabilir.\n"
-                    "4. Sağ-tık menüsü bulunduğunuz mekâna göre dinamik üretilir."
+                    "4. Her mekâna yalnızca oraya uyan şeyler eklenebilir; menüler buna göre değişir."
                 ),
                 owner=egemen,
             )
@@ -120,7 +127,8 @@ class DistraKernel(WorldRegistry):
                 (
                     "AI Ajan ve Yetki Yönetimi:\n"
                     "- İnsanlar ve AI ajanlar aynı odaya katılıp kendi masalarını atabilir.\n"
-                    "- 'Personel & AI' sekmesinden kalıcı ajanlar tanımlayıp ülke/bina/oda yetkileri verebilirsiniz.\n"
+                    "- Boş bir masada 'Personel al' ile kalıcı ajanlar işe alabilir, ülke/bina/oda yetkilerini\n"
+                    "  2B masaüstündeki 'Personel & AI' sekmesinden verebilirsiniz.\n"
                     "- Yerel Ollama veya MCP (stdio) üzerinden ajanları doğrudan bağlayabilirsiniz."
                 ),
                 owner=egemen,
@@ -169,7 +177,7 @@ class DistraKernel(WorldRegistry):
                     "SELECT id, node_type FROM nodes WHERE id = ?", (parent_id,)
                 ).fetchone()
                 if parent_row is None:
-                    raise KernelError(f"Üst düğüm bulunamadı: {parent_id}")
+                    raise UnknownNodeError(parent_id, "Üst düğüm")
                 parent_type = NodeType(parent_row["node_type"])
 
             validate_containment(node_type, parent_type)
@@ -253,7 +261,7 @@ class DistraKernel(WorldRegistry):
         try:
             row = conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
             if row is None:
-                raise KernelError(f"Düğüm bulunamadı: {node_id}")
+                raise UnknownNodeError(node_id)
             return _row_to_node(row)
         finally:
             conn.close()
@@ -310,9 +318,18 @@ class DistraKernel(WorldRegistry):
                 candidates.remove(NodeType.SARAY)
         return candidates
 
+    def home_country(self) -> Node | None:
+        """The country of the city that one sees: the first with a land in it, for a land can move to another country."""
+        countries = self.list_children(None, NodeType.ULKE)
+        return next((c for c in countries if self.list_children(c.id, NodeType.ARAZI)), countries[0] if countries else None)
+
     def list_children(
         self, parent_id: str | None, node_type: NodeType | None = None
     ) -> list[Node]:
+        """By type and name. Only countries, lands, floors and rooms come in the order in which they were made.
+
+        So home is the first land, an upper floor lies above the lower ones, and a new room is the last of its row.
+        """
         conn = self._connect_readonly()
         try:
             if parent_id is None:
@@ -326,11 +343,29 @@ class DistraKernel(WorldRegistry):
                 query += " AND node_type = ?"
                 params = (*params, node_type.value)
 
-            query += " ORDER BY node_type, name"
+            query += " ORDER BY node_type, CASE WHEN node_type IN ('ulke', 'arazi', 'kat', 'oda') THEN rowid END, name"
             rows = conn.execute(query, params).fetchall()
             return [_row_to_node(r) for r in rows]
         finally:
             conn.close()
+
+    def creation_order(self, *types: NodeType) -> dict[str, int]:
+        """The ids of all nodes of these types; the newer a node, the larger its number."""
+        marks = ",".join("?" * len(types))
+        rows = self._connect_readonly().execute(
+            f"SELECT rowid, id FROM nodes WHERE node_type IN ({marks})", [t.value for t in types])
+        return {row["id"]: row["rowid"] for row in rows}
+
+    def count_nodes(self) -> tuple[int, int]:
+        """How many nodes there are and the number of the newest: a cheap look whether any program changed the world."""
+        conn = self._connect_readonly()
+        count, newest = conn.execute("SELECT count(*), coalesce(max(rowid), 0) FROM nodes").fetchone()
+        return count, newest
+
+    def nodes_after(self, number: int, *, limit: int) -> list[str]:
+        """Ids of the nodes created after the one with this number (see `count_nodes`)."""
+        conn = self._connect_readonly()
+        return [row["id"] for row in conn.execute("SELECT id FROM nodes WHERE rowid > ? ORDER BY rowid LIMIT ?", (number, limit))]
 
     def list_nodes_by_type(
         self, node_type: NodeType, *, ancestor_id: str | None = None
@@ -374,7 +409,7 @@ class DistraKernel(WorldRegistry):
                     "SELECT * FROM nodes WHERE id = ?", (current_id,)
                 ).fetchone()
                 if row is None:
-                    raise KernelError(f"Düğüm bulunamadı: {current_id}")
+                    raise UnknownNodeError(current_id)
                 node = _row_to_node(row)
                 chain.append(node)
                 current_id = node.parent_id
@@ -462,7 +497,8 @@ class DistraKernel(WorldRegistry):
         with self._tx() as conn:
             row = conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
             if row is None:
-                raise KernelError(f"Yeniden adlandırılacak düğüm bulunamadı: {node_id}")
+                raise UnknownNodeError(node_id, "Yeniden adlandırılacak düğüm")
+            old_path = self.format_path(node_id)
             try:
                 conn.execute(
                     "UPDATE nodes SET name = ? WHERE id = ?", (clean_name, node_id)
@@ -478,9 +514,18 @@ class DistraKernel(WorldRegistry):
                 node_id,
                 f"{row['name']} -> {clean_name}",
             )
+            self._staff_stay(conn, old_path, self.format_path(node_id))
             updated = conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
             assert updated is not None
             return _row_to_node(updated)
+
+    @staticmethod
+    def _staff_stay(conn: sqlite3.Connection, old_path: str, new_path: str) -> None:
+        """The staff know their room by its path. This one, with everything below it, is another one now."""
+        conn.execute(
+            "UPDATE staff_agents SET oda_path = ? || substr(oda_path, ?) WHERE oda_path = ? OR substr(oda_path, 1, ?) = ?",
+            (new_path, len(old_path) + 1, old_path, len(old_path) + 1, old_path + "/"),
+        )
 
     def update_node_metadata(
         self,
@@ -497,7 +542,7 @@ class DistraKernel(WorldRegistry):
         with self._tx() as conn:
             row = conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
             if row is None:
-                raise KernelError(f"Güncellenecek düğüm bulunamadı: {node_id}")
+                raise UnknownNodeError(node_id, "Güncellenecek düğüm")
             current_meta = json.loads(row["metadata"]) if merge else {}
             if not isinstance(current_meta, dict):
                 current_meta = {}
@@ -517,21 +562,24 @@ class DistraKernel(WorldRegistry):
             assert updated is not None
             return _row_to_node(updated)
 
-    def move_node(self, node_id: str, new_parent_id: str) -> Node:
-        """Move a node to a new parent while enforcing all spatial invariants."""
+    def move_node(self, node_id: str, new_parent_id: str, *, name: str | None = None) -> Node:
+        """Move a node to a new parent, where it may get another `name`, while enforcing all spatial invariants.
+
+        There it is the newest: a room is the last of its row, and other programs see that something has changed.
+        """
         with self._tx() as conn:
             node_row = conn.execute(
                 "SELECT * FROM nodes WHERE id = ?", (node_id,)
             ).fetchone()
             if node_row is None:
-                raise KernelError(f"Taşınacak düğüm bulunamadı: {node_id}")
+                raise UnknownNodeError(node_id, "Taşınacak düğüm")
             node_type = NodeType(node_row["node_type"])
 
             parent_row = conn.execute(
                 "SELECT * FROM nodes WHERE id = ?", (new_parent_id,)
             ).fetchone()
             if parent_row is None:
-                raise KernelError(f"Hedef konum bulunamadı: {new_parent_id}")
+                raise UnknownNodeError(new_parent_id, "Hedef konum")
             parent_type = NodeType(parent_row["node_type"])
 
             validate_containment(node_type, parent_type)
@@ -546,15 +594,20 @@ class DistraKernel(WorldRegistry):
                         f"Hedef hegemonyada zaten saray var ('{existing_saray['name']}')."
                     )
 
+            name = name or node_row["name"]
+            old_path = self.format_path(node_id)
             try:
                 conn.execute(
-                    "UPDATE nodes SET parent_id = ? WHERE id = ?",
-                    (new_parent_id, node_id),
+                    "UPDATE nodes SET parent_id = ?, name = ? WHERE id = ?",
+                    (new_parent_id, name, node_id),
                 )
             except sqlite3.IntegrityError as exc:
                 raise KernelError(
-                    f"Hedef konumda '{node_row['name']}' ({node_type.value}) zaten var."
+                    f"Hedef konumda '{name}' ({node_type.value}) zaten var."
                 ) from exc
+            if new_parent_id != node_row["parent_id"]:
+                conn.execute("UPDATE nodes SET rowid = (SELECT max(rowid) + 1 FROM nodes) WHERE id = ?", (node_id,))
+            self._staff_stay(conn, old_path, self.format_path(node_id))
 
             updated = conn.execute(
                 "SELECT * FROM nodes WHERE id = ?", (node_id,)
@@ -573,15 +626,14 @@ class DistraKernel(WorldRegistry):
         """Delete a node and its descendants, removing any flat evrak blobs."""
         if self.strict_acl and actor is not None:
             self.require_write_access(actor, node_id)
-        evrak_ids: list[str] = []
         with self._tx() as conn:
             target = conn.execute(
                 "SELECT id FROM nodes WHERE id = ?", (node_id,)
             ).fetchone()
             if target is None:
-                raise KernelError(f"Silinecek düğüm bulunamadı: {node_id}")
+                raise UnknownNodeError(node_id, "Silinecek düğüm")
 
-            # Collect all descendant evrak IDs before cascade delete.
+            # Collect all descendants before cascade delete.
             rows = conn.execute(
                 """
                 WITH RECURSIVE sub(id, node_type) AS (
@@ -594,21 +646,18 @@ class DistraKernel(WorldRegistry):
                 """,
                 (node_id,),
             ).fetchall()
-            evrak_ids = [
-                r["id"] for r in rows if r["node_type"] == NodeType.EVRAK.value
-            ]
-            total = len(rows)
             conn.execute("DELETE FROM nodes WHERE id = ?", (node_id,))
-
-        for eid in evrak_ids:
-            blob = self.evrak_dir / f"{eid}.dat"
-            if blob.exists():
-                blob.unlink()
-        return total
+            self._local.gone += [self.evrak_dir / f"{r['id']}.dat" for r in rows if r["node_type"] == NodeType.EVRAK.value]
+        return len(rows)
 
     # ------------------------------------------------------------------
     # Evrak (Flat Blob Store)
     # ------------------------------------------------------------------
+    def require_new(self, parent_id: str, name: str) -> None:
+        """For whoever makes a new document: `write_evrak` writes over one of the same name."""
+        if self.get_child_by_name(parent_id, name, NodeType.EVRAK) is not None:
+            raise KernelError(f"Burada '{name}' adında bir belge var. Başka bir ad verin.")
+
     def write_evrak(
         self,
         parent_id: str,
@@ -619,47 +668,43 @@ class DistraKernel(WorldRegistry):
         metadata: dict[str, Any] | None = None,
     ) -> Node:
         """Create or update an Evrak inside a Dosya or directly on a Masa."""
-        parent = self.get_node(parent_id)
-        validate_containment(NodeType.EVRAK, parent.node_type)
+        with self._tx() as conn:
+            parent = self.get_node(parent_id)
+            validate_containment(NodeType.EVRAK, parent.node_type)
 
-        byte_len = len(content.encode("utf-8"))
-        existing = self.get_child_by_name(parent_id, name, NodeType.EVRAK)
-        if existing is None:
-            init_meta = {**(metadata or {}), "bytes": byte_len}
-            evrak_node = self.create_node(
-                NodeType.EVRAK,
-                name,
-                owner=owner,
-                parent_id=parent_id,
-                metadata=init_meta,
-            )
-        else:
-            if self.strict_acl:
-                self.require_write_access(owner, existing.id)
-            evrak_node = existing
-            merged_meta = {**existing.metadata, **(metadata or {}), "bytes": byte_len}
-            with self._tx() as conn:
+            byte_len = len(content.encode("utf-8"))
+            existing = self.get_child_by_name(parent_id, name, NodeType.EVRAK)
+            if existing is None:
+                init_meta = {**(metadata or {}), "bytes": byte_len}
+                evrak_node = self.create_node(
+                    NodeType.EVRAK,
+                    name,
+                    owner=owner,
+                    parent_id=parent_id,
+                    metadata=init_meta,
+                )
+            else:
+                if self.strict_acl:
+                    self.require_write_access(owner, existing.id)
+                merged_meta = {**existing.metadata, **(metadata or {}), "bytes": byte_len}
                 conn.execute(
                     "UPDATE nodes SET metadata = ? WHERE id = ?",
                     (
                         json.dumps(merged_meta, ensure_ascii=False),
-                        evrak_node.id,
+                        existing.id,
                     ),
                 )
-            evrak_node = self.get_node(evrak_node.id)
+                evrak_node = self.get_node(existing.id)
 
-        blob_path = self.evrak_dir / f"{evrak_node.id}.dat"
-        blob_path.write_text(content, encoding="utf-8")
+            # Last, because the text does not come back when the rest is taken back.
+            write_text(self.evrak_dir / f"{evrak_node.id}.dat", content)
         return evrak_node
 
     def read_evrak(self, evrak_id: str) -> str:
         node = self.get_node(evrak_id)
         if node.node_type != NodeType.EVRAK:
             raise KernelError(f"'{node.name}' bir evrak değil ({node.node_type.value}).")
-        blob_path = self.evrak_dir / f"{node.id}.dat"
-        if not blob_path.exists():
-            return ""
-        return blob_path.read_text(encoding="utf-8")
+        return read_text(self.evrak_dir / f"{node.id}.dat")
 
     # ------------------------------------------------------------------
     # Sessions & Multi-Agent Room Presence (Oda = Oturum)
@@ -686,6 +731,9 @@ class DistraKernel(WorldRegistry):
             self.require_room_access(actor, oda_id)
 
         masa = self.get_child_by_name(oda_id, masa_name, NodeType.MASA) if masa_name else None
+        if masa is None and masa_name == "main" and not create_masa:
+            # The first desk of a room is called that until somebody renames it or carries it away. Then another one will do.
+            masa = next(iter(self.list_children(oda_id, NodeType.MASA)), None)
         if masa is None:
             if create_masa and masa_name:
                 masa = self.create_node(
@@ -705,17 +753,17 @@ class DistraKernel(WorldRegistry):
         session_id = uuid.uuid4().hex[:12]
         with self._tx() as conn:
             existing = conn.execute(
-                "SELECT id FROM sessions WHERE oda_id = ? AND actor = ?",
+                "SELECT * FROM sessions WHERE oda_id = ? AND actor = ?",
                 (oda_id, actor),
             ).fetchone()
             if existing is not None:
                 conn.execute(
                     """
                     UPDATE sessions
-                    SET actor_kind = ?, masa_id = ?, status = 'active', last_seen = ?
+                    SET actor_kind = ?, masa_id = ?, status = 'active', joined_at = ?, last_seen = ?
                     WHERE id = ?
                     """,
-                    (actor_kind, masa_id, now, existing["id"]),
+                    (actor_kind, masa_id, self._here_since(existing, now), now, existing["id"]),
                 )
                 sid = existing["id"]
             else:
@@ -791,13 +839,13 @@ class DistraKernel(WorldRegistry):
             if oda_id is None:
                 return None
             existing = conn.execute(
-                "SELECT id, masa_id FROM sessions WHERE oda_id = ? AND actor = ?",
+                "SELECT * FROM sessions WHERE oda_id = ? AND actor = ?",
                 (oda_id, actor),
             ).fetchone()
             if existing is not None:
                 conn.execute(
-                    "UPDATE sessions SET actor_kind = ?, status = 'active', last_seen = ? WHERE id = ?",
-                    (actor_kind, now, existing["id"]),
+                    "UPDATE sessions SET actor_kind = ?, status = 'active', joined_at = ?, last_seen = ? WHERE id = ?",
+                    (actor_kind, self._here_since(existing, now), now, existing["id"]),
                 )
                 sid = existing["id"]
             else:
@@ -813,21 +861,30 @@ class DistraKernel(WorldRegistry):
             assert row is not None
             return _row_to_session(row)
 
+    def touch_presence(self, actor: str, actor_kind: str) -> None:
+        """Refresh the heartbeat of a connected person without moving them. A session that timed out stays so."""
+        now = datetime.now(UTC)
+        oldest = now - timedelta(seconds=self.PRESENCE_TTL_SECONDS)
+        with self._tx() as conn:
+            conn.execute(
+                """
+                UPDATE sessions SET last_seen = ?
+                WHERE actor = ? AND actor_kind = ? AND status = 'active' AND last_seen >= ?
+                """,
+                (now.isoformat(timespec="seconds"), actor, actor_kind, oldest.isoformat(timespec="seconds")),
+            )
+
     @classmethod
     def session_is_live(cls, session: Session, *, now: datetime | None = None) -> bool:
         """Agents are always shown; humans/visitors only while their heartbeat is fresh."""
         if session.status != "active":
             return False
-        if session.actor_kind == "agent":
-            return True
-        try:
-            seen = datetime.fromisoformat(session.last_seen)
-        except (TypeError, ValueError):
-            return False
-        ref = now or datetime.now(UTC)
-        if seen.tzinfo is None:
-            seen = seen.replace(tzinfo=UTC)
-        return (ref - seen).total_seconds() <= cls.PRESENCE_TTL_SECONDS
+        return session.actor_kind == "agent" or seconds_since(session.last_seen, now) <= cls.PRESENCE_TTL_SECONDS
+
+    @classmethod
+    def _here_since(cls, row: sqlite3.Row, now: str) -> str:
+        """When this stay in the room began, for somebody who enters it now: the same row serves every visit."""
+        return str(row["joined_at"]) if cls.session_is_live(_row_to_session(row)) else now
 
     def list_live_presence(self) -> dict[str, list[Session]]:
         """Return live sessions grouped by room id (see :meth:`session_is_live`)."""
@@ -915,6 +972,10 @@ class DistraKernel(WorldRegistry):
             conn.close()
         return best
 
+    def can_write(self, actor: str, node_id: str) -> bool:
+        """Whether `actor` may change `node_id` and what is in it. Without `strict_acl` everybody may."""
+        return not self.strict_acl or self.effective_role(actor, node_id) not in (None, Role.ZIYARETCI)
+
     def require_write_access(self, actor: str, node_id: str) -> Role:
         """Ensure `actor` has write permission on `node_id`."""
         role = self.effective_role(actor, node_id)
@@ -954,6 +1015,10 @@ class DistraKernel(WorldRegistry):
             return False
         muted = prof.get("muted_actors") or []
         return actor in muted
+
+    def is_actor_banned(self, actor: str, node_id: str) -> bool:
+        """Return True if `actor` has been sent out of the enclosing house."""
+        return actor in ((self.get_public_profile(node_id) or {}).get("banned_actors") or [])
 
     def can_read(self, actor: str, node_id: str) -> bool:
         """Evaluate whether `actor` may read/inspect `node_id` honoring staff_only, bans, grants, and public venues."""
@@ -1033,7 +1098,7 @@ class DistraKernel(WorldRegistry):
             raise KernelError("Geçerli bir 'oda' düğümü gerekli.")
         if self.strict_acl and not self.can_enter_room(actor, oda_id):
             raise PermissionDeniedError(
-                f"'{actor}' '{oda.name}' odasına giriş yetkisine sahip değil."
+                "Bu odaya girme yetkiniz yok."          # without its name: guests may ask with any id
             )
 
     def grant_access(

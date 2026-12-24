@@ -13,7 +13,9 @@ function _escapeHtml(s) {
   return String(s == null ? "" : s)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 async function loadSocialView() {
@@ -33,7 +35,7 @@ async function loadSocialView() {
         const rem = await api(`/api/gui/travel/remote-ls?path=${encodeURIComponent(socialState.remotePath || "/")}`);
         socialState.remoteItems = rem.items || [];
       } catch (_err) {
-        socialState.remoteItems = [];
+        socialState.remoteItems = null;      // no answer from there
       }
     }
     renderSocialView();
@@ -67,7 +69,7 @@ function renderSocialView() {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <div>
             <strong>${t.vehicle === "gemi" ? "⛴️ Gemi" : "🚌 Otobüs"} ile Uzak Ziyaret Aktif</strong>
-            <div class="hint">Hedef: ${_escapeHtml(t.endpoint)} &bull; Bina: ${_escapeHtml(rb.name || "-")} &bull; Oda: ${_escapeHtml(ro.name || "-")} &bull; Yerel oturumlar korunuyor (${origin.active_session_count || 0})</div>
+            <div class="hint">Hedef: ${_escapeHtml(t.endpoint)} &bull; Bina: ${_escapeHtml(rb.name || "-")} &bull; Oda: ${_escapeHtml(ro.name || "-")} &bull; Yerel oturumlar korunuyor (${Number(origin.active_session_count) || 0})</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="new-btn" id="travel-enter-3d-btn" style="background:linear-gradient(135deg,#0d9488,#2563eb);border:none;color:#fff;">3D Dünyasını Gez</button>
@@ -76,7 +78,7 @@ function renderSocialView() {
         </div>
         <div style="margin-top:10px;">
           <div class="hint" style="margin-bottom:6px;">Uzak Dizin (<code>${_escapeHtml(socialState.remotePath || "/")}</code>) <button class="crumb" id="remote-root-btn">/</button></div>
-          <div id="remote-items-list" style="display:flex;gap:6px;flex-wrap:wrap;">${itemsHtml || '<span class="hint">İzinli öğe yok veya boş.</span>'}</div>
+          <div id="remote-items-list" style="display:flex;gap:6px;flex-wrap:wrap;">${itemsHtml || `<span class="hint">${socialState.remoteItems ? "İzinli öğe yok veya boş." : "O şehirden şu anda yanıt alınamıyor."}</span>`}</div>
         </div>
       </div>
     `;
@@ -208,7 +210,8 @@ function renderSocialView() {
           return;
         }
         socialState.remotePath = (res.state && res.state.remote_bina && res.state.remote_bina.path) || "/";
-        await loadSocialView();
+        window.visitMissed = false;
+        await Promise.all([loadSocialView(), load(state.current_id)]);
       } catch (err) {
         if (banner) {
           banner.className = "transit-banner error";
@@ -220,7 +223,10 @@ function renderSocialView() {
 
   const enter3dBtn = document.getElementById("travel-enter-3d-btn");
   if (enter3dBtn) {
-    enter3dBtn.onclick = () => switchTab("3d");
+    enter3dBtn.onclick = () => {
+      window.visitMissed = false;      // that asks for the other city again
+      switchTab("3d");
+    };
   }
 
   const retBtn = document.getElementById("travel-return-btn");
@@ -232,7 +238,7 @@ function renderSocialView() {
         body: "{}",
       });
       socialState.remotePath = "/";
-      await loadSocialView();
+      await Promise.all([loadSocialView(), load(state.current_id)]);
     };
   }
 
@@ -421,6 +427,11 @@ async function _handleIncomingSignals() {
   } catch (_e) {}
 }
 
+/** What one is called in the room of this panel. In another city somebody else may already have the name, so there it can be longer. */
+function _nameInRoom() {
+  return (chatVoiceState.remote && socialState.travel?.actor) || state.actor;
+}
+
 function _connectRoomRealtime(roomId, isRemote) {
   _closeRealtimeConnections();
   chatVoiceState.roomId = roomId;
@@ -446,7 +457,7 @@ function _connectRoomRealtime(roomId, isRemote) {
   });
   es.addEventListener("moderation", ev => {
     const data = JSON.parse(ev.data);
-    if (data.target_actor === state.actor && (data.action === "mute" || data.action === "kick")) {
+    if (data.target_actor === _nameInRoom() && (data.action === "mute" || data.action === "kick")) {
       if (chatVoiceState.localStream) {
         chatVoiceState.localStream.getTracks().forEach(t => { try { t.stop(); } catch (_e) {} });
         chatVoiceState.localStream = null;
@@ -543,7 +554,7 @@ function _mountChatVoicePanel() {
           chatVoiceState.signalTimer = setInterval(_handleIncomingSignals, 1500);
         }
         for (const peerActor of Object.keys(chatVoiceState.voiceStates || {})) {
-          if (peerActor !== state.actor) await _ensureRtcPeer(peerActor, true);
+          if (peerActor !== _nameInRoom()) await _ensureRtcPeer(peerActor, true);
         }
       } else if (chatVoiceState.signalTimer) {
         clearInterval(chatVoiceState.signalTimer);
@@ -758,7 +769,7 @@ function _renderLibraryBooksList() {
           reader.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
               <strong>📖 ${_escapeHtml((res.book && res.book.title) || "Eser")} (Salt Okunur Kopya)</strong>
-              <button class="crumb" onclick="document.getElementById('lib-reader-box').style.display='none'">Kapat</button>
+              <button class="crumb" data-hide="lib-reader-box">Kapat</button>
             </div>
             <pre style="white-space:pre-wrap;font-family:Georgia,serif;background:#090d14;padding:10px;border-radius:8px;max-height:240px;overflow:auto;">${_escapeHtml(res.content || "")}</pre>
           `;

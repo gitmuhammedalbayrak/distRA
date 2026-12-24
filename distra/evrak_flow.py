@@ -24,8 +24,10 @@ from .paper import (
     PaperValidationError,
     _load_paper_doc,
     _save_paper_doc,
+    one_change,
     paper_content_digest,
 )
+from .records import world_secret
 
 REFERRAL_PURPOSES = {"geregi": "Gereği için", "bilgi": "Bilgi için"}
 SEAL_ALGORITHM = "HMAC-SHA256"
@@ -87,6 +89,7 @@ def _clean_unit(unit_code: str) -> str:
     return code
 
 
+@one_change
 def assign_number(
     kernel: DistraKernel,
     evrak_id: str,
@@ -191,6 +194,7 @@ def flow_history(kernel: DistraKernel, evrak_id: str) -> list[dict[str, Any]]:
 # ----------------------------------------------------------------------------
 # Referral (havale) and receipt
 # ----------------------------------------------------------------------------
+@one_change
 def refer(
     kernel: DistraKernel,
     evrak_id: str,
@@ -242,6 +246,7 @@ def refer(
     return new_node, saved
 
 
+@one_change
 def acknowledge(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     """The recipient of a referral confirms receipt (teslim alma)."""
     node, doc = _load_paper_doc(kernel, evrak_id)
@@ -264,14 +269,7 @@ def acknowledge(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str,
 # Initials (paraf), signature (imza) and seal (mühür)
 # ----------------------------------------------------------------------------
 def _seal_secret(kernel: DistraKernel) -> bytes:
-    path = kernel.root_dir / ".seal_secret"
-    if not path.exists():
-        path.write_text(secrets.token_hex(32), encoding="utf-8")
-        try:
-            path.chmod(0o600)
-        except OSError:
-            pass
-    return bytes.fromhex(path.read_text(encoding="utf-8").strip())
+    return bytes.fromhex(world_secret(kernel.root_dir / ".seal_secret"))
 
 
 def _seal_value(kernel: DistraKernel, evrak_id: str, digest: str, signer: str, signed_at: str) -> str:
@@ -279,6 +277,7 @@ def _seal_value(kernel: DistraKernel, evrak_id: str, digest: str, signer: str, s
     return hmac.new(_seal_secret(kernel), message, hashlib.sha256).hexdigest()
 
 
+@one_change
 def set_approval_chain(kernel: DistraKernel, evrak_id: str, *, actor: str, chain: list[str]) -> dict[str, Any]:
     """Define who initials in order and who signs last. The last name in `chain` signs."""
     _require_write(kernel, actor, evrak_id)
@@ -305,6 +304,7 @@ def _next_in_chain(flow: dict[str, Any]) -> str | None:
     return chain[done] if done < len(chain) else None
 
 
+@one_change
 def initial(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     """Put initials (paraf) on the document; only the next person in the chain, never the signer."""
     node, doc = _load_paper_doc(kernel, evrak_id)
@@ -327,6 +327,7 @@ def initial(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any
     return _save(kernel, node, doc)
 
 
+@one_change
 def sign(kernel: DistraKernel, evrak_id: str, *, actor: str) -> dict[str, Any]:
     """Final signature: locks the content and attaches the integrity seal."""
     node, doc = _load_paper_doc(kernel, evrak_id)
@@ -378,6 +379,7 @@ def verify_seal(kernel: DistraKernel, evrak_id: str) -> dict[str, Any]:
 # ----------------------------------------------------------------------------
 # Archive
 # ----------------------------------------------------------------------------
+@one_change
 def archive(kernel: DistraKernel, evrak_id: str, *, actor: str, retention_years: int) -> dict[str, Any]:
     """Move a document to the archive state with a retention period (years)."""
     _require_write(kernel, actor, evrak_id)

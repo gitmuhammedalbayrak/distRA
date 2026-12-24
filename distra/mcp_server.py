@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from . import staff_tasks
+from .construction import add_node
+from .furnishing import join_room
 from .kernel import DistraKernel, KernelError
 from .ontology import NodeType, OntologyError, node_type_choices, parse_node_type, parse_role, role_choices
 from .operations import overview
@@ -21,7 +23,7 @@ from .paper import add_suggestion, parse_paper_doc, read_paper_doc
 from .search import search_documents
 
 SERVER_NAME = "distra-mcp"
-SERVER_VERSION = "1.3.1"
+SERVER_VERSION = "1.4.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS: list[dict[str, Any]] = [
@@ -256,7 +258,8 @@ class DistraMCPServer:
 
         if name == "distra_join_room":
             oda = self.kernel.resolve_path(args["oda_path"])
-            sess = self.kernel.join_room(
+            sess = join_room(
+                self.kernel,
                 oda.id,
                 actor=args["actor"],
                 actor_kind=args.get("actor_kind", "agent"),
@@ -272,7 +275,8 @@ class DistraMCPServer:
         if name == "distra_create":
             parent_path = args.get("parent_path", "/")
             pid = None if parent_path == "/" else self.kernel.resolve_path(parent_path).id
-            node = self.kernel.create_node(
+            node = add_node(
+                self.kernel,
                 parse_node_type(args["node_type"]),
                 args["name"],
                 owner=args["actor"],

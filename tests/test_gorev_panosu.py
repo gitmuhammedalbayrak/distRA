@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -78,6 +79,24 @@ class TaskBoard(unittest.TestCase):
                 G.kart_ekle(self.k, self.pano_id, actor="ali", **kwargs)
         with self.assertRaises(G.PanoError):
             G.pano(self.k, "yok", actor="ali")
+
+    def test_two_programs_lose_no_card(self) -> None:
+        """Visitors write through `serve`, the people of the city through `gui`."""
+        code = ("import sys\nfrom distra import gorev_panosu as G\nfrom distra.kernel import DistraKernel\n"
+                "root, board, name = sys.argv[1:]\nkernel = DistraKernel(root, strict_acl=True)\nprint('ready', flush=True)\n"
+                "sys.stdin.readline()\nfor n in range(20): G.kart_ekle(kernel, board, actor='ali', baslik=f'{name} {n}')\n")
+        programs = [subprocess.Popen([sys.executable, "-c", code, str(self.root), self.pano_id, name], cwd=ROOT, text=True,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE) for name in ("serve", "gui")]
+        for program in programs:
+            assert program.stdout is not None
+            self.assertEqual(program.stdout.readline(), "ready\n")
+        for program in programs:
+            assert program.stdin is not None
+            program.stdin.write("\n")
+            program.stdin.flush()
+        for program in programs:
+            program.communicate(timeout=60)
+        self.assertEqual(([p.returncode for p in programs], G.kart_sayisi(self.k, [self.pano_id])), ([0, 0], 40))
 
     def test_changes_are_audited(self) -> None:
         G.kart_ekle(self.k, self.pano_id, actor="ali", baslik="Denetim")

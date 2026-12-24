@@ -16,6 +16,22 @@
 
 ---
 
+## 3B dünya
+
+![Bir distRA şehri: odada konuşan insanlar](docs/img/world3d.jpg)
+
+`python3 -m distra gui` dünyanızı 3B açar: sokaklar, binalar, döşenmiş odalar ve o anda içlerinde olan insanlar ile AI personel.
+
+- **Herkes herkesi bulunduğu yerde görür;** aynı şehirde de, başka bir bilgisayardan gelen ziyaretçi olarak da: yürürken, otururken, yazarken, konuşurken.
+- **Durduğunuz yerde konuşun:** `Enter` ile yazın, `/f` ile fısıldayın, `/b` ile bütün binaya seslenin ya da mikrofonu açın. Ses uzaklaştıkça kısılır.
+- **Oturun, masayı açın, evrak okuyun ve yazın:** `E` ya da tıklama; boş bir masaya AI personel de alabilirsiniz.
+- **Kurun:** oda, kat, bina, kafe, kütüphane ve eşyalar katalogda (`B`).
+- İnternetsiz ve ekran kartsız da çalışır; görüntü kalitesi bilgisayara göre ayarlanır.
+
+Tuşlar, kalite düzeyleri ve yapısı: **[docs/WORLD3D.md](docs/WORLD3D.md)**.
+
+---
+
 ## Temel Felsefe
 
 Klasik işletim sistemleri tüm dünyayı sonsuz derinlikteki **iç içe klasörlere** sıkıştırır. **distRA** bu yaklaşımı reddeder:
@@ -89,6 +105,10 @@ MCP uyumlu herhangi bir ajanı bağlamak için:
 ## Yenilikler (v0.8.0 – v1.2.0)
 
 Güvenli ağ varsayılanları ve konteyner/Rancher paketi, evrak akışı ve formüllü çalışma kâğıdı, resmî yazışma ve arşiv, muhasebe defterleri, kararlı API, oda içinde canlı konum ve duvar görev panosu. Ayrıntılar: [sürüm notları](docs/releases/v1.2.0.md).
+
+## Yenilikler (v1.4.0)
+
+Yeni 3B dünya: iskeletli, yüzü olan insanlar, gerçekçi oda ve sokaklar, sandalyeye oturma, şehirler arasında da anlık konum ve odada sohbet. Ayrıntılar: [sürüm notları](docs/releases/v1.4.0.md).
 
 ## Operasyonlar ve yedekleme
 

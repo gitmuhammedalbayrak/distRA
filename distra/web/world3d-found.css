@@ -1,0 +1,64 @@
+/* Building: the page "Yapı" of the catalogue, the window of a house, the first house and the news. Base look: world3d.css. */
+
+/* --- what can be built --- */
+.w3-catalog > .w3-panel-body > .w3-segment { flex: none; align-self: flex-start; }
+.w3-things { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; }
+.w3-build { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; margin: 0 -10px 0 -5px; padding: 5px 10px 5px 5px; overflow-y: auto; scrollbar-width: thin; }
+.w3-structure { display: flex; flex: none; align-items: center; gap: 14px; padding: 0 14px 0 0; overflow: hidden; border: 1px solid transparent; border-radius: 12px; background: rgba(255, 255, 255, 0.055); text-align: left; cursor: pointer; transition: background 0.14s, border-color 0.14s; }
+.w3-structure:hover { border-color: var(--line); background: rgba(255, 255, 255, 0.11); }
+.w3-structure img { flex: none; width: 124px; height: auto; aspect-ratio: 336 / 248; object-fit: cover; background: #d9d3c7; }
+.w3-structure strong { display: block; margin-bottom: 2px; font-size: 14px; font-weight: 600; }
+.w3-structure small { display: block; font-size: 12.5px; line-height: 1.4; color: rgba(255, 255, 255, 0.66); }
+
+.w3-build-head { gap: 6px; margin-bottom: 6px; }
+.w3-build-head .w3-btn { min-width: 34px; height: 34px; padding: 0; background: rgba(255, 255, 255, 0.08); border-color: transparent; backdrop-filter: none; }
+.w3-build-head strong { font-size: 15px; font-weight: 600; }
+.w3-build form { display: flex; flex-direction: column; gap: 14px; }
+.w3-build form > p { margin: 0; }
+.w3-build-foot { justify-content: flex-end; }
+.w3-build-foot .w3-btn { padding: 0 16px; }
+.w3-build-foot .w3-btn:not(.w3-primary) { background: rgba(255, 255, 255, 0.08); border-color: transparent; backdrop-filter: none; }
+.w3-check { display: flex; align-items: center; gap: 9px; cursor: pointer; }
+.w3-check input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--warm); }
+.w3-field .w3-segment { align-self: flex-start; }
+.w3-guests { display: flex; flex-direction: column; gap: 8px; }
+
+/* --- the window of a house --- */
+.w3-house > .w3-panel-body { gap: 14px; overflow-y: auto; }
+.w3-house section { display: flex; flex-direction: column; gap: 6px; }
+.w3-house h4 { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin: 0; font-size: 12.5px; font-weight: 600; color: rgba(255, 255, 255, 0.72); }
+.w3-house .w3-panel-body .w3-btn:not(.w3-primary) { height: 34px; background: rgba(255, 255, 255, 0.08); border-color: transparent; backdrop-filter: none; }
+.w3-house h4 .w3-btn { height: 30px; padding: 0 11px 0 7px; font-weight: 400; color: #f2f4f7; }
+.w3-house h4 svg, .w3-house .w3-row svg { width: 17px; height: 17px; }
+.w3-place-line { display: flex; align-items: center; gap: 2px; min-height: 42px; padding: 0 5px 0 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.055); }
+.w3-place-line > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-place-line > select { margin: 0 6px 0 -12px; font-weight: 600; }
+.w3-place-line > select:last-child { margin: 0 -5px 0 -12px; }
+.w3-place-line > strong { font-size: 14px; font-weight: 600; }
+.w3-place-line .w3-x { padding: 7px; }
+.w3-place-line .w3-x svg { width: 18px; height: 18px; }
+.w3-place-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.055); }
+.w3-place-form > p { margin: 0; line-height: 1.5; }
+.w3-place-form .w3-row { justify-content: flex-end; }
+
+/* --- a city in which nothing stands yet --- */
+.w3-first { gap: 10px; padding: 14px; }
+.w3-first .w3-furnish-line { font-size: 15px; }
+.w3-first .w3-furnish-row { flex-wrap: nowrap; width: min(400px, calc(100vw - 60px)); }
+.w3-first .w3-btn { flex: none; padding: 0 16px; }
+
+/* --- news --- */
+.w3-news { display: flex; align-items: center; gap: 12px; max-width: 100%; margin-bottom: 8px; padding: 7px 8px 7px 16px; border: 1px solid rgba(134, 220, 180, 0.4); border-radius: 16px; background: rgba(20, 23, 30, 0.82); backdrop-filter: blur(16px) saturate(1.2); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28); animation: w3-in 0.18s ease-out; }
+.w3-news > span { min-width: 0; overflow-wrap: anywhere; }
+.w3-news small { display: block; font-size: 12px; color: rgba(255, 255, 255, 0.66); }
+.w3-news .w3-btn { flex: none; height: 32px; padding: 0 14px; }
+.w3-news .w3-x { flex: none; margin-left: -6px; }
+.w3-news:has(.w3-wheel) { padding: 9px 16px 9px 12px; border-color: var(--line); }
+.w3-wheel { flex: none; width: 17px; height: 17px; border: 2px solid rgba(255, 255, 255, 0.22); border-top-color: var(--warm); border-radius: 50%; animation: w3-turn 0.9s linear infinite; }
+@keyframes w3-turn { to { transform: rotate(1turn); } }
+
+@media (max-width: 760px) {
+  .w3-structure img { width: 112px; }
+  .w3-news { width: max-content; max-width: calc(100vw - 152px); translate: -46px; flex-wrap: wrap; }    /* beside the map */
+  .w3-first { width: calc(100vw - 20px); }
+}

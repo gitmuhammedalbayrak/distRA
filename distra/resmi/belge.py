@@ -6,7 +6,15 @@ import copy
 from typing import Any
 
 from ..kernel import DistraKernel, Node
-from ..paper import PAPER_SCHEMA, PaperError, PaperValidationError, _load_paper_doc, _now_iso, _save_paper_doc
+from ..paper import (
+    PAPER_SCHEMA,
+    PaperError,
+    PaperValidationError,
+    _load_paper_doc,
+    _now_iso,
+    _save_paper_doc,
+    one_change,
+)
 from .kurallar import lint
 from .model import RESMI_KIND, format_tarih, kisi_bilgisi, load_settings, normalize
 from .render import render
@@ -64,6 +72,7 @@ def create(
     return _save_paper_doc(kernel, parent_id, name, doc, owner=owner)
 
 
+@one_change
 def update(kernel: DistraKernel, evrak_id: str, *, actor: str, fields: dict[str, Any]) -> dict[str, Any]:
     """Change fields before signing. Number and date are kept: they come from the register and the signature."""
     if kernel.strict_acl:

@@ -1,0 +1,432 @@
+/* Map, places and travel, furnishing, desk and archive, assistant, fishing. Base look: world3d.css. */
+
+/* --- small pieces used by several panels --- */
+.w3-hud button svg { pointer-events: none; }
+.w3-segment { display: inline-flex; padding: 3px; gap: 2px; border-radius: 11px; background: rgba(255, 255, 255, 0.07); }
+.w3-segment:empty { display: none; }
+.w3-segment button { padding: 5px 12px; border: 0; border-radius: 8px; background: none; color: rgba(255, 255, 255, 0.72); cursor: pointer; }
+.w3-segment button:hover { color: #fff; }
+.w3-segment button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.16); color: #fff; }
+
+.w3-problem { margin: 0; color: #ffb4aa; }
+.w3-link { padding: 0 2px; border: 0; background: none; color: var(--warm); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+/* Panels to work in use the whole height; the small map makes room for them. */
+.w3-panel.w3-tall { bottom: 14px; max-height: none; }
+.w3-tall > .w3-panel-body { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; }
+@media (min-width: 761px) { .w3-panel.w3-wide { width: min(1000px, calc(100vw - 28px)) !important; } }
+.w3-hud:has(.w3-tall:not([hidden])) .w3-minimap { visibility: hidden; }
+@media (min-width: 761px) { .w3-panel-right:not(.w3-tall) { max-height: calc(100dvh - 264px); } }   /* ends above the map */
+.w3-panel > header strong { margin-right: auto; }
+.w3-panel > header .w3-btn { height: 30px; padding: 0 11px; border-radius: 9px; background: rgba(255, 255, 255, 0.08); backdrop-filter: none; }
+
+/* Buttons between the contents of these panels are as light as the cards beside them. */
+:is(#twin3d-archive-modal, #twin3d-desk-modal, #twin3d-library-modal, #twin3d-transit-modal) .w3-panel-body .w3-btn:not(.w3-primary) { background: rgba(255, 255, 255, 0.08); border-color: transparent; backdrop-filter: none; }
+:is(#twin3d-archive-modal, #twin3d-desk-modal, #twin3d-library-modal, #twin3d-transit-modal) .w3-panel-body .w3-btn:not(.w3-primary):hover { background: rgba(255, 255, 255, 0.16); }
+
+/* --- map --- */
+.w3-minimap { position: relative; width: 176px; height: 176px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: #36453d; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.32), inset 0 0 0 1px rgba(255, 255, 255, 0.05); cursor: pointer; transition: border-color 0.14s; }
+.w3-minimap:hover { border-color: rgba(255, 255, 255, 0.42); }
+.w3-minimap canvas { display: block; width: 100%; height: 100%; }
+.w3-map-floor { position: absolute; left: 8px; bottom: 7px; padding: 1px 8px; border-radius: 999px; background: rgba(18, 21, 27, 0.72); font-size: 11px; color: #f2f4f7; }
+.w3-map { position: relative; height: min(62dvh, 560px); overflow: hidden; border-radius: 12px; background: #36453d; }
+.w3-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.w3-map-live { touch-action: none; cursor: grab; }
+.w3-map-live:focus-visible { outline-offset: -3px; }
+.w3-map-tools { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+.w3-map-foot { display: flex; align-items: center; gap: 14px; min-height: 34px; padding-top: 12px; }
+.w3-map-foot > span[role="status"] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(255, 255, 255, 0.86); }
+.w3-map-legend { display: flex; gap: 12px; font-size: 12px; color: rgba(255, 255, 255, 0.66); }
+.w3-map-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.w3-map-key i { width: 9px; height: 9px; border-radius: 50%; }
+#twin3d-map .w3-panel-body { padding: 14px; }
+
+/* --- search, places and travel --- */
+.w3-found { margin-top: 14px; }
+.w3-hits { display: flex; flex-direction: column; gap: 14px; }
+.w3-hits:empty { display: none; }
+.w3-hits:not(:empty) + p { margin-top: 14px; }
+.w3-hits h4 { margin: 0 0 5px 10px; font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.62); }
+.w3-hit { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 5px 12px 5px 10px; border-radius: 10px; cursor: pointer; }
+.w3-hit[aria-selected="true"] { background: rgba(255, 255, 255, 0.11); }
+.w3-hit > svg, .w3-hit > i { color: var(--warm); }
+.w3-hit > i { display: flex; }
+.w3-hit > span { flex: 1; min-width: 0; }
+.w3-hit :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-hit b { font-weight: 500; }
+.w3-hit small { font-size: 11.5px; color: rgba(255, 255, 255, 0.55); }
+.w3-hit em { flex: none; font-size: 12px; font-style: normal; color: var(--warm); opacity: 0; }
+.w3-hit[aria-selected="true"] em { opacity: 1; }
+@media (hover: none) {                                        /* a finger chooses without pointing first */
+  .w3-hit[aria-selected="true"] { background: none; }
+  .w3-hit em { color: rgba(255, 255, 255, 0.55); opacity: 1; }
+  .w3-hit:active { background: rgba(255, 255, 255, 0.11); }
+}
+.w3-places { display: flex; flex-direction: column; gap: 16px; margin-top: 14px; }
+.w3-places h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 7px; font-size: 12.5px; font-weight: 600; color: rgba(255, 255, 255, 0.78); }
+.w3-places h4 svg { width: 17px; height: 17px; color: var(--warm); }
+.w3-places section > div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.w3-spot { display: flex; flex-direction: column; justify-content: center; min-height: 44px; padding: 6px 11px; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, 0.055); text-align: left; cursor: pointer; transition: background 0.14s, border-color 0.14s; }
+.w3-spot:hover { background: rgba(255, 255, 255, 0.12); border-color: var(--line); }
+.w3-spot span { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
+.w3-spot small { font-size: 11.5px; color: rgba(255, 255, 255, 0.55); }
+.w3-spot small:empty { display: none; }
+.w3-spot[aria-current] { border-color: rgba(233, 197, 131, 0.5); }
+.w3-spot[aria-current] small { color: var(--warm); }
+
+.w3-lines { display: flex; flex-direction: column; gap: 8px; }
+.w3-line { display: flex; align-items: center; gap: 13px; padding: 12px; border-radius: 13px; background: rgba(255, 255, 255, 0.05); }
+.w3-line > i { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 12px; background: rgba(233, 197, 131, 0.14); color: var(--warm); }
+.w3-line > i svg { width: 24px; height: 24px; }
+.w3-line > div { flex: 1; min-width: 0; }
+.w3-line strong { display: block; font-size: 15px; font-weight: 600; }
+.w3-line span { display: block; font-size: 12px; }
+.w3-line .w3-btn { flex: none; min-width: 72px; }
+.w3-line .w3-problem { margin-top: 6px; font-size: 12px; }
+.w3-status { margin-top: 2px; color: rgba(255, 255, 255, 0.6); }
+.w3-status::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.35); vertical-align: 1px; }
+.w3-status.w3-on { color: rgba(255, 255, 255, 0.82); }
+.w3-status.w3-on::before { background: var(--ok); }
+.w3-lines-foot { justify-content: space-between; margin-top: 12px; }
+.w3-line-form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.w3-line-form .w3-row { justify-content: space-between; }
+
+.w3-visit { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; padding: 5px 6px 5px 14px; border-radius: 999px; background: var(--glass); border: 1px solid rgba(134, 220, 180, 0.4); backdrop-filter: blur(14px) saturate(1.2); }
+.w3-visit > svg { color: var(--ok); }
+.w3-visit span { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w3-visit .w3-btn { flex: none; height: 30px; padding: 0 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); backdrop-filter: none; }
+.w3-missed { flex-wrap: wrap; justify-content: center; gap: 6px 8px; padding: 8px 12px; border-color: rgba(233, 197, 131, 0.5); border-radius: 16px; }
+.w3-missed span { flex: 1 0 100%; white-space: normal; text-align: center; }
+
+/* --- desk and archive --- */
+.w3-docs { display: flex; flex: none; flex-wrap: wrap; gap: 6px; max-height: 93px; overflow-y: auto; scrollbar-width: thin; }
+.w3-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 200px; height: 34px; padding: 0 11px 0 8px; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, 0.07); cursor: pointer; transition: background 0.14s; }
+.w3-chip:hover { background: rgba(255, 255, 255, 0.14); }
+.w3-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-chip small { display: none; }
+.w3-chip svg { width: 17px; height: 17px; opacity: 0.75; }
+.w3-chip[aria-current] { border-color: rgba(233, 197, 131, 0.6); background: rgba(233, 197, 131, 0.16); }
+.w3-chip.w3-new { background: none; border: 1px dashed rgba(255, 255, 255, 0.22); color: rgba(255, 255, 255, 0.78); }
+
+.w3-sheet { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
+.w3-paper { display: flex; flex: 1; flex-direction: column; min-height: 120px; padding: 16px 8px 6px 26px; border-radius: 4px 10px 10px 4px; background: linear-gradient(90deg, #e9dfc9, #fbf7ec 9px) #fbf7ec; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32); color: #262b33; }
+.w3-hud .w3-paper input, .w3-hud .w3-paper textarea { border: 0; border-radius: 0; background: none; color: inherit; }
+.w3-hud .w3-paper :focus-visible { outline: none; }
+.w3-hud .w3-paper input { padding: 0 12px 9px 0; border-bottom: 1px solid rgba(201, 76, 76, 0.45); font-size: 16px; font-weight: 600; }
+.w3-hud .w3-paper input::placeholder, .w3-hud .w3-paper textarea::placeholder { color: rgba(38, 43, 51, 0.42); }
+.w3-hud .w3-paper textarea { flex: 1; min-height: 0; padding: 7px 14px 12px 0; resize: none; font-size: 14.5px; line-height: 27px; background: repeating-linear-gradient(transparent 0 26px, rgba(94, 132, 178, 0.24) 26px 27px) 0 5px local; scrollbar-width: thin; scrollbar-color: rgba(38, 43, 51, 0.25) transparent; }
+.w3-sheet-foot { display: flex; flex: none; align-items: center; gap: 8px; }
+.w3-sheet-foot p { flex: 1; min-width: 0; margin: 0; font-size: 12.5px; }
+.w3-more { position: relative; flex: none; }
+.w3-more-list { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 2; display: flex; flex-direction: column; gap: 1px; width: max-content; min-width: 176px; padding: 6px; border: 1px solid var(--line); border-radius: 13px; background: #1d2129; box-shadow: 0 14px 38px rgba(0, 0, 0, 0.45); }
+.w3-more-list button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 14px 0 9px; border: 0; border-radius: 9px; background: none; text-align: left; cursor: pointer; }
+.w3-more-list button:is(:hover, :focus-visible) { background: rgba(255, 255, 255, 0.12); }
+.w3-more-list svg { width: 18px; height: 18px; opacity: 0.8; }
+.w3-trail-row .w3-more-list { top: calc(100% + 6px); bottom: auto; }
+
+.w3-terminal { display: flex; flex: none; flex-direction: column; height: 142px; transition: height 0.18s; border-radius: 12px; background: rgba(7, 9, 12, 0.72); border: 1px solid rgba(255, 255, 255, 0.08); }
+.w3-terminal:focus-within { height: 236px; }
+.w3-tall:has(.w3-formal:not([hidden]), .w3-sheet:focus-within) .w3-terminal:not(:focus-within) { height: 72px; }      /* whoever writes needs the room */
+.w3-tall:has(.w3-formal:not([hidden]), .w3-sheet:focus-within) .w3-terminal:not(:focus-within) pre { visibility: hidden; }
+@media (max-height: 800px) {       /* here a formatted paper needs it even more: one row of documents and one line of the terminal are enough */
+  .w3-tall:has(.w3-formal:not([hidden])) .w3-docs { max-height: 53px; }
+  .w3-tall:has(.w3-formal:not([hidden])) .w3-terminal:not(:focus-within) { height: 43px; }
+  .w3-tall:has(.w3-formal:not([hidden])) .w3-terminal:not(:focus-within) :is(header, pre) { display: none; }
+}
+.w3-terminal header { display: flex; align-items: center; gap: 7px; min-height: 0; padding: 7px 12px 0; background: none; border: 0; font-size: 12px; color: rgba(255, 255, 255, 0.62); }
+.w3-terminal header svg { width: 15px; height: 15px; }
+.w3-terminal header .w3-on { color: var(--ok); }
+.w3-terminal pre { flex: 1; min-height: 0; margin: 0; padding: 6px 12px; overflow: auto; scrollbar-width: thin; font: 12px/1.5 "Ubuntu Mono", ui-monospace, Menlo, Consolas, monospace; color: #cfd8df; white-space: pre-wrap; overflow-wrap: anywhere; background: none; }
+.w3-term-line { display: flex; align-items: center; gap: 8px; padding: 6px 7px 7px 12px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.w3-term-line > span { color: var(--ok); font-family: ui-monospace, monospace; }
+.w3-hud .w3-term-line input { flex: 1; min-width: 0; padding: 4px 0; border: 0; border-radius: 0; background: none; font: 12.5px/1.4 "Ubuntu Mono", ui-monospace, Menlo, Consolas, monospace; }
+.w3-hud .w3-term-line input:focus-visible { outline: none; }
+.w3-term-line .w3-btn { height: 28px; padding: 0 11px; border-radius: 8px; font-size: 12px; }
+
+.w3-shelf { display: flex; flex-direction: column; gap: 5px; }
+.w3-trail-row:has(.w3-more:not([hidden])) ~ .w3-shelf { min-height: 106px; }     /* room for the commands of the folder, which open over it */
+.w3-shelf .w3-item { min-height: 44px; }
+.w3-shelf .w3-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-shelf .w3-item small { color: rgba(255, 255, 255, 0.55); }
+.w3-shelf .w3-item svg { color: var(--warm); }
+.w3-trail-row { display: flex; flex: none; align-items: center; gap: 10px; min-height: 38px; }
+.w3-panel-body:not(.w3-tall *) > .w3-trail-row { margin-bottom: 12px; }
+.w3-trail { display: flex; flex: 1; flex-wrap: wrap; align-items: center; min-width: 0; }
+.w3-trail > * { max-width: 190px; padding: 3px 5px; overflow: hidden; border: 0; border-radius: 6px; background: none; text-overflow: ellipsis; white-space: nowrap; }
+.w3-trail button { color: rgba(255, 255, 255, 0.62); cursor: pointer; }
+.w3-trail button:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
+.w3-trail > * + *::before { content: "/"; margin: 0 8px 0 -4px; color: rgba(255, 255, 255, 0.3); }
+.w3-trail span { font-weight: 600; }
+
+/* What one can make: groups of buttons with a name and a few words. */
+.w3-kinds { display: flex; flex: 1; flex-direction: column; gap: 15px; min-height: 0; padding: 2px; overflow-y: auto; scrollbar-width: thin; }
+.w3-kinds h4 { margin: 0 0 7px; font-size: 12.5px; font-weight: 600; color: rgba(255, 255, 255, 0.78); }
+.w3-kinds section > div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.w3-kind { display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 46px; padding: 6px 11px; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, 0.055); text-align: left; cursor: pointer; transition: background 0.14s, border-color 0.14s; }
+.w3-kind:hover { border-color: var(--line); background: rgba(255, 255, 255, 0.12); }
+.w3-kind svg { color: var(--warm); }
+.w3-kind span { min-width: 0; line-height: 1.3; }
+.w3-kind small { display: block; overflow: hidden; font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; color: rgba(255, 255, 255, 0.55); }
+
+/* Formatted papers come from the 2D desktop's renderer; here they get one column and its own colours back. The button
+   below the sheet stores them, so their own one is not shown. */
+.w3-formal { flex: 1; min-height: 0; overflow: auto; border-radius: 10px; scrollbar-width: thin; }
+.w3-formal [data-save] { display: none; }
+.w3-formal:has(> .w3-read) { display: flex; overflow: hidden; }
+.w3-formal :is(.paper-workspace, .book-reader-layout) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@media (min-width: 761px) {
+  .w3-wide .w3-formal .paper-workspace { grid-template-columns: minmax(320px, 1fr) 260px; }
+  .w3-wide .w3-formal .book-reader-layout { grid-template-columns: 220px 1fr; }
+}
+.w3-formal :is(.paper-sheet, .envelope-card, .postcard-face, .book-cover-card) { box-shadow: none; }
+.w3-formal .paper-sheet { padding: 16px 16px 18px 22px; }
+.w3-formal .paper-written { padding: 22px 24px; }
+.w3-hud .w3-formal :is(input, select, textarea) { border-radius: 6px; }
+.w3-formal :is(.crumb, .new-btn, .paper-mini-btn, .paper-page-tab.active) { color: #f4f6f9; }
+.w3-formal .paper-page-tab:not(.active) { color: #374151; }
+.w3-hud .w3-formal .paper-inline-input { width: 120px; }
+.w3-hud .w3-formal :is([data-format], [data-shape]) { width: auto; }
+.w3-hud .w3-formal :is(.paper-sheet, .envelope-card, .postcard-face) :is(input, textarea, select) { color: #111827; border-color: #cbbba0; background-color: rgba(255, 255, 255, 0.7); }
+.w3-formal :is(.paper-sheet, .envelope-card, .postcard-face) :is(input, textarea)::placeholder { color: rgba(17, 24, 39, 0.5); }
+.w3-formal .wb-grid { min-width: 100%; }
+.w3-formal .wb-grid th:first-child { width: 36px; }
+.w3-hud .w3-formal .paper-sheet .paper-cell-input { padding: 4px 6px; border-color: transparent; background: none; }
+.w3-hud .w3-formal .paper-sheet .paper-cell-input:focus { border-color: #2563eb; background: #fff; outline: none; }
+.w3-hud .w3-formal .paper-leaf :is(input, textarea) { border-color: rgba(201, 76, 76, 0.4); background-color: transparent; }
+@media (max-width: 760px) {        /* a cell shows what is in it; the table moves sideways in the page */
+  .w3-formal .paper-cell-input { min-width: 88px; }
+  .w3-formal .mh-line { grid-template-columns: 1fr 1fr; margin-bottom: 12px; }
+}
+.w3-aside { flex: none; margin: 0; font-size: 12.5px; color: rgba(255, 255, 255, 0.72); }
+.w3-aside.w3-problem { color: #ffb4aa; }
+.w3-aside .w3-link { margin-left: 6px; }
+
+/* --- library: covers of cloth on the shelf, one calm page to read --- */
+.w3-hud { --serif: Georgia, "Noto Serif", "Liberation Serif", "Times New Roman", serif; }
+.w3-books { display: grid; flex: 1; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 18px 16px; min-height: 0; padding: 6px 4px 12px; overflow-y: auto; scrollbar-width: thin; }
+.w3-hud .w3-book { position: relative; display: flex; flex-direction: column; align-items: center; aspect-ratio: 5 / 7; padding: 20px 16px 18px 26px; border: 0; border-radius: 3px 7px 7px 3px; background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.17) 5px, rgba(0, 0, 0, 0.32) 9px, rgba(0, 0, 0, 0) 15px), repeating-linear-gradient(rgba(255, 255, 255, 0.04) 0 1px, rgba(255, 255, 255, 0) 1px 3px), repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.09) 0 1px, rgba(0, 0, 0, 0) 1px 3px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 9px 18px rgba(0, 0, 0, 0.42); color: #f3e3bd; font-family: var(--serif); text-align: center; cursor: pointer; transition: translate 0.16s; }
+.w3-book:hover { translate: 0 -3px; }
+.w3-book::before { content: ""; position: absolute; inset: 9px 8px 9px 18px; border: 1px solid rgba(233, 197, 131, 0.5); border-radius: 2px; pointer-events: none; }
+.w3-book strong { display: -webkit-box; overflow: hidden; margin: auto 0 0; -webkit-box-orient: vertical; -webkit-line-clamp: 4; font-size: 16px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.w3-book small { margin: 7px 0 auto; font-size: 11.5px; font-style: italic; opacity: 0.8; }
+.w3-book strong:nth-last-child(2) { margin-bottom: auto; }
+.w3-book span { font-size: 12.5px; }
+.w3-none { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.w3-none p { margin: 0; }
+.w3-read-head { display: flex; flex: none; align-items: center; gap: 12px; }
+.w3-read-head > div { flex: 1; min-width: 0; }
+.w3-read-head > div > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-read-head strong { font-size: 15px; font-weight: 600; }
+.w3-read:not(.w3-none) { flex: 1; min-height: 0; padding: 30px max(30px, 50% - 19em) 44px; overflow-y: auto; border-radius: 4px 10px 10px 4px; background: linear-gradient(90deg, #e2d8c0, #faf5e8 13px) #faf5e8; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32); color: #2b2a26; font: 16.5px/1.65 var(--serif); hyphens: auto; overflow-wrap: anywhere; scrollbar-width: thin; scrollbar-color: rgba(43, 42, 38, 0.28) transparent; }
+.w3-hud .w3-read:focus-visible { outline: none; }
+.w3-read h3 { margin: 0 0 1.1em; color: inherit; font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: 0; text-align: center; text-transform: none; }
+.w3-read h4 { margin: 1.6em 0 0.5em; font-size: 18.5px; line-height: 1.35; }
+.w3-read h5 { margin: 1.4em 0 0.4em; font-size: 16.5px; }
+.w3-read > :first-child { margin-top: 0; }
+.w3-read p { margin: 0 0 0.85em; white-space: pre-line; }
+.w3-read :is(ul, ol) { margin: 0 0 0.9em; padding-left: 1.5em; }
+.w3-read-table { margin: 1em 0; overflow-x: auto; }
+.w3-read table { border-collapse: collapse; font-size: 14px; line-height: 1.45; hyphens: none; }
+.w3-read :is(td, th) { min-width: 44px; padding: 5px 10px; border: 1px solid #d3c7ab; text-align: left; vertical-align: top; }
+.w3-read th { background: #efe6d0; font-weight: 600; }
+.w3-read-notes { margin-top: 2.4em !important; padding-top: 0.9em; border-top: 1px solid #d3c7ab; font-size: 13.5px; }
+.w3-read-empty { color: rgba(43, 42, 38, 0.6); }
+.w3-read-foot { display: flex; flex: none; align-items: center; gap: 8px; }
+.w3-hud .w3-read-foot select { flex: 1; height: 38px; text-align: center; text-align-last: center; }
+.w3-next svg { transform: scaleX(-1); }
+
+/* Forms for papers and the task board are windows of the 2D desktop; in here they get the look of the other panels. */
+body.view-3d .paper-modal-backdrop { --panel: rgba(20, 23, 30, 0.92); --gold: #f2f4f7; --accent: #e9c583; --border: rgba(255, 255, 255, 0.13); --muted: rgba(255, 255, 255, 0.64); --text: #f2f4f7; padding: 14px; background: rgba(8, 10, 14, 0.4); color: #f2f4f7; font: 13px/1.45 Ubuntu, Cantarell, Inter, system-ui, sans-serif; }
+body.view-3d .paper-modal-backdrop:focus { outline: none; }
+body.view-3d .paper-modal-backdrop :is(button, input, select, textarea) { font: inherit; color: inherit; }
+body.view-3d .paper-modal-backdrop :focus-visible { outline: 2px solid #e9c583; outline-offset: 2px; }
+body.view-3d .paper-modal { width: min(560px, 100%); max-height: 100%; padding: 14px 18px 18px; border-color: rgba(255, 255, 255, 0.13); border-radius: 16px; backdrop-filter: blur(22px) saturate(1.2); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.38); scrollbar-width: thin; }
+body.view-3d .paper-modal .crumb { min-height: 34px; padding: 6px 13px; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, 0.08); }
+body.view-3d .paper-modal .crumb:hover { background: rgba(255, 255, 255, 0.16); }
+body.view-3d .paper-modal :is(.new-btn, .crumb[type="submit"]) { min-height: 38px; padding: 7px 18px; border: 1px solid transparent; border-radius: 11px; background: rgba(233, 197, 131, 0.9); color: #231a09; font-weight: 600; cursor: pointer; }
+body.view-3d .paper-modal :is(.new-btn, .crumb[type="submit"]):hover { background: #f3d499; }
+body.view-3d .paper-modal button:disabled { opacity: 0.45; cursor: default; }
+body.view-3d .w3-takes .paper-modal .new-btn { background: #b5463c; color: #fff; }
+body.view-3d .w3-takes .paper-modal .new-btn:hover { background: #c9544a; }
+body.view-3d .paper-modal :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { padding: 8px 11px; border: 1px solid rgba(255, 255, 255, 0.13); border-radius: 10px; background: rgba(8, 10, 14, 0.55); font-size: 13px; color-scheme: dark; }
+body.view-3d .paper-modal select option { background: #171a21; }
+body.view-3d .paper-modal input[type="checkbox"] { width: 16px; height: 16px; accent-color: #e9c583; vertical-align: -3px; }
+body.view-3d .paper-modal summary { cursor: pointer; }
+body.view-3d .paper-modal a { color: #e9c583; }
+
+body.view-3d #gorev-panosu-modal .paper-modal { width: min(880px, 100%); }
+body.view-3d .gp-col { min-height: 230px; padding: 11px; border-color: transparent; border-radius: 13px; background: rgba(255, 255, 255, 0.055); }
+body.view-3d .gp-col.gp-over { border-color: rgba(233, 197, 131, 0.7); background: rgba(233, 197, 131, 0.1); }
+body.view-3d .gp-col h4 { color: rgba(255, 255, 255, 0.8); font-weight: 600; }
+body.view-3d .gp-col .hint { color: rgba(255, 255, 255, 0.5); }
+body.view-3d .gp-card { padding: 9px 11px; border: 0; border-radius: 4px 9px 9px 4px; background: linear-gradient(90deg, #e9c583 4px, #fbf7ec 4px); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28); color: #262b33; }
+body.view-3d .gp-title { font-weight: 600; }
+body.view-3d .gp-meta { font-size: 12px; color: #5d6470; }
+body.view-3d .gp-card .gp-moves .crumb { min-height: 0; padding: 1px 9px; border-color: rgba(38, 43, 51, 0.16); border-radius: 7px; background: rgba(38, 43, 51, 0.06); }
+body.view-3d .gp-form { gap: 8px; margin-top: 14px; }
+
+/* --- furnishing --- */
+.w3-grab canvas { cursor: grab !important; }
+.w3-grabbing canvas { cursor: grabbing !important; }
+.w3-furnish { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: min(480px, calc(100vw - 28px)); padding: 9px; border: 1px solid var(--line); border-radius: 18px; background: rgba(20, 23, 30, 0.78); backdrop-filter: blur(16px) saturate(1.2); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3); }
+.w3-furnish-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; min-height: 26px; margin: 0; padding: 0 8px; text-align: center; }
+.w3-furnish-line strong { font-weight: 600; }
+.w3-furnish-line > span { color: rgba(255, 255, 255, 0.76); }
+.w3-furnish-line.w3-problem > span { color: #ffb4aa; }
+.w3-furnish-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.w3-furnish .w3-btn { padding: 0 13px 0 10px; background: rgba(255, 255, 255, 0.08); border-color: transparent; backdrop-filter: none; }
+.w3-furnish .w3-btn:hover { background: rgba(255, 255, 255, 0.16); }
+.w3-furnish .w3-btn.w3-primary { background: rgba(233, 197, 131, 0.92); }
+.w3-furnish .w3-btn > span:only-child { padding-left: 3px; }
+@media (min-width: 761px) {     /* five buttons fit into one row beside the chat line, without their icons */
+  .w3-furnish-row:has(#btn-furnish-3d ~ #btn-edit-undo) .w3-btn { padding: 0 13px; }
+  .w3-furnish-row:has(#btn-furnish-3d ~ #btn-edit-undo) svg { display: none; }
+}
+.w3-swatches { display: flex; flex-wrap: wrap; gap: 9px; }
+.w3-swatch { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: radial-gradient(circle at 34% 28%, color-mix(in srgb, var(--c), #fff 26%), var(--c) 62%); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); cursor: pointer; transition: transform 0.12s; }
+.w3-swatch:hover { transform: scale(1.14); }
+.w3-swatch[aria-checked="true"] { outline: 2px solid var(--warm); outline-offset: 2px; }
+.w3-measure { position: absolute; left: 0; top: 0; padding: 1px 8px; border-radius: 999px; background: rgba(18, 21, 27, 0.8); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.w3-hud .w3-corner { position: absolute; left: -20px; top: -20px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 3px solid var(--warm); border-radius: 50%; background: #fffaf0; color: #2a2113; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45); cursor: move; pointer-events: auto; touch-action: none; }
+.w3-hud .w3-corner:is(:hover, :focus-visible) { background: #ffe7b9; }
+.w3-corner[data-corner="ne"] svg, .w3-corner[data-corner="sw"] svg { transform: scaleX(-1); }
+
+.w3-cats { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
+.w3-cats button { padding: 5px 11px; border: 1px solid transparent; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.8); font-size: 12.5px; cursor: pointer; }
+.w3-cats button:hover { background: rgba(255, 255, 255, 0.14); }
+.w3-cats button[aria-pressed="true"] { border-color: rgba(233, 197, 131, 0.55); background: rgba(233, 197, 131, 0.18); color: #ffe6b8; }
+.w3-cards { display: grid; flex: 1; grid-template-columns: 1fr 1fr; grid-auto-rows: max-content; align-content: start; gap: 8px; min-height: 0; margin: 0 -8px 0 0; padding: 2px 8px 2px 2px; overflow-y: auto; scrollbar-width: thin; }
+.w3-cards > p { grid-column: 1 / -1; }
+.w3-card { display: flex; flex-direction: column; padding: 0 0 8px; overflow: hidden; border: 1px solid transparent; border-radius: 12px; background: rgba(255, 255, 255, 0.055); text-align: left; cursor: pointer; transition: background 0.14s, border-color 0.14s; }
+.w3-card:hover { background: rgba(255, 255, 255, 0.11); }
+.w3-card[aria-pressed="true"] { border-color: var(--warm); background: rgba(233, 197, 131, 0.14); }
+.w3-card canvas { width: 100%; aspect-ratio: 336 / 248; background: #d9d3c7; }
+.w3-card strong { margin: 8px 11px 0; font-size: 13px; font-weight: 500; line-height: 1.3; }
+.w3-card small { margin: 1px 11px 0; font-size: 11.5px; color: rgba(255, 255, 255, 0.55); }
+.w3-pick { display: grid; flex: none; grid-template-columns: 1fr auto; align-items: center; gap: 10px 12px; margin: 0 -16px -16px; padding: 12px 16px 14px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; background: rgba(255, 255, 255, 0.04); }
+.w3-pick > div:first-child { display: flex; flex-direction: column; grid-column: 1 / -1; min-width: 0; }
+.w3-pick strong { font-weight: 600; }
+.w3-pick .w3-muted { font-size: 12.5px; }
+.w3-pick .w3-btn { grid-column: 2; padding: 0 18px; }
+
+/* --- assistant --- */
+.w3-assistant .w3-segment { flex: none; align-self: flex-start; }
+.w3-page { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
+.w3-talk { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.w3-say { max-width: 88%; margin: 0; padding: 8px 13px; border-radius: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.w3-say.w3-them { align-self: flex-start; border-bottom-left-radius: 5px; background: rgba(255, 255, 255, 0.085); }
+.w3-say.w3-me { align-self: flex-end; border-bottom-right-radius: 5px; background: rgba(233, 197, 131, 0.24); }
+.w3-waiting { display: flex; gap: 5px; padding: 14px 15px; }
+.w3-waiting i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.7); animation: w3-dot 1.1s ease-in-out infinite; }
+.w3-waiting i:nth-child(2) { animation-delay: 0.16s; }
+.w3-waiting i:nth-child(3) { animation-delay: 0.32s; }
+@keyframes w3-dot { 0%, 60%, 100% { opacity: 0.3; transform: none; } 30% { opacity: 1; transform: translateY(-4px); } }
+.w3-asks { flex: none; gap: 6px; }
+.w3-asks .w3-chip { max-width: 100%; padding: 0 12px; }
+.w3-ask { display: flex; flex: none; gap: 8px; }
+.w3-ask .w3-btn { padding: 0 16px; }
+.w3-foot { flex: none; }
+.w3-assistant .w3-shelf { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.w3-assistant .w3-report { align-items: flex-start; }
+.w3-assistant .w3-report strong, .w3-member strong { display: block; font-weight: 600; }
+.w3-assistant .w3-report em { display: -webkit-box; overflow: hidden; margin-top: 3px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12.5px; font-style: normal; line-height: 1.4; white-space: normal; color: rgba(255, 255, 255, 0.7); }
+.w3-member { padding: 0 6px 0 0; }
+.w3-who { flex: 1; min-width: 0; padding: 8px 6px 8px 12px; border: 0; border-radius: 9px; background: none; text-align: left; cursor: pointer; }
+.w3-who:hover { background: rgba(255, 255, 255, 0.07); }
+.w3-who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-member .w3-btn { height: 30px; background: rgba(255, 255, 255, 0.08); backdrop-filter: none; }
+
+/* --- fishing --- */
+.w3-fishing { display: flex; align-items: center; justify-content: center; gap: 8px; width: max-content; max-width: calc(100vw - 20px); }
+.w3-fishing > span { padding: 8px 16px; border: 1px solid var(--line); border-radius: 20px; background: rgba(20, 23, 30, 0.72); backdrop-filter: blur(14px); text-align: center; }
+.w3-fishing > span:empty { display: none; }
+.w3-fishing > .w3-strong { font-weight: 600; }
+.w3-fishing .w3-btn { height: 40px; padding: 0 14px; border-radius: 999px; white-space: nowrap; }
+.w3-tug { position: absolute; left: 50%; top: 50%; display: flex; gap: 7px; padding: 8px; border: 1px solid var(--line); border-radius: 22px; background: rgba(20, 23, 30, 0.72); backdrop-filter: blur(14px); translate: min(36dvh + 40px, 50vw - 270px) -50%; pointer-events: none; }   /* between the float and the map, however high the picture is */
+#fg-track { position: relative; width: 34px; height: 230px; overflow: hidden; border-radius: 15px; background: linear-gradient(#4d86a0, #1f4a62); }
+#fg-bar { position: absolute; inset: auto 3px 0; height: 25.45%; border-radius: 12px; background: rgba(255, 255, 255, 0.42); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55); }
+.w3-tug.w3-on #fg-bar { background: rgba(134, 220, 180, 0.72); box-shadow: inset 0 0 0 2px #c9f5df; }
+#fg-fish { position: absolute; inset: auto 0 0; display: grid; place-items: center; height: 0; color: #fff; }
+#fg-fish svg { width: 24px; height: 24px; fill: rgba(12, 28, 38, 0.85); stroke: #fff; stroke-width: 1.4; }
+.w3-tug-done { position: relative; width: 8px; overflow: hidden; border-radius: 6px; background: rgba(255, 255, 255, 0.14); }
+#fg-prog { position: absolute; inset: auto 0 0; border-radius: 6px; background: linear-gradient(#ffe2a3, #e0a94c); }
+.w3-catch { min-height: 50px; }
+.w3-catch > span { flex: 1; min-width: 0; }
+.w3-catch strong { display: block; font-weight: 600; }
+.w3-catch small { color: rgba(255, 255, 255, 0.56); }
+.w3-catch b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.w3-catch svg { color: var(--ok); }
+.w3-catch.w3-rare svg { color: var(--warm); }
+
+/* The buttons for furnishing need the middle of the lower edge for themselves. */
+.w3-hud:has(.w3-catalog:not([hidden])) .w3-furnish { display: none; }
+@media (pointer: coarse) {
+  .w3-fishing kbd { display: none; }
+  .w3-more-list button { height: 44px; }
+  .w3-term-line .w3-btn { height: 36px; }
+  .w3-segment button, .w3-cats button { min-height: 40px; }
+  .w3-visit .w3-btn { height: 40px; }
+  body.view-3d .gp-card .gp-moves .crumb { min-width: 44px; min-height: 40px; }
+  .w3-foot .w3-link { padding: 10px 2px; }
+  .w3-panel-body .w3-x { padding: 10px; }
+  .w3-swatches { gap: 12px; }
+  .w3-swatch { position: relative; width: 30px; height: 30px; }
+  .w3-swatch::after { content: ""; position: absolute; inset: -6px; }
+  .w3-hud .w3-term-line input { padding: 9px 0; }
+}
+@media (max-width: 1180px) {
+  .w3-hud:has(#twin3d-edit-bar:not([hidden])) .w3-bottom-left { display: none; }
+  .w3-bottom-center:has(#twin3d-edit-bar:not([hidden])) { bottom: 12px; }
+  .w3-bottom-center:has(.w3-fishing:not([hidden])) { bottom: 66px; }
+}
+@media (max-width: 760px) {
+  .w3-minimap { position: fixed; right: 14px; top: 62px; width: 104px; height: 104px; border-radius: 14px; }
+  .w3-map { height: 58dvh; }
+  body.view-3d .gp-col { min-height: 84px; }
+  body.view-3d .paper-modal-backdrop { padding: 8px; }
+  .w3-sheet-foot { flex-wrap: wrap; justify-content: flex-end; }
+  .w3-sheet-foot p { flex-basis: 100%; }
+  .w3-sheet-foot p:empty, :is(.w3-sheet-foot, .w3-read-head) [title="Geniş göster"] { display: none; }
+  .w3-kinds section > div { grid-template-columns: 1fr; }
+  .w3-map-foot { flex-wrap: wrap; gap: 8px 14px; }
+  .w3-map-foot > span[role="status"] { flex-basis: 100%; order: -1; white-space: normal; }
+  .w3-visit { max-width: calc(100vw - 152px); margin: 50px 0 0; translate: -46px; }
+  .w3-visit > svg { display: none; }
+  .w3-panel.w3-tall { top: 8px; bottom: 8px; max-height: none; z-index: 6; }
+  #twin3d-teleport-modal { max-height: calc(100dvh - 78px); }     /* the keyboard covers the lower half of it */
+  .w3-panel.w3-assistant { top: 42%; }     /* above it one sees whom one talks to */
+  body.view-3d:has(.w3-panel.w3-tall:not(.w3-assistant, [hidden])) .view-cycle { display: none; }   /* it would lie on the title of the panel */
+  .w3-tall > .w3-panel-body { padding: 10px 12px 12px; }
+  .w3-furnish { width: calc(100vw - 20px); max-width: none; }
+  .w3-furnish .w3-btn { padding: 0 10px; }
+  .w3-bare { width: auto; max-width: calc(100vw - 152px); translate: -46px; }     /* beside the map, like the sign of a visit */
+  /* so that up to five buttons fit into one row */
+  .w3-furnish-row:has(#btn-catalog-3d) #btn-edit-undo span, .w3-furnish-row:has(#btn-catalog-3d ~ :is(#btn-edit-undo, #btn-furnish-3d)) .w3-btn:not(#btn-edit-undo) svg, .w3-furnish-row:has(#btn-edit-more) svg { display: none; }
+  .w3-tug { left: 12px; translate: 0 -50%; }
+}
+@media (min-width: 761px) and (max-width: 1080px) {
+  .w3-hud[data-cam="topdown"] .w3-top-center { top: 62px; }      /* below the buttons, which need the whole row */
+  .w3-visit { max-width: calc(100vw - 590px); translate: -110px; }      /* between the name of the place and the buttons */
+}
+/* A phone that lies on its side: panels take the whole height, rows of buttons scroll sideways, sheets of paper up and down. */
+@media (max-height: 560px) {
+  .w3-panel.w3-panel-right { top: 8px; max-height: calc(100dvh - 16px); z-index: 6; }
+  .w3-panel.w3-tall { bottom: 8px; }
+  .w3-panel-center { max-height: calc(100dvh - 16px); }
+  body.view-3d:has(.w3-panel:not([hidden])) .view-cycle { display: none; }
+  .w3-hud:has(.w3-panel-right:not([hidden])) .w3-minimap { visibility: hidden; }
+  .w3-cats, .w3-asks { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .w3-cats button, .w3-asks .w3-chip { flex: none; }
+  /* the catalogue scrolls as a whole, what one has chosen stays at its lower edge in one row */
+  .w3-catalog > .w3-panel-body { padding: 10px 16px 16px; overflow-y: auto; }
+  .w3-catalog :is(.w3-things, .w3-cards) { flex: none; overflow: visible; }
+  .w3-pick { position: sticky; z-index: 1; bottom: -16px; grid-template-columns: 1fr auto auto; padding: 8px 16px; background: #1b1f27; }
+  .w3-pick > div:first-child { grid-column: 1; }
+  .w3-pick .w3-btn { grid-column: 3; }
+  .w3-sheet { flex: none; height: calc(100dvh - 130px); }
+  .w3-map { height: calc(100dvh - 152px); }
+}
+
+/* Phones zoom into a field whose letters are smaller than 16 px, and the page would slide away under one's fingers. */
+@media (pointer: coarse) {
+  body.view-3d :is(.w3-hud, .paper-modal) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { font-size: 16px; }
+}

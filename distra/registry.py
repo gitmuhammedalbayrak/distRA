@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .connections import _BorrowedConnection, _ThreadConnection
 from .migrations import migrate as migrate_registry
+from .records import remove_file
 
 
 class WorldRegistry:
@@ -62,6 +63,13 @@ class WorldRegistry:
             self._holders.add(holder)
         return conn
 
+    def release(self) -> None:
+        """Close the connection of the calling thread; it gets a new one when it needs it."""
+        holder: _ThreadConnection | None = getattr(self._local, "holder", None)
+        if holder is not None:
+            del self._local.holder
+            holder.close()
+
     def close(self) -> None:
         """Close all pooled thread-local SQLite connections."""
         with self._pool_lock:
@@ -85,8 +93,11 @@ class WorldRegistry:
         sp_name = f"distra_sp_{depth}"
         if depth == 0:
             conn.execute("BEGIN IMMEDIATE")
+            self._local.gone = []
         else:
             conn.execute(f"SAVEPOINT {sp_name}")
+        gone: list[Path] = self._local.gone  # texts of documents that are deleted here
+        before = len(gone)
         self._local.tx_depth = depth + 1
         try:
             yield conn
@@ -96,6 +107,7 @@ class WorldRegistry:
             else:
                 conn.execute(f"RELEASE SAVEPOINT {sp_name}")
         except Exception:
+            del gone[before:]
             if depth == 0:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
@@ -105,6 +117,9 @@ class WorldRegistry:
             raise
         finally:
             self._local.tx_depth = depth
+        if depth == 0:  # they do not come back, so they go when nothing can fail any more
+            for text in gone:
+                remove_file(text)
 
     def _connect_readonly(self) -> _BorrowedConnection:
         return _BorrowedConnection(self._get_conn())
@@ -148,6 +163,10 @@ class WorldRegistry:
 
             CREATE INDEX IF NOT EXISTS idx_sessions_oda_status
             ON sessions(oda_id, status);
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_active
+            ON sessions(actor)
+            WHERE status = 'active';
 
             CREATE TABLE IF NOT EXISTS grants (
                 id TEXT PRIMARY KEY,

@@ -3,30 +3,41 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from distra.construction import building_land, house_facts, rename
 from distra.gui import DistraGUIServer
-from distra.kernel import DistraKernel, PermissionDeniedError
-from distra.network import DistraNetClient, DistraNetServer, NetworkAuth, NetworkError
-from distra.ontology import NodeType
+from distra.kernel import DistraKernel, Node, PermissionDeniedError
+from distra.network import DistraNetClient, DistraNetServer, NetworkAuth, NetworkError, _move_visitor
+from distra.ontology import NodeType, Role
 from distra.public_spaces import (
     configure_public_venue,
     create_cafe_venue,
     create_library_venue,
+    grant_cafe_staff,
     list_public_places,
+    moderate_visitor,
     publish_book,
+    read_published_book,
+    search_library_books,
     unpublish_book,
 )
-from distra.realtime import RoomRealtimeHub
-from distra.travel import add_route, embark_travel, get_travel_state
+from distra.realtime import RealtimeRefused, RoomRealtimeHub
+from distra.travel import add_route, embark_travel, get_travel_state, visit_client
+from distra.village import decor_changes, load_decor
 
 
 def _http_raw(
@@ -66,6 +77,27 @@ def _unused_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _in_the_middle(k: DistraKernel, step: str, first: Callable[[], Any], second: Callable[[], Any]) -> None:
+    """Somebody does `second` when `first` has read what it needs and not yet written what it makes of it: at `step`, a method
+    of the kernel that it calls in between."""
+    real, me, others = getattr(k, step), threading.current_thread(), []
+
+    def act() -> None:
+        second()
+        k.release()
+
+    def meanwhile(*args: Any, **more: Any) -> Any:
+        if threading.current_thread() is me and not others:
+            others.append(threading.Thread(target=act))
+            others[0].start()
+            others[0].join(0.4)  # it has to wait if this change is one step
+        return real(*args, **more)
+
+    with patch.object(k, step, meanwhile):
+        first()
+    others[0].join()
 
 
 class TestSocialTravelAndFederation(unittest.TestCase):
@@ -190,6 +222,9 @@ class TestSocialTravelAndFederation(unittest.TestCase):
                 self.assertTrue(embark_json["ok"])
                 self.assertEqual(embark_json["travel_status"], "arrived")
                 self.assertEqual(embark_json["vehicle"], "gemi")
+                key = get_travel_state(origin_k)["token"]
+                for answer in (embark_json, _http_json(f"{gui_base}/api/gui/travel/routes")[1], _http_json(f"{gui_base}/api/gui/state")[1]):
+                    self.assertNotIn(key, json.dumps(answer))  # no page needs it
 
                 # Host has visitor session without creating any desk (masa_id is None)
                 dest_sessions = dest_k.list_room_sessions(cafe["salon"]["id"], active_only=True)
@@ -223,6 +258,199 @@ class TestSocialTravelAndFederation(unittest.TestCase):
             finally:
                 origin_gui.stop()
                 dest_srv.stop()
+
+    def test_a_place_set_up_again_keeps_its_bans_and_its_staff(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            k = DistraKernel(Path(tmp))
+            k.bootstrap_world(egemen="host")
+            for create, name in ((create_cafe_venue, "kafe"), (create_library_venue, "kutuphane")):
+                house = create(k, owner="host", name=name)["bina"]["id"]
+                grant_cafe_staff(k, house, "elif", by_actor="host")
+                moderate_visitor(k, house, "kabadayi", action="kick", by_actor="host")
+                moderate_visitor(k, house, "geveze", action="mute", by_actor="host")
+                self.assertEqual(create(k, owner="host", name=name, title="Yeni ad")["bina"]["id"], house)
+                profile = k.get_node(house).metadata["public_profile"]
+                self.assertEqual(profile["title"], "Yeni ad")
+                self.assertEqual([profile[who] for who in ("banned_actors", "muted_actors", "staff_actors")],
+                                 [["kabadayi"], ["geveze"], ["host", "elif"]])
+            k.close()
+
+    def test_a_private_house_stays_private_when_somebody_is_silenced_or_sent_away_there(self) -> None:
+        for strict in (True, False):
+            with self.subTest(strict=strict), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                k = DistraKernel(Path(tmp), strict_acl=strict)
+                room = k.bootstrap_world(egemen="host")["oda"]
+                house = k.find_parent_building(room.id)
+                for guest in ("elif", "geveze", "kabadayi"):
+                    k.grant_access(room.id, guest, Role.ZIYARETCI, by_actor="host")
+
+                def comes_in(actor: str, k: DistraKernel = k, room: Node = room) -> bool:
+                    try:
+                        _move_visitor(k, room.id, actor=actor)
+                    except PermissionDeniedError:
+                        return False
+                    return True
+
+                self.assertEqual([comes_in(who) for who in ("elif", "yabanci")], [True, not strict])
+                moderate_visitor(k, house.id, "geveze", action="mute", by_actor="host")
+                moderate_visitor(k, house.id, "kabadayi", action="kick", by_actor="host")
+                self.assertTrue(k.is_actor_muted("geveze", room.id))
+                self.assertEqual([comes_in(who) for who in ("elif", "geveze", "kabadayi", "yabanci")], [True, True, False, not strict])
+                self.assertFalse(k.can_enter_room("yabanci", room.id))
+                self.assertEqual(list_public_places(k, actor="yabanci"), [])
+                self.assertIsNone(house_facts(k, house.id, actor="host")["venue"])
+                configure_public_venue(k, house.id, actor="host", access="open")
+                self.assertEqual([comes_in(who) for who in ("yabanci", "kabadayi")], [True, False])
+                k.close()
+
+    def test_no_ban_gets_lost_when_two_managers_send_people_away_at_once(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            k = DistraKernel(Path(tmp))
+            k.bootstrap_world(egemen="host")
+            house = create_cafe_venue(k, owner="host")["bina"]["id"]
+            guests = [f"misafir-{nr}" for nr in range(24)]
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                list(pool.map(lambda who: moderate_visitor(k, house, who, action="kick", by_actor="host"), guests))
+            self.assertEqual(sorted(k.get_node(house).metadata["public_profile"]["banned_actors"]), sorted(guests))
+            k.close()
+
+    def test_no_ban_gets_lost_when_somebody_else_changes_the_house_at_the_same_moment(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            k = DistraKernel(Path(tmp))
+            k.bootstrap_world(egemen="host")
+            cafe, library = (create(k, owner="host")["bina"]["id"] for create in (create_cafe_venue, create_library_venue))
+            changes: dict[str, tuple[str, Callable[[], Any]]] = {
+                "open": (cafe, lambda: configure_public_venue(k, cafe, actor="host", access="open")),
+                "set up again": (cafe, lambda: create_cafe_venue(k, owner="host")),
+                "library": (library, lambda: create_library_venue(k, owner="host")),
+                "staff": (cafe, lambda: grant_cafe_staff(k, cafe, "elif", by_actor="host")),
+                "rename": (cafe, lambda: rename(k, cafe, "Kahve", actor="host")),
+            }
+            for what, (house, change) in changes.items():
+                step = "list_children" if what == "rename" else "update_node_metadata"
+                _in_the_middle(k, step, change, lambda who=what, house=house: moderate_visitor(k, house, who, action="kick", by_actor="host"))
+                self.assertTrue(k.is_actor_banned(what, house), what)
+            k.close()
+
+    def test_two_books_of_the_same_name_that_are_published_at_the_same_moment(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            k = DistraKernel(Path(tmp))
+            world = k.bootstrap_world(egemen="host")
+            library = create_library_venue(k, owner="host")["bina"]["id"]
+            shelves = [k.create_node(NodeType.KLASOR, name, owner="host", parent_id=world["masa"].id).id for name in ("a", "b")]
+            texts = [k.write_evrak(k.create_node(NodeType.DOSYA, "d", owner="host", parent_id=shelf).id, "siir.txt", f"Şiir {n}", owner="host")
+                     for n, shelf in enumerate(shelves)]
+            _in_the_middle(k, "write_evrak", lambda: publish_book(k, library, texts[0].id, actor="host"),
+                           lambda: publish_book(k, library, texts[1].id, actor="host"))
+            books = search_library_books(k, building_id=library, actor="host")
+            self.assertEqual(sorted(read_published_book(k, book["id"], actor="host")["content"] for book in books), ["Şiir 0", "Şiir 1"])
+            k.close()
+
+    def test_whoever_was_sent_out_is_not_heard_there_any_more(self) -> None:
+        """Not even in a city without strict rules, into which anybody may look."""
+        for strict in (True, False):
+            with self.subTest(strict=strict), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                self.send_out_and_listen(DistraKernel(Path(tmp), strict_acl=strict), RoomRealtimeHub())
+
+    def send_out_and_listen(self, k: DistraKernel, hub: RoomRealtimeHub) -> None:
+        k.bootstrap_world(egemen="host")
+        cafe = create_cafe_venue(k, owner="host")
+        salon = cafe["salon"]["id"]
+        for who in ("kabadayi", "elif"):
+            k.join_room(salon, actor=who, actor_kind="visitor", masa_name=None)
+        ways: dict[str, Callable[[], Any]] = {
+            "say": lambda: hub.publish_chat(k, salon, "kabadayi", "hâlâ buradayım"),
+            "shout": lambda: hub.publish_chat(k, salon, "kabadayi", "herkes duysun", mode="shout"),
+            "microphone": lambda: hub.set_voice_state(k, salon, "kabadayi", mic_on=True),
+            "whisper from the street": lambda: hub._require_reachable(k, "kabadayi", "elif"),  # noqa: SLF001
+        }
+        for way in ways.values():
+            way()
+        moderate_visitor(k, cafe["bina"]["id"], "kabadayi", action="kick", by_actor="host")
+        for name, way in ways.items():
+            with self.assertRaises((PermissionDeniedError, RealtimeRefused), msg=name):
+                way()
+        self.assertEqual([line["actor"] for line in hub.get_chat_history(salon)], ["kabadayi"] * 2)
+        hub.publish_chat(k, salon, "elif", "nihayet")
+        k.close()
+
+    def test_strangers_do_not_learn_who_is_invited_silenced_or_sent_out(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            k = DistraKernel(Path(tmp), strict_acl=True)
+            k.bootstrap_world(egemen="host")
+            house = create_cafe_venue(k, owner="host", invited_actors=["mudur", "elif"])["bina"]["id"]
+            for who, action in (("geveze", "mute"), ("elif", "mute"), ("kabadayi", "kick")):
+                moderate_visitor(k, house, who, action=action, by_actor="host")
+            server = DistraNetServer(k, port=0)
+            server.start_background()
+            self.addCleanup(k.close)
+            self.addCleanup(server.stop)
+
+            def names(place: dict) -> list[list[str]]:
+                return [place[key] for key in ("invited_actors", "muted_actors", "banned_actors")]
+            city = DistraNetClient(f"http://127.0.0.1:{server.port}")
+            self.assertEqual(names(city.public_places()[0]), [[], [], []])
+            city.request_visitor_token("elif")
+            self.assertEqual(names(city.public_places()[0]), [["elif"], ["elif"], []])
+            arrival = city.travel_arrive(actor="elif", vehicle="otobus", target_bina="", target_oda="")
+            self.assertEqual(names(arrival["places"][0]), [["elif"], ["elif"], []])
+            self.assertEqual(names(list_public_places(k, actor="host")[0]), [["mudur", "elif"], ["geveze", "elif"], ["kabadayi"]])
+
+    def test_a_second_country_does_not_hide_the_city(self) -> None:
+        """Every view shows the city of the first country in which there is a land, whatever the names of the others."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            k = DistraKernel(Path(tmp))
+            k.bootstrap_world(ulke="turkiye", egemen="host")
+            create_cafe_venue(k, owner="host", name="kahve")
+            net, gui = DistraNetServer(k, port=0), DistraGUIServer(k, port=0)
+            for server in (net, gui):
+                server.start_background()
+            self.addCleanup(k.close)
+            self.addCleanup(net.stop)
+            self.addCleanup(gui.stop)
+
+            def seen() -> tuple[str, list[str], int, str, str]:
+                """The country and its houses on the page, how many provinces one may build in, whose city it is, its name on the bus."""
+                state = _http_json(f"http://127.0.0.1:{gui.port}/api/gui/state")[1]
+                return (state["sovereignty"]["ulke"], [house["name"] for house in state["world_map"]],
+                        len(building_land(k, actor="host")["lands"]), state["local_actor"],
+                        DistraNetClient(f"http://127.0.0.1:{net.port}").identity()["countries"][0]["name"])
+            at_first = seen()
+            self.assertEqual((at_first[0], at_first[2:]), ("turkiye", (1, "host", "turkiye")))
+            self.assertIn("kahve", at_first[1])
+            other = k.create_node(NodeType.ULKE, "almanya", owner="elif", parent_id=None)
+            self.assertEqual(seen(), at_first)
+            k.create_node(NodeType.ARAZI, "ada", owner="elif", parent_id=other.id)
+            self.assertEqual(seen(), at_first)
+            k.delete_node(other.id)
+            k.relocate_land(k.list_children(k.home_country().id, NodeType.ARAZI)[0].id, "yunanistan", owner="leyla")
+            self.assertEqual(seen(), ("yunanistan", at_first[1], 1, "leyla", "yunanistan"))
+
+    def test_travellers_read_what_the_other_city_says_and_not_how_it_was_sent(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            home, there = DistraKernel(Path(tmp) / "home"), DistraKernel(Path(tmp) / "there")
+            home.bootstrap_world(egemen="alice")
+            desk = there.bootstrap_world(egemen="bob")["masa"].id
+            library = create_library_venue(there, owner="bob", name="kutuphane")["bina"]["id"]
+            text = there.write_evrak(desk, "siir.txt", "Şiir", owner="bob")
+            book = publish_book(there, library, text.id, actor="bob")["book"]["id"]
+            net, gui = DistraNetServer(there, port=0), DistraGUIServer(home, port=0)
+            for server, kernel in ((net, there), (gui, home)):
+                server.start_background()
+                self.addCleanup(kernel.close)
+                self.addCleanup(server.stop)
+            page = f"http://127.0.0.1:{gui.port}/api/gui"
+            route = add_route(home, name="Yol", endpoint=f"http://127.0.0.1:{net.port}")["id"]
+            self.assertTrue(embark_travel(home, route, actor="alice", target_bina="kutuphane")["ok"])
+            self.assertEqual(_http_json(f"{page}/library/book?remote=1&actor=alice&evrak_id={book}")[1]["content"], "Şiir")
+            unpublish_book(there, library, book, actor="bob")
+            self.assertEqual(_http_json(f"{page}/library/book?remote=1&actor=alice&evrak_id={book}")[1],
+                             {"error": "Aradığınız kitap artık rafta değil."})
+            moderate_visitor(there, library, "alice", action="kick", by_actor="bob")
+            refused = embark_travel(home, route, actor="alice", target_bina="kutuphane")
+            self.assertEqual((refused["travel_status"], refused["error"]), ("denied", "'alice' bu mekândan yasaklı."))
+            with self.assertRaisesRegex(NetworkError, r"127\.0\.0\.1.*\[HTTP 400\]: Aradığınız"):  # for logs and the command line
+                visit_client(home).library_book(book)
 
     def test_sse_ephemeral_chat_and_webrtc_voice_isolation(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -351,9 +579,24 @@ class TestSocialTravelAndFederation(unittest.TestCase):
                 salon_id = cafe["salon"]["id"]
                 staff_room_id = cafe["personel_ofisi"]["id"]
 
+                # It comes with its furniture. Asking for it once more does not bring back what was put away.
+                decor = load_decor(k.root_dir)
+                self.assertIn("sandalye-ahsap", {thing["model_id"] for thing in decor[salon_id]})
+                with decor_changes(k) as rooms:
+                    del rooms[salon_id]
+                again_code, again = _http_json(
+                    f"{base}/api/gui/venues/cafe/create", method="POST",
+                    payload={"name": "mahalle-kafe", "access": "invited", "invited_actors": ["guest1"], "owner": "host"},
+                )
+                self.assertEqual((again_code, again["bina"]["id"]), (200, bldg_id))
+                self.assertNotIn(salon_id, load_decor(k.root_dir))
+
                 # Visibility by invite/open/closed
                 self.assertEqual(len(list_public_places(k, actor="guest1")), 1)
                 self.assertEqual(len(list_public_places(k, actor="outsider")), 0)
+                # The 3D view of the host asks for all houses, to know in which of them guests can be silenced and shown out.
+                found = _http_json(f"{base}/api/gui/public/places?include_closed=1")[1]["places"]
+                self.assertEqual([place["id"] for place in found], [bldg_id])
 
                 configure_public_venue(k, bldg_id, actor="host", access="open")
                 self.assertEqual(len(list_public_places(k, actor="outsider")), 1)
