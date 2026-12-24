@@ -9,3 +9,6 @@ distro/out/
 # Private company knowledge & docs (never push)
 medicavet_private/
 medicavet_docs/
+
+# Developer tools for 3D assets
+node_modules

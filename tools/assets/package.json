@@ -1,0 +1,16 @@
+{
+  "name": "distra-asset-tools",
+  "private": true,
+  "type": "module",
+  "description": "Developer-only tools that build distra/web/assets. Nothing here ships with distRA.",
+  "devDependencies": {
+    "@gltf-transform/core": "^4.1.0",
+    "@gltf-transform/extensions": "^4.1.0",
+    "@gltf-transform/functions": "^4.1.0",
+    "fbx2gltf": "^0.9.7-p1",
+    "meshoptimizer": "^0.22.0",
+    "playwright": "^1.63.0",
+    "sharp": "^0.33.0",
+    "three": "0.160.0"
+  }
+}
