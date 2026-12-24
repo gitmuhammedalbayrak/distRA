@@ -278,7 +278,8 @@ class Breaking(LinkCase):
         begin = time.monotonic()
         with self.assertRaises(OSError):
             self.ask()
-        self.assertLess(time.monotonic() - begin, 1)
+        once = 3 if sys.platform == "win32" else 1  # Windows takes two seconds to say that nobody listens at a port
+        self.assertLess(time.monotonic() - begin, once)
 
     def test_the_end_of_a_visit(self) -> None:
         self.ask()
