@@ -1,0 +1,175 @@
+/* The ride to another city. Everything that moves here is moved by the compositor alone (transform, opacity): the page
+   itself stands still again and again while the new city is being built behind this picture. */
+.w3-ride {
+  position: absolute; inset: 0; z-index: 20; overflow: hidden; container-type: size;
+  background: linear-gradient(#1a212b, #12161c); color: #fff; animation: w3-ride-in .4s ease backwards;
+}
+.w3-ride.w3-gone { opacity: 0; transition: opacity .65s ease; pointer-events: none; }
+@keyframes w3-ride-in { from { opacity: 0; } }
+
+/* All measures of a scene hang on two numbers. --m: one metre at the side of the vehicle, --near metres from the eye.
+   --eye: the horizon. So the picture keeps its proportions at every size. On very tall screens the meadow goes on below
+   its last strip as a plain colour. */
+.w3-ride-scene { position: absolute; inset: 0; overflow: hidden; opacity: 0; transition: opacity .5s ease; pointer-events: none; }
+.w3-ride-ready .w3-ride-scene { opacity: 1; }
+.w3-ride-by-bus > .w3-ride-scene { --near: 25; --speed: 13; --road: 76cqh; --m: min(11cqw, 12.2cqh); --eye: calc(var(--road) - 2.2 * var(--m)); background: #575c24; }
+.w3-ride-by-ferry > .w3-ride-scene { --near: 60; --speed: 7; --m: min(1.45cqw, 2.55cqh); --eye: 53cqh; }
+.w3-ride-scene :is(i, div) { position: absolute; display: block; }
+
+/* Sky, mountains and the far shore are too far away to have a perspective. Towards the horizon the sky gets pale. */
+.w3-ride-far { inset: 0; }
+.w3-ride-far > :not(.w3-ride-sky) { left: -4cqw; width: calc(110cqw + var(--tile)); background-size: var(--tile) 100%; background-repeat: repeat-x; animation: w3-ride-run 240s linear infinite; }
+.w3-ride-sky { left: 0; width: 112cqw; height: calc(var(--eye) + .6 * var(--m)); background: linear-gradient(transparent 30%, rgba(201, 217, 230, .4) 70%, rgba(201, 217, 230, .82)), url(assets/journey/sky.webp) 0 100% / max(100%, 235cqh) auto no-repeat; animation: w3-ride-drift 60s linear infinite alternate; --way: -11cqw; }
+.w3-ride-mountains { --tile: calc(20.5 * var(--m)); height: calc(2.95 * var(--m)); top: calc(var(--eye) - 2.47 * var(--m)); background-image: url(assets/journey/mountains.webp); background-position-x: calc(-.8 * var(--tile)); }
+.w3-ride-far > .w3-ride-ridge { --tile: calc(22.8 * var(--m)); height: calc(2 * var(--m)); top: calc(var(--eye) - 1.52 * var(--m)); background-image: url(assets/journey/ridge.webp); animation-duration: 90s; }
+.w3-ride-far > .w3-ride-coast { --tile: calc(85.7 * var(--m)); height: calc(8.2 * var(--m)); top: calc(var(--eye) - 7.6 * var(--m)); background-image: url(assets/journey/coast.webp); background-position-x: calc(-.34 * var(--tile)); animation-duration: 143s; }
+.w3-ride-far > .w3-ride-deep { left: 0; width: auto; right: 0; top: calc(var(--eye) + .3 * var(--m)); bottom: 0; background: linear-gradient(#93a6b3, #4a6c7e 10%, #1c4152); animation: none; }
+
+/* Strips of land and sea, each at its own distance (--d, metres) and repeating after --l metres; --a and --b are its
+   upper and lower edge below the horizon. As pictures they are flat; together they are turned like the vehicle.
+   See tools/assets/journey/land.py and sea.py. */
+.w3-ride-land { left: 0; right: 0; top: var(--eye); height: 0; transform-origin: 50% 0; transform: perspective(calc(var(--near) * var(--m))) rotateY(-24deg); }
+.w3-ride-land > i {
+  --tile: calc(var(--l) * var(--near) / var(--d) * var(--m));
+  left: -40cqw; width: calc(150cqw + var(--tile)); top: calc(var(--a) * var(--m)); height: calc((var(--b) - var(--a)) * var(--m));
+  background: 0 0 / var(--tile) 100% repeat-x; will-change: transform; animation: w3-ride-run calc(var(--l) / var(--speed) * 1s) linear infinite;
+}
+.w3-ride-land > .w3-ride-field { --d: 105; --l: 92; --a: -2.45; --b: 1; background-image: url(assets/journey/field.webp); }
+.w3-ride-land > .w3-ride-grove { --d: 58; --l: 52; --a: -1.55; --b: 1.25; background-image: url(assets/journey/grove.webp); }
+.w3-ride-land > .w3-ride-wall { --d: 33; --l: 27; --a: 0; --b: 1.86; background-image: url(assets/journey/wall.webp); }
+.w3-ride-land > .w3-ride-road { --d: 27.55; --l: 24; --a: 1.7; --b: 2.5; background-image: url(assets/journey/road.webp); }
+.w3-ride-land > .w3-ride-verge { --d: 19; --l: 19; --a: 1.35; --b: 4.05; background-image: url(assets/journey/verge.webp); }
+/* The same tufts three times, nearer and nearer: only tall pictures show the last two. So it is with the sea below. */
+.w3-ride-land > :is(.w3-ride-front, .w3-ride-close, .w3-ride-closer) { --l: 14; --k: calc(12.5 / var(--d)); --a: calc(2.9 * var(--k)); --b: calc(5 * var(--k)); background-image: url(assets/journey/front.webp); }
+.w3-ride-front { --d: 12.5; }
+.w3-ride-close { --d: 9; }
+.w3-ride-closer { --d: 6.6; }
+
+/* A strip of sea shows two moments of the same waves, which fade into each other while it passes. */
+.w3-ride-land > i > i { inset: 0; background: inherit; animation: w3-ride-moment 1.9s ease-in-out infinite alternate; }
+.w3-ride-land > .w3-ride-sea_far { --d: 420; --l: 420; --a: .248; --b: 1.958; background-image: url(assets/journey/sea_far_a.webp); }
+.w3-ride-land > .w3-ride-sea_beyond { --d: 110; --l: 150; --a: 1.617; --b: 5.167; background-image: url(assets/journey/sea_beyond_a.webp); }
+.w3-ride-land > .w3-ride-sea_mid { --d: 54; --l: 80; --a: 4.65; --b: 9.789; background-image: url(assets/journey/sea_mid_a.webp); }
+.w3-ride-land > .w3-ride-sea_near { --d: 30; --l: 44; --a: 8.857; --b: 16.533; background-image: url(assets/journey/sea_near_a.webp); }
+.w3-ride-land > :is(.w3-ride-sea_front, .w3-ride-sea_close, .w3-ride-sea_closer) { --l: 26; --k: calc(18 / var(--d)); --a: calc(14.88 * var(--k)); --b: calc(27.556 * var(--k)); background-image: url(assets/journey/sea_front_a.webp); }
+.w3-ride-sea_front { --d: 18; }
+.w3-ride-sea_close { --d: 11; }
+.w3-ride-sea_closer { --d: 6.7; }
+.w3-ride-land > .w3-ride-sea_far > i { background-image: url(assets/journey/sea_far_b.webp); }
+.w3-ride-land > .w3-ride-sea_beyond > i { background-image: url(assets/journey/sea_beyond_b.webp); }
+.w3-ride-land > .w3-ride-sea_mid > i { background-image: url(assets/journey/sea_mid_b.webp); animation-duration: 1.7s; }
+.w3-ride-land > .w3-ride-sea_near > i { background-image: url(assets/journey/sea_near_b.webp); animation-duration: 1.5s; }
+.w3-ride-land > :is(.w3-ride-sea_front, .w3-ride-sea_close, .w3-ride-sea_closer) > i { background-image: url(assets/journey/sea_front_b.webp); animation-duration: 1.4s; }
+
+/* The vehicle stands still in the picture. Its pictures share one frame, given in metres around the point on the horizon
+   that the eye looks at; see tools/assets/journey/vehicle.py. */
+.w3-ride-car { left: 50%; top: var(--eye); width: 0; height: 0; animation: w3-ride-drift 7s ease-in-out infinite alternate; --way: 1.6cqw; }
+.w3-ride-car > .w3-ride-land { left: -50cqw; width: 100cqw; right: auto; top: 0; }
+.w3-ride-frame { left: calc(var(--x0) * var(--m)); top: calc(var(--y0) * var(--m)); width: calc((var(--x1) - var(--x0)) * var(--m)); height: calc((var(--y1) - var(--y0)) * var(--m)); background-size: 100% 100%; }
+.w3-ride-body { will-change: transform; }
+
+.w3-ride-by-bus .w3-ride-car { --x0: -4.75; --y0: -1.5; --x1: 4.75; --y1: 2.75; --shine: url(assets/journey/bus_shine.webp); }
+.w3-ride-by-bus .w3-ride-under { background-image: url(assets/journey/bus_under.webp); }
+.w3-ride-by-bus .w3-ride-hull { background-image: url(assets/journey/bus.webp); }
+.w3-ride-by-bus .w3-ride-body { animation: w3-ride-sway 2.3s ease-in-out infinite alternate, w3-ride-jolt 1.7s ease-in-out infinite alternate; }
+/* What passes behind the eye shows in glass and paint; the picture of the mask says how strongly. */
+.w3-ride-shine { overflow: hidden; -webkit-mask: var(--shine) 0 0 / 100% 100% no-repeat; mask: var(--shine) 0 0 / 100% 100% no-repeat; }
+.w3-ride-shine > i { --tile: calc(10.9 * var(--m)); left: 0; width: calc(100% + var(--tile)); top: calc((-.47 - var(--y0)) * var(--m)); height: calc(1.45 * var(--m)); background: url(assets/journey/mirror.webp) 0 0 / var(--tile) 100% repeat-x; animation: w3-ride-run 2.8s linear infinite; }
+/* The hull has a hole where its sign is. Behind it the lamps show where the bus goes; --n: length of that name. */
+.w3-ride-sign { --x: 3.488; --y: -.243; display: grid !important; place-items: center; left: calc(var(--x) * var(--m)); top: calc(var(--y) * var(--m)); width: calc(1.6 * var(--m)); height: calc(.26 * var(--m)); margin: calc(-.13 * var(--m)) calc(-.8 * var(--m)); transform: matrix(.2625, .0083, -.254, 1.027, 0, 0); background: #070706; color: #ffb43a; font: 700 calc(min(.155, 2.1 / var(--n)) * var(--m)) / 1 Ubuntu, Cantarell, Inter, system-ui, sans-serif; white-space: nowrap; }
+/* The wheels are blurred in the picture; over them turn the holes and nuts of the rim. */
+.w3-ride-wheel { left: calc(var(--x) * var(--m)); top: calc(var(--y) * var(--m)); width: calc(.52 * var(--m)); height: calc(.52 * var(--m)); margin: calc(-.26 * var(--m)); }
+.w3-ride-wheel > i { inset: 0; background: url(assets/journey/rim.webp) 0 0 / 100% 100%; animation: w3-ride-turn .62s linear infinite; }
+.w3-ride-wheel-0 { --x: 1.535; --y: 1.825; transform: matrix(.958, .03, 0, 1.02, 0, 0); }
+.w3-ride-wheel-1 { --x: -2.172; --y: 1.708; transform: matrix(.839, .027, 0, .954, 0, 0); }
+
+.w3-ride-by-ferry .w3-ride-car { --x0: -24; --y0: -11; --x1: 26.4; --y1: 8.2; }
+.w3-ride-by-ferry .w3-ride-hull { background-image: url(assets/journey/ferry.webp); }
+.w3-ride-by-ferry .w3-ride-body { transform-origin: calc(4 * var(--m)) calc(6 * var(--m)); animation: w3-ride-pitch 4.3s ease-in-out infinite alternate, w3-ride-heave 3.1s ease-in-out infinite alternate; }
+.w3-ride-water { --x0: -25; --y0: 3.2; --x1: 28; --y1: 12; background-image: url(assets/journey/ferry_water.webp); }
+/* Foam streams along the side and spreads behind the stern: a moving picture under a mask that stands still. */
+.w3-ride-car .w3-ride-land > :is(.w3-ride-wake, .w3-ride-wash) { overflow: hidden; background: none; animation: none; will-change: auto; }
+.w3-ride-land > .w3-ride-wake { left: calc(50cqw - 27 * var(--m)); width: calc(52 * var(--m)); top: calc(5.75 * var(--m)); height: calc(1.3 * var(--m)); --along: linear-gradient(97deg, transparent 5%, #000 18%, #0009 60%, #000 96%, transparent); --down: linear-gradient(transparent 8%, #000 30%, #0007 55%, transparent); }
+.w3-ride-land > .w3-ride-wash { left: -60cqw; width: calc(110cqw - 20 * var(--m)); top: calc(5 * var(--m)); height: calc(1.9 * var(--m)); --along: linear-gradient(-90deg, transparent, #000 6%, #000a 40%, transparent); --down: linear-gradient(transparent, #000 40%, #0008 65%, transparent); }
+.w3-ride-land > :is(.w3-ride-wake, .w3-ride-wash) > i { --tile: calc(40 * var(--m)); inset: 0 auto 0 0; width: calc(100% + var(--tile)); background: url(assets/journey/foam.webp) 0 0 / var(--tile) 100% repeat-x; animation: w3-ride-run 5.7s linear infinite; }
+/* So does the smoke behind the funnel. Its trail is turned towards the eye, so that it grows wider on its way. */
+.w3-ride-smoke { left: calc(-17.4 * var(--m)); top: calc(-7.9 * var(--m)); width: calc(11.4 * var(--m)); height: calc(2.1 * var(--m)); overflow: hidden; opacity: .8; transform-origin: 100% 50%; transform: rotate(11deg) perspective(calc(14.4 * var(--m))) rotateY(60deg); -webkit-mask: linear-gradient(to left, #000 20%, #0008 60%, transparent 97%); mask: linear-gradient(to left, #000 20%, #0008 60%, transparent 97%); }
+.w3-ride-smoke > i { --tile: calc(11.7 * var(--m)); inset: 0 auto 0 0; width: calc(100% + var(--tile)); background: url(assets/journey/smoke.webp) 0 0 / var(--tile) 100% repeat-x; animation: w3-ride-run 3.6s linear infinite; }
+:is(.w3-ride-wake, .w3-ride-wash) { -webkit-mask: var(--along), var(--down); -webkit-mask-composite: source-in; mask: var(--along), var(--down); mask-composite: intersect; }
+/* Rows of pictures: the whole row jumps on by one picture at a time. */
+.w3-ride-flag { left: calc(-23.17 * var(--m)); top: calc(-.96 * var(--m)); width: calc(1.74 * var(--m)); height: calc(1.27 * var(--m)); overflow: hidden; }
+.w3-ride-flag > i { inset: 0 auto 0 0; width: 1000%; background: url(assets/journey/flag.webp) 0 0 / 100% 100%; animation: w3-ride-row 1.05s steps(10) infinite; }
+.w3-ride-gull { left: calc(var(--x) * var(--m)); top: calc(var(--y) * var(--m)); width: calc(var(--s) * 1.52 * var(--m)); height: calc(var(--s) * 1 * var(--m)); overflow: hidden; animation: w3-ride-soar var(--t) ease-in-out infinite alternate; }
+.w3-ride-gull > i { inset: 0 auto 0 0; width: 1000%; background: url(assets/journey/gull.webp) 0 0 / 100% 100%; animation: w3-ride-flap var(--f) steps(10) infinite; }
+.w3-ride-gull-a { --x: -17; --y: -9.5; --s: 1.7; --t: 5.1s; --f: 2.9s; --way: calc(7 * var(--m)); --up: calc(-1.5 * var(--m)); }
+.w3-ride-gull-b { --x: 9; --y: -11.5; --s: 1.35; --t: 6.7s; --f: 3.7s; --way: calc(-5 * var(--m)); --up: calc(1.7 * var(--m)); animation-delay: -2s; }
+.w3-ride-gull-c { --x: -23; --y: -4.6; --s: 1.1; --t: 7.9s; --f: 3.3s; --way: calc(4 * var(--m)); --up: calc(-2 * var(--m)); animation-delay: -5s; }
+
+/* Below the vehicle there is some shade, which carries the card. */
+.w3-ride-shade { inset: auto 0 0; height: 34cqh; background: linear-gradient(transparent, rgba(12, 16, 18, .32)); }
+
+@keyframes w3-ride-run { to { transform: translate3d(calc(-1 * var(--tile)), 0, 0); } }
+@keyframes w3-ride-drift { to { transform: translate3d(var(--way), 0, 0); } }
+@keyframes w3-ride-soar { to { transform: translate3d(var(--way), var(--up), 0); } }
+@keyframes w3-ride-turn { to { transform: rotate(360deg); } }
+@keyframes w3-ride-moment { from { opacity: 0; } to { opacity: 1; } }
+@keyframes w3-ride-sway { from { rotate: -.11deg; } to { rotate: .13deg; } }
+@keyframes w3-ride-jolt { from { translate: 0 calc(-.006 * var(--m)); } to { translate: 0 calc(.008 * var(--m)); } }
+@keyframes w3-ride-pitch { from { rotate: -.35deg; } to { rotate: .3deg; } }
+@keyframes w3-ride-heave { from { translate: 0 calc(-.09 * var(--m)); } to { translate: 0 calc(.1 * var(--m)); } }
+@keyframes w3-ride-row { to { transform: translate3d(-100%, 0, 0); } }
+/* Three beats of the wings, then it glides. */
+@keyframes w3-ride-flap { 0%, 17.01%, 34.01%, 51.01%, 100% { transform: none; } 17%, 34%, 51% { transform: translate3d(-100%, 0, 0); } }
+
+/* On the way home everything goes to the left. The bus shows its other side, so it has pictures of its own. */
+.w3-ride-by-ferry.w3-ride-home > .w3-ride-scene { transform: scaleX(-1); }
+.w3-ride-by-bus.w3-ride-home .w3-ride-far { transform: scaleX(-1); }
+.w3-ride-by-bus.w3-ride-home .w3-ride-land { transform: scaleX(-1) perspective(calc(var(--near) * var(--m))) rotateY(-24deg); }
+.w3-ride-by-bus.w3-ride-home .w3-ride-car { --x0: -4.4; --y0: -1.35; --x1: 4.4; --y1: 2.5; --shine: url(assets/journey/bus_home_shine.webp); --way: -1.6cqw; }
+.w3-ride-by-bus.w3-ride-home .w3-ride-under { background-image: url(assets/journey/bus_home_under.webp); }
+.w3-ride-by-bus.w3-ride-home .w3-ride-hull { background-image: url(assets/journey/bus_home.webp); }
+.w3-ride-by-bus.w3-ride-home .w3-ride-wheel-0 { --x: -1.348; --y: 1.603; transform: matrix(.836, -.023, 0, .895, 0, 0); }
+.w3-ride-by-bus.w3-ride-home .w3-ride-wheel-1 { --x: 1.923; --y: 1.512; transform: matrix(.744, -.021, 0, .844, 0, 0); }
+.w3-ride-home .w3-ride-sign { --x: -3.067; --y: -.214; transform: matrix(.2438, -.0063, .243, .884, 0, 0); }
+.w3-ride-home :is(.w3-ride-shine, .w3-ride-wheel) > i { animation-direction: reverse; }
+
+/* The names are as large as their longest words allow side by side; --n: letters of both. */
+.w3-ride-card {
+  --pad: 26px; --size: 19px;
+  position: absolute; inset-inline: 16px; bottom: max(14px, 4.2cqh); width: fit-content; min-width: min(360px, 100cqw - 32px); margin-inline: auto;
+  box-sizing: border-box; padding: 15px var(--pad) 17px; border-radius: 18px; text-align: center;
+  background: rgba(18, 21, 27, .8); border: 1px solid rgba(255, 255, 255, .14);
+}
+.w3-ride-card > span { display: block; margin-bottom: 7px; color: rgba(255, 255, 255, .72); }
+.w3-ride-card > div { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.w3-ride-card strong { min-width: 0; font-size: max(11px, min(var(--size), (100cqw - 2 * var(--pad) - 88px) / var(--n) / .6)); font-weight: 600; overflow-wrap: anywhere; }
+/* An arrow, along which a light runs. */
+.w3-ride-card div > i { position: relative; flex: 1 1 24px; width: 74px; max-width: 74px; height: 10px; overflow: hidden; background: rgba(255, 255, 255, .4); --tip: conic-gradient(from 225deg at 100% 50%, #000 90deg, transparent 0) 100% 50% / 5px 10px no-repeat; -webkit-mask: linear-gradient(#000 0 0) 0 50% / calc(100% - 4px) 2px no-repeat, var(--tip); mask: linear-gradient(#000 0 0) 0 50% / calc(100% - 4px) 2px no-repeat, var(--tip); }
+.w3-ride-card div > i::after { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, #e9c583 60%); animation: w3-ride-progress 1.3s ease-in-out infinite; }
+@keyframes w3-ride-progress { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+
+/* A phone upright: the vehicle fills the width and stands higher, over the card. */
+@container (max-aspect-ratio: 9/10) {
+  .w3-ride-by-bus > .w3-ride-scene { --road: 67cqh; }
+  .w3-ride-by-ferry > .w3-ride-scene { --m: min(1.86cqw, 2.55cqh); --eye: 55cqh; }
+}
+@container (max-width: 480px) { .w3-ride-card { --pad: 16px; } }
+/* A phone on its side: little height, and the card needs its part of it. */
+@container (max-height: 480px) {
+  .w3-ride-by-bus > .w3-ride-scene { --road: 68cqh; }
+  .w3-ride-by-ferry > .w3-ride-scene { --eye: 50cqh; }
+  .w3-ride-card { --size: 16px; padding: 9px 20px 11px; }
+  .w3-ride-card > span { margin-bottom: 3px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .w3-ride, .w3-ride *, .w3-ride *::after { animation: none !important; }
+  .w3-ride-land > i > i { opacity: 0; }
+}
+
+/* Nobody changes to another view in the middle of a journey. */
+body:has(.w3-staged, .w3-ride) .view-cycle { display: none; }
+
+/* While the bus picks me up, the view belongs to the scene. */
+.w3-staged > * { transition: opacity .3s ease; }
+.w3-staged > :not(.w3-skip) { opacity: 0; pointer-events: none !important; }
+.w3-hud > .w3-skip { position: absolute; left: 50%; bottom: 28px; translate: -50% 0; padding: 0 18px; pointer-events: auto; }

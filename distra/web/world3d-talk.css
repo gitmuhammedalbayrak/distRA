@@ -1,0 +1,298 @@
+/* Names and speech bubbles, chat, microphone, gestures, people, looks and settings. Base look: world3d.css. */
+
+/* The 2D page behind the scene is wider than a phone. Without this the scene would be as wide, with the chat off the screen. */
+html:has(body.view-3d), body.view-3d { overflow: clip; }
+
+/* --- names and bubbles above the heads; world3d/labels.js moves them --- */
+.w3-labels { position: absolute; inset: 0; z-index: -2; overflow: hidden; pointer-events: none; }
+.w3-label { position: absolute; left: 0; top: 0; will-change: transform; transition: opacity 0.16s; }
+.w3-label.w3-off { visibility: hidden; opacity: 0; transition: opacity 0.16s, visibility 0s 0.16s; }
+.w3-stack { position: relative; transition: scale 0.2s; }
+.w3-far > .w3-stack { scale: 0.86; }
+.w3-tag, .w3-dots { translate: var(--aside, 0px) calc(-1 * var(--up, 0px)); }
+.w3-lead { position: absolute; left: -0.75px; bottom: 0; width: 1.5px; height: var(--up, 0px); border-radius: 1px; background: rgba(252, 250, 246, 0.9); box-shadow: 0 0 3px rgba(10, 14, 22, 0.5); }
+.w3-tag { position: absolute; left: 0; bottom: 2px; display: flex; align-items: center; gap: 6px; height: 21px; padding: 0 10px 0 8px; border-radius: 999px; background: rgba(17, 20, 26, 0.64); font-size: 12.5px; font-weight: 600; white-space: nowrap; transition: opacity 0.16s, box-shadow 0.16s; }
+.w3-tag span { overflow: hidden; max-width: 190px; text-overflow: ellipsis; }
+.w3-tag small { font-size: inherit; color: rgba(255, 255, 255, 0.62); }
+.w3-hears .w3-tag { box-shadow: 0 0 0 1.5px var(--warm); }
+/* A dot in the colour of the role; while the person speaks three bars dance in its place. */
+.w3-tag i { display: flex; align-items: center; justify-content: center; gap: 1.5px; width: 9px; height: 11px; }
+.w3-tag i b { width: 0; height: 6px; border-radius: 3px; background: currentColor; }
+.w3-tag i b:nth-child(2) { width: 6px; }
+.w3-speaking .w3-tag i { color: #9beac4 !important; }
+.w3-speaking .w3-tag i b { width: 2px; height: 11px; animation: w3-voice 0.5s ease-in-out infinite alternate; }
+.w3-speaking .w3-tag i b:nth-child(2) { animation-duration: 0.37s; }
+.w3-speaking .w3-tag i b:nth-child(3) { animation-duration: 0.61s; }
+@keyframes w3-voice { from { transform: scaleY(0.3); } }
+.w3-tag em { display: flex; }
+.w3-tag em:empty, .w3-speaking .w3-tag em { display: none; }
+.w3-hud .w3-tag em svg { width: 13px; height: 13px; stroke-width: 2; }
+.w3-left .w3-tag::before, .w3-right .w3-tag::after { content: ""; width: 6px; height: 6px; margin: 0 0 0 2px; border: solid #fff; border-width: 0 0 2px 2px; rotate: 45deg; }
+.w3-right .w3-tag::after { margin: 0 2px 0 0; rotate: -135deg; }
+
+.w3-bubble, .w3-dots { --fill: #fcfaf6; --ink: #1d2129; position: absolute; left: 0; bottom: 0; background: var(--fill); color: var(--ink); filter: drop-shadow(0 3px 7px rgba(10, 14, 22, 0.32)); }
+.w3-bubble { width: max-content; max-width: min(256px, 46vw); padding: 7px 12px 8px; border-radius: 12px; font-size: 14px; font-weight: 500; line-height: 19px; transition: opacity 0.22s; animation: w3-pop 0.18s ease-out; }
+.w3-bubble > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow-wrap: anywhere; white-space: pre-line; text-wrap: balance; }
+.w3-hud .w3-bubble svg { position: absolute; left: 50%; top: 100%; width: 1px; height: 1px; overflow: visible; fill: var(--fill); stroke: none; }
+.w3-bubble:not(:last-child) svg { display: none; }   /* only the newest one points to the speaker */
+.w3-mine .w3-bubble { --fill: #fbe9c6; --ink: #2a2110; }
+.w3-bubble[data-mode="whisper"] { --fill: #dfdaf0; --ink: #494462; font-size: 13px; font-style: italic; line-height: 18px; }
+.w3-bubble[data-mode="shout"] { max-width: min(290px, 56vw); font-size: 17px; font-weight: 700; line-height: 22px; }
+.w3-bubble.w3-gone { opacity: 0 !important; }
+@keyframes w3-pop { from { opacity: 0; translate: 0 6px; } }
+.w3-dots { bottom: 31px; display: flex; align-items: center; justify-content: center; gap: 3px; width: 40px; height: 23px; margin-left: -20px; border-radius: 12px; opacity: 0; transition: opacity 0.16s; }
+.w3-mine .w3-dots { bottom: 9px; }
+.w3-typing .w3-dots { opacity: 1; }
+.w3-dots b { width: 5px; height: 5px; border-radius: 50%; background: #5b606b; animation: w3-dot 1.2s infinite; }
+.w3-dots b:nth-child(2) { animation-delay: 0.16s; }
+.w3-dots b:nth-child(3) { animation-delay: 0.32s; }
+.w3-dots::after { content: ""; position: absolute; left: 50%; top: 100%; margin-left: -5px; border: solid transparent; border-width: 5px 5px 0; border-top-color: var(--fill); }
+@keyframes w3-dot { 0%, 55%, 100% { opacity: 0.45; } 25% { opacity: 1; transform: translateY(-3px); } }
+
+/* --- chat: single lines over the picture while walking, a panel while writing or reading --- */
+.w3-slot > .w3-chat { --secret: #cdbdf3; display: flex; flex-direction: column; gap: 8px; width: 100%; pointer-events: none; }
+.w3-slot > .w3-chat.w3-wide { width: min(440px, 100vw - 28px); }
+.w3-hud:has(.w3-chat-input:focus) :is(.w3-hint, .w3-crosshair) { visibility: hidden; }   /* the keys write now */
+.w3-chat-bar, .w3-chat-list, .w3-on .w3-chat-card, .w3-chat-line:not(.w3-old), .w3-chat-note:not(.w3-old), .w3-chat-system:not(.w3-old) button { pointer-events: auto; }
+.w3-chat button svg, .w3-acts svg, .w3-person svg { pointer-events: none; }
+.w3-chat-card { position: relative; display: flex; flex-direction: column; border: 1px solid transparent; border-radius: 16px; }
+.w3-on .w3-chat-card { background: rgba(20, 23, 30, 0.82); border-color: var(--line); backdrop-filter: blur(20px) saturate(1.2); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.32); }
+.w3-chat-head { display: none; align-items: center; gap: 8px; padding: 7px 7px 6px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-size: 12px; color: rgba(255, 255, 255, 0.72); }
+.w3-on .w3-chat-head { display: flex; }
+.w3-chat-hearing { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-chat-head svg { width: 17px; height: 17px; }
+
+.w3-chat-log { display: flex; flex-direction: column; gap: 4px; max-height: 172px; overflow: hidden; outline-offset: -2px; mask-image: linear-gradient(transparent, #000 30px); scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
+.w3-on .w3-chat-log { gap: 1px; max-height: min(42dvh, 330px); padding: 8px 0; overflow-y: auto; overscroll-behavior: contain; mask-image: none; }
+.w3-on .w3-chat-log:empty { display: none; }
+.w3-chat-head:has(+ .w3-chat-log:empty) { border-bottom: 0; }
+.w3-chat-line, .w3-chat-system, .w3-chat-divider { flex: none; }
+.w3-chat-line, .w3-chat-system { display: flow-root; }      /* as high as the button in it */
+.w3-chat-line { width: fit-content; max-width: 100%; padding: 4px 10px; border-radius: 10px; background: rgba(18, 21, 27, 0.64); overflow-wrap: anywhere; transition: opacity 0.6s; }
+/* While walking two lines of a message are enough: the rest is one glance away. */
+.w3-chat:not(.w3-on) .w3-chat-line:not(.w3-failed) { display: flex; align-items: center; }
+.w3-chat:not(.w3-on) .w3-chat-line:not(.w3-failed) .w3-chat-said { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.w3-chat:not(.w3-on) .w3-chat-line .w3-chat-reply { flex: none; order: 1; }
+.w3-on .w3-chat-line { width: auto; padding: 3px 14px; border-radius: 0; background: none; transition: none; }
+.w3-on .w3-chat-line:hover { background: rgba(255, 255, 255, 0.045); }
+.w3-chat-log > .w3-old { opacity: 0; }
+.w3-on .w3-chat-log > .w3-old { opacity: 1; }
+.w3-chat-line time { display: none; float: right; margin-left: 10px; font-size: 11px; line-height: 19px; color: rgba(255, 255, 255, 0.4); }
+.w3-on .w3-chat-line time { display: inline; }
+.w3-hud .w3-chat-name { padding: 0; border: 0; background: none; font-weight: 600; }
+button.w3-chat-name { cursor: pointer; }
+button.w3-chat-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.w3-own .w3-chat-name { color: var(--warm); }
+.w3-chat-tag { margin-left: 5px; font-size: 12px; color: rgba(255, 255, 255, 0.62); }
+.w3-chat-name:not(:has(+ .w3-chat-tag))::after, .w3-chat-tag::after { content: ":"; }
+.w3-chat-text { white-space: pre-wrap; }
+.w3-chat-text a { color: #a9cdf8; text-underline-offset: 2px; }
+.w3-chat-line[data-mode="whisper"] .w3-chat-text { font-style: italic; color: #ebe5fb; }
+.w3-chat-line[data-mode="whisper"] .w3-chat-tag { color: var(--secret); }
+.w3-chat-line[data-mode="shout"] .w3-chat-text { font-size: 14.5px; font-weight: 700; }
+.w3-chat-line[data-mode="shout"] .w3-chat-tag { color: var(--warm); }
+.w3-called { box-shadow: inset 3px 0 var(--warm); }
+.w3-chat-reply { float: right; margin-left: 10px; padding: 0 9px; border: 0; border-radius: 999px; background: rgba(205, 189, 243, 0.2); font-size: 11.5px; line-height: 19px; cursor: pointer; }
+.w3-hud .w3-chat-reply { color: #e6dcfd; }
+.w3-chat-reply:hover { background: rgba(205, 189, 243, 0.36); }
+.w3-sending .w3-chat-text { opacity: 0.6; }
+.w3-failed .w3-chat-text { opacity: 0.75; }
+.w3-chat-error { display: block; font-size: 12px; color: var(--bad); }
+.w3-chat-error button { margin-left: 8px; padding: 0; border: 0; background: none; color: #fff; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+.w3-chat-system { width: fit-content; max-width: 100%; padding: 3px 10px; border-radius: 10px; background: rgba(18, 21, 27, 0.5); font-size: 12px; color: rgba(255, 255, 255, 0.78); transition: opacity 0.6s; }
+.w3-on .w3-chat-system { padding: 2px 14px; background: none; color: rgba(255, 255, 255, 0.55); }
+.w3-on .w3-chat-note { width: auto; margin: 4px 8px; padding: 8px 10px; background: rgba(255, 255, 255, 0.06); color: rgba(255, 255, 255, 0.86); }
+.w3-chat-help { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; }
+.w3-chat-help b { font-weight: 600; color: var(--warm); }
+.w3-chat-divider { display: none; align-items: center; gap: 10px; padding: 7px 14px 5px; font-size: 11.5px; color: rgba(255, 255, 255, 0.5); }
+.w3-on .w3-chat-divider { display: flex; }
+.w3-chat-divider::before, .w3-chat-divider::after { content: ""; flex: 1; height: 1px; background: rgba(255, 255, 255, 0.12); }
+
+.w3-chat-jump { position: absolute; left: 50%; bottom: 10px; padding: 4px 13px; border: 0; border-radius: 999px; background: var(--warm); color: #231a09; font-size: 12px; font-weight: 600; translate: -50%; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
+.w3-chat:not(.w3-on) .w3-chat-jump { display: none; }
+.w3-hud .w3-chat-jump { color: #231a09; }
+.w3-chat-typing { width: fit-content; margin-top: 4px; padding: 3px 10px; border-radius: 10px; background: rgba(18, 21, 27, 0.5); font-size: 12px; color: rgba(255, 255, 255, 0.82); }
+.w3-chat-typing:empty { display: none; }
+.w3-on .w3-chat-typing { margin: 0; padding: 0 14px 7px; background: none; color: rgba(255, 255, 255, 0.6); }
+
+.w3-chat-list { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); max-height: min(44dvh, 312px); padding: 5px; overflow-y: auto; border: 1px solid var(--line); border-radius: 14px; background: #1b1f28; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35); scrollbar-width: thin; }
+.w3-covered .w3-chat-card { visibility: hidden; }   /* else its upper edge looks out behind the list */
+.w3-chat-option { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 10px; border-radius: 9px; cursor: pointer; }
+.w3-chat-option[aria-selected="true"] { background: rgba(255, 255, 255, 0.12); }
+.w3-chat-option b { font-weight: 600; white-space: nowrap; }
+.w3-chat-option span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+.w3-chat-option i { width: 8px; height: 8px; border-radius: 50%; }
+
+.w3-chat-bar { position: relative; display: flex; align-items: flex-end; gap: 8px; }
+.w3-chat-tools { display: flex; gap: 8px; }
+.w3-chat-field { display: flex; flex: 1; align-items: flex-end; gap: 3px; min-width: 0; padding: 2px; border: 1px solid var(--line); border-radius: 11px; background: var(--glass); backdrop-filter: blur(14px) saturate(1.2); transition: border-color 0.14s, background 0.14s; }
+.w3-chat-field:focus-within { border-color: rgba(233, 197, 131, 0.65); background: rgba(14, 16, 21, 0.86); }
+.w3-chat-mode { display: inline-flex; flex: none; align-items: center; gap: 5px; max-width: 42%; height: 32px; padding: 0 10px; border: 0; border-radius: 9px; background: rgba(255, 255, 255, 0.1); font-size: 12.5px; cursor: pointer; }
+.w3-chat-mode:hover { background: rgba(255, 255, 255, 0.18); }
+.w3-chat-mode svg { width: 15px; height: 15px; }
+.w3-chat-mode span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-chat[data-mode="whisper"] .w3-chat-mode { background: rgba(205, 189, 243, 0.24); color: #e6dcfd; }
+.w3-chat[data-mode="shout"] .w3-chat-mode { background: rgba(233, 197, 131, 0.26); color: #ffe6b8; }
+.w3-hud .w3-chat-input { flex: 1; min-width: 0; min-height: 0; height: 32px; max-height: 92px; padding: 6px 7px; border: 0; background: none; font-size: 13.5px; line-height: 20px; resize: none; scrollbar-width: thin; }
+.w3-chat-input::placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-hud .w3-chat-input:focus-visible { outline: none; }
+.w3-chat-count { align-self: center; padding: 0 4px; font-size: 11px; color: rgba(255, 255, 255, 0.6); }
+.w3-chat-send { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: var(--warm); cursor: pointer; }
+.w3-hud .w3-chat-send { color: #231a09; }
+.w3-chat-send svg { width: 17px; height: 17px; }
+.w3-hud .w3-wide .w3-chat-send[hidden] { display: inline-flex !important; visibility: hidden; }   /* its place is kept, so that the text does not wrap anew */
+
+.w3-chat-open { position: relative; display: none; }
+.w3-folded .w3-chat-open { display: inline-flex; }
+.w3-folded .w3-chat-card, .w3-folded .w3-chat-field { display: none; }
+.w3-chat-badge { position: absolute; top: -6px; right: -7px; min-width: 18px; padding: 0 5px; border-radius: 999px; background: #f2f4f7; color: #15181e; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.w3-chat-badge.w3-warm { background: var(--warm); }
+
+.w3-mic { --level: 0; }
+.w3-btn.w3-mic[aria-pressed="true"] { border-color: rgba(134, 220, 180, 0.65); background: rgba(134, 220, 180, 0.24); color: #c8f6e1; box-shadow: 0 0 0 calc(var(--level) * 5px) rgba(134, 220, 180, 0.36); }
+.w3-mic.w3-wait svg { animation: w3-wait 0.9s ease-in-out infinite alternate; }
+@keyframes w3-wait { to { opacity: 0.3; } }
+
+/* --- gestures --- */
+.w3-acts { display: grid; grid-template-columns: repeat(6, 72px); gap: 4px; margin-bottom: 10px; padding: 7px; border: 1px solid var(--line); border-radius: 16px; background: rgba(20, 23, 30, 0.84); backdrop-filter: blur(20px) saturate(1.2); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.34); animation: w3-in 0.14s ease-out; }
+.w3-acts button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 62px; padding: 6px 2px 4px; border: 0; border-radius: 11px; background: none; font-size: 11.5px; white-space: nowrap; cursor: pointer; }
+.w3-acts button:hover, .w3-acts button:focus-visible { background: rgba(255, 255, 255, 0.12); }
+.w3-acts svg { width: 27px; height: 27px; }
+.w3-acts kbd, .w3-person kbd, .w3-keys kbd { font-family: inherit; }
+.w3-acts kbd { position: absolute; top: 4px; right: 5px; min-width: 0; padding: 0; background: none; box-shadow: none; font-size: 10.5px; color: rgba(255, 255, 255, 0.42); }
+
+/* --- menu of a person --- */
+.w3-person { position: absolute; left: var(--x); top: var(--y); z-index: 5; display: flex; flex-direction: column; gap: 1px; width: 214px; max-height: calc(100% - 16px); padding: 6px; overflow-y: auto; scrollbar-width: thin; border: 1px solid var(--line); border-radius: 15px; background: rgba(20, 23, 30, 0.88); backdrop-filter: blur(20px) saturate(1.2); box-shadow: 0 16px 44px rgba(0, 0, 0, 0.38); pointer-events: auto; animation: w3-in 0.14s ease-out; }
+.w3-person-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; padding: 5px 6px 9px; border-bottom: 1px solid rgba(255, 255, 255, 0.09); }
+.w3-person-head > div { min-width: 0; }
+.w3-person-head strong, .w3-one strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.w3-person-head small, .w3-one small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+.w3-person > * { flex: none; }
+.w3-person > button { position: relative; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 9px; border: 0; border-radius: 9px; background: none; text-align: left; cursor: pointer; }
+.w3-person > button:hover, .w3-person > button:focus-visible { background: rgba(255, 255, 255, 0.12); }
+.w3-person > button span { flex: 1; }
+.w3-person > button:disabled { opacity: 0.5; background: none; cursor: default; }
+.w3-person > .w3-apart { margin-top: 10px; }
+.w3-person > .w3-apart::before { content: ""; position: absolute; inset: -6px 3px auto; border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.w3-person > p { margin: 0; padding: 4px 8px 8px; font-size: 12.5px; }
+.w3-person > .w3-row { padding: 2px 6px 6px; }
+.w3-person > .w3-row .w3-btn { flex: 1; background: rgba(255, 255, 255, 0.09); border-color: transparent; }
+.w3-person kbd { min-width: 0; padding: 0 3px; background: none; box-shadow: none; font-size: 11px; color: rgba(255, 255, 255, 0.42); }
+.w3-face { display: grid; flex: none; place-items: center; width: 38px; height: 38px; overflow: hidden; border: 2px solid; border-radius: 50%; background: rgba(255, 255, 255, 0.1); }
+.w3-face img { width: 100%; height: 100%; object-fit: cover; }
+.w3-face svg { width: 22px; height: 22px; opacity: 0.8; }
+
+/* --- everybody in the city --- */
+.w3-people { display: flex; flex-direction: column; gap: 14px; }
+.w3-people + .w3-people:not(:empty) { margin-top: 14px; }
+.w3-people h4, #twin3d-settings h4 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 7px; font-size: 12.5px; font-weight: 600; color: rgba(255, 255, 255, 0.86); }
+.w3-people h4 span { font-weight: 400; color: rgba(255, 255, 255, 0.5); }
+.w3-one { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 4px 6px 4px 4px; border-radius: 11px; }
+.w3-one:hover { background: rgba(255, 255, 255, 0.06); }
+.w3-one > :is(div, .w3-one-name) { flex: 1; min-width: 0; margin-left: 7px; }
+.w3-one-name { align-self: stretch; padding: 0; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+.w3-one-name:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.w3-one .w3-x { padding: 7px; }
+/* A dot for everybody who is in the 3D view right now. */
+.w3-live small::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+.w3-btn.w3-small { height: 30px; padding: 0 12px; border-radius: 9px; background: rgba(255, 255, 255, 0.09); backdrop-filter: none; font-size: 12.5px; }
+
+/* --- my looks --- */
+.w3-hud:has(#twin3d-looks:not([hidden])) .w3-crosshair { visibility: hidden; }
+.w3-looks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.w3-looks button { display: flex; flex-direction: column; gap: 5px; padding: 4px 4px 6px; border: 1px solid transparent; border-radius: 13px; background: rgba(255, 255, 255, 0.06); font-size: 11.5px; line-height: 1.25; cursor: pointer; transition: background 0.14s, border-color 0.14s; }
+.w3-looks button:hover { background: rgba(255, 255, 255, 0.13); }
+.w3-looks button[aria-checked="true"] { border-color: var(--warm); background: rgba(233, 197, 131, 0.16); }
+.w3-looks img, .w3-looks svg { width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; background: rgba(255, 255, 255, 0.07); object-fit: cover; }
+.w3-looks span { min-height: 2.5em; }
+
+/* --- settings --- */
+#twin3d-settings section + section { margin-top: 18px; }
+#twin3d-settings .w3-segment { display: flex; }
+#twin3d-settings .w3-segment button { flex: 1; padding: 6px 4px; }
+#twin3d-settings section > small { display: block; margin: 6px 0 10px; font-size: 12px; }
+.w3-slide { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 4px 0; }
+.w3-slide output { color: rgba(255, 255, 255, 0.6); font-variant-numeric: tabular-nums; }
+.w3-slide input { grid-column: 1 / -1; width: 100%; height: 22px; margin: 0; accent-color: var(--warm); cursor: pointer; }
+.w3-switch { display: flex; align-items: center; justify-content: space-between; min-height: 34px; cursor: pointer; }
+.w3-switch input { appearance: none; position: relative; width: 38px; height: 22px; margin: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.2); cursor: pointer; transition: background 0.14s; }
+.w3-switch input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: translate 0.14s; }
+.w3-switch input:checked { background: var(--warm); }
+.w3-switch input:checked::after { translate: 16px; }
+.w3-keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: baseline; margin: 0; }
+.w3-keys dt { text-align: right; }
+.w3-keys dd { margin: 0; color: rgba(255, 255, 255, 0.82); }
+.w3-keys kbd { display: inline-block; background: rgba(255, 255, 255, 0.13); color: inherit; box-shadow: none; font-size: 11.5px; }
+
+/* --- AI staff: a sign at the name, who works at a desk, hiring and tasks, the program that thinks for them --- */
+.w3-working .w3-tag em { font-style: normal; font-weight: 500; }
+.w3-working .w3-tag em, .w3-busy small { color: #a9e6cb; }
+.w3-crew { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-height: 38px; }
+.w3-crew > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-crew strong { margin-right: 8px; font-weight: 600; }
+.w3-crew .w3-problem { flex-basis: 100%; font-size: 12.5px; }
+.w3-hire, .w3-mind, .w3-mind > div:not(.w3-segment), .w3-mind form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.w3-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.w3-pair > :only-child { grid-column: 1 / -1; }
+.w3-field { display: flex; flex-direction: column; gap: 5px; }
+.w3-field > span { font-size: 12px; color: rgba(255, 255, 255, 0.66); }
+.w3-field p, .w3-mind p { margin: 0; }
+.w3-hud .w3-field input[type="password"] { width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 10px; background: rgba(8, 10, 14, 0.55); }
+.w3-field textarea { display: block; min-height: 90px; line-height: 1.5; resize: vertical; }
+.w3-mind .w3-link { align-self: flex-start; }
+.w3-back { margin-bottom: 14px; }
+
+/* No room for the hint beside the writing line: it stands above it, and the messages above the hint. */
+@media (max-width: 1000px) {
+  .w3-bottom-center { bottom: 64px; width: max-content; max-width: calc(100vw - 20px); }
+  .w3-acts { margin-bottom: 0; }
+  .w3-chat-card { transition: margin 0.16s; }
+  .w3-hud:has(.w3-hint:not([hidden])):not(:has(.w3-chat-input:focus)) .w3-chat-card { margin-bottom: 48px; }
+}
+/* Fingers need bigger targets, and phones zoom into a field whose letters are smaller than 16 px. */
+@media (max-width: 760px), (pointer: coarse) {
+  .w3-chat .w3-btn, .w3-chat-field { min-height: 42px; }
+  .w3-chat .w3-btn { min-width: 42px; }
+  .w3-hud .w3-chat-input { height: 36px; max-height: 96px; padding: 8px 7px; font-size: 16px; }
+  .w3-chat-reply { padding: 10px 14px; line-height: 20px; }
+  .w3-chat-jump { padding: 8px 16px; }
+  .w3-chat-mode, .w3-chat-send { height: 36px; }
+  .w3-chat-send { width: 36px; }
+  .w3-chat-option { min-height: 40px; }
+  .w3-chat-error button { padding: 6px 2px; }
+  .w3-acts kbd, .w3-person kbd { display: none; }
+  .w3-person > button { height: 44px; }
+  .w3-one .w3-x, .w3-panel > header .w3-x { padding: 10px; }
+  .w3-panel > header .w3-x { margin: -5px -4px -5px 0; }
+  :is(.w3-crew, .w3-hire, .w3-mind, .w3-back) .w3-btn { height: 42px; }
+  .w3-hire .w3-chip, .w3-mind .w3-segment button { height: 40px; }
+  :is(.w3-hire, .w3-mind) .w3-link { padding: 8px 2px; }
+}
+@media (max-width: 760px) {
+  .w3-wide .w3-chat-tools > :not([aria-pressed="true"]) { display: none; }   /* an open microphone stays in sight */
+  .w3-wide .w3-chat-tools:not(:has([aria-pressed="true"])) { display: none; }
+  .w3-chat-log { max-height: 128px; }
+  .w3-on .w3-chat-log { max-height: 34dvh; }
+  .w3-bubble > span { -webkit-line-clamp: 6; line-clamp: 6; }
+  .w3-acts { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; width: calc(100vw - 20px); }
+  .w3-acts button { font-size: 10.5px; }
+  #btn-people { gap: 5px; padding: 0 8px; }
+  #twin3d-looks { top: auto; bottom: 8px; max-height: 46dvh; }   /* above it one sees oneself */
+  .w3-person { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; }
+}
+/* Above the keyboard of a phone there is little room (--room pixels): the people have it. */
+.w3-hud:has(.w3-tight) :is(.w3-place, .w3-bottom-right) { display: none; }
+.w3-tight .w3-chat-log { max-height: clamp(20px, var(--room) - 116px, 116px); }
+.w3-tight .w3-chat-list { max-height: min(312px, var(--room) - 72px); }
+/* A phone on its side: gestures in one row, beside the looks one sees oneself, and nothing reaches up to the heads. */
+@media (max-height: 520px) {
+  #twin3d-looks { top: 8px; bottom: auto; left: auto; width: min(340px, 52vw) !important; max-height: calc(100dvh - 16px); }
+  .w3-acts { grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); width: calc(100vw - 20px); max-width: 860px; }
+  .w3-acts button { font-size: 10.5px; }
+  .w3-hud:has(.w3-acts:not([hidden])) .w3-bottom-right { visibility: hidden; }
+  .w3-chat-log { max-height: 84px; }
+  .w3-on .w3-chat-log { max-height: 40dvh; }
+  body.view-3d:has(.w3-tight) .view-cycle, .w3-tight .w3-chat-card { display: none; }
+  .w3-hud .w3-tight .w3-chat-input { max-height: 56px; }
+}

@@ -1,0 +1,111 @@
+/* Overlay of the 3D view. Everything is prefixed w3-; layout slots come from world3d/hud.js. */
+#twin3d-view { position: fixed; inset: 0; z-index: 900; background: #c9d9e6; color: #f2f4f7; font: 13px/1.45 Ubuntu, Cantarell, Inter, system-ui, sans-serif; }
+#twin3d-canvas { position: absolute; inset: 0; }
+#twin3d-canvas canvas { outline: none; }
+
+.w3-hud, .w3-loading { --glass: rgba(18, 21, 27, 0.62); --line: rgba(255, 255, 255, 0.13); --warm: #e9c583; --ok: #86dcb4; --bad: #ff9a8f; }
+.w3-hud { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.w3-hud button, .w3-hud input, .w3-hud select, .w3-hud textarea, .w3-loading button { font: inherit; color: inherit; }
+.w3-hud svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.w3-hud [hidden] { display: none !important; }
+.w3-hud :focus-visible, .w3-loading :focus-visible { outline: 2px solid var(--warm); outline-offset: 2px; }
+
+/* What lies behind the city is not there for the Tab key either. The view button of the page header stays reachable; here it looks like the other buttons. */
+body.view-3d > header > :not(.view-cycle), body.view-3d > main > :is(nav, aside) { visibility: hidden; }
+body.view-3d .view-cycle { position: fixed; top: 14px; left: 14px; z-index: 1000; height: 38px; padding: 0 11px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.13); background: rgba(18, 21, 27, 0.62); backdrop-filter: blur(14px) saturate(1.2); color: #f2f4f7; }
+
+.w3-slot { position: absolute; display: flex; gap: 8px; }
+.w3-top-left { top: 14px; left: 90px; align-items: flex-start; }
+.w3-top-right { top: 14px; right: 14px; }
+.w3-top-center { top: 14px; left: 0; right: 0; margin: 0 auto; flex-direction: column; align-items: center; width: min(460px, 60vw); }
+.w3-bottom-left { left: 14px; bottom: 14px; flex-direction: column; align-items: flex-start; width: min(380px, 44vw); }
+.w3-bottom-center { left: 50%; bottom: 22px; transform: translateX(-50%); flex-direction: column; align-items: center; }
+.w3-bottom-right { right: 14px; bottom: 14px; flex-direction: column; align-items: flex-end; }
+.w3-slot > *, .w3-panel { pointer-events: auto; }
+.w3-toasts, .w3-place, .w3-hint { pointer-events: none !important; }
+
+.w3-place { display: flex; flex-direction: column; justify-content: center; max-width: 320px; min-height: 38px; padding: 0 11px; border-radius: 11px; border: 1px solid var(--line); background: var(--glass); backdrop-filter: blur(14px) saturate(1.2); line-height: 1.25; }
+.w3-place > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w3-place strong { font-weight: 600; letter-spacing: 0.01em; }
+.w3-place span { color: rgba(255, 255, 255, 0.72); font-size: 11.5px; }
+
+.w3-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 38px; height: 38px; padding: 0 9px; border-radius: 11px; border: 1px solid var(--line); background: var(--glass); backdrop-filter: blur(14px) saturate(1.2); cursor: pointer; transition: background 0.14s, border-color 0.14s; }
+.w3-btn:hover { background: rgba(44, 50, 61, 0.78); border-color: rgba(255, 255, 255, 0.28); }
+.w3-btn[aria-pressed="true"] { background: rgba(233, 197, 131, 0.22); border-color: rgba(233, 197, 131, 0.6); color: #ffe6b8; }
+.w3-btn:disabled { opacity: 0.45; cursor: default; }
+.w3-btn.w3-primary { background: rgba(233, 197, 131, 0.9); border-color: transparent; color: #231a09; font-weight: 600; }
+.w3-btn.w3-primary:hover { background: #f3d499; }
+.w3-btn.w3-danger { color: var(--bad); }
+.w3-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.w3-muted { color: rgba(255, 255, 255, 0.62); }
+
+.w3-crosshair { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: rgba(255, 255, 255, 0.85); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35); transition: transform 0.12s; }
+.w3-crosshair.on { transform: scale(2.1); background: var(--warm); }
+
+.w3-stick { position: absolute; left: -56px; top: -56px; width: 112px; height: 112px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.45); background: rgba(18, 21, 27, 0.18); }
+.w3-stick i { position: absolute; left: 32px; top: 32px; width: 48px; height: 48px; border-radius: 50%; background: rgba(255, 255, 255, 0.6); }
+
+.w3-topbar { order: -1; display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.w3-topbar .w3-muted { min-width: 44px; text-align: center; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+
+.w3-loading { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: radial-gradient(120% 90% at 50% 20%, #2f3a47, #14181e 70%); transition: opacity 0.55s; }
+.w3-loading > div { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 20px; text-align: center; }
+.w3-loading strong { font-size: 30px; font-weight: 600; letter-spacing: 0.04em; }
+.w3-loading span { color: rgba(255, 255, 255, 0.75); }
+.w3-bar { width: 220px; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.w3-bar i { display: block; width: 4%; height: 100%; background: #e9c583; transition: width 0.25s; }
+.w3-loading.w3-gone { opacity: 0; pointer-events: none; }
+.w3-loading.w3-failed .w3-bar { display: none; }
+
+.w3-curtain { position: absolute; inset: 0; z-index: -1; background: #0d0f13; opacity: 0; transition: opacity 0.22s; }
+.w3-curtain.on { opacity: 1; }
+
+.w3-hint { display: flex; align-items: center; gap: 9px; padding: 7px 14px 7px 8px; border-radius: 999px; background: var(--glass); backdrop-filter: blur(14px); border: 1px solid var(--line); }
+.w3-hint kbd:not(:first-child) { margin-left: 8px; }
+.w3-hint:has(button) { padding: 0; border: 0; background: none; backdrop-filter: none; }      /* fingers have no keys */
+.w3-hint button { pointer-events: auto; height: 44px; padding: 0 18px; border-radius: 999px; background: var(--glass); font-weight: 600; }
+.w3-hud kbd { min-width: 22px; padding: 2px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.92); color: #15181e; font: inherit; font-size: 12px; font-weight: 600; line-height: 1.35; text-align: center; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.4); }
+
+.w3-toasts { position: relative; z-index: 8; display: flex; flex-direction: column; gap: 6px; align-items: center; }     /* no window hides a message */
+.w3-toast { padding: 7px 14px; border-radius: 10px; background: rgba(18, 21, 27, 0.94); border: 1px solid var(--line); animation: w3-in 0.18s ease-out; }
+.w3-toast.w3-ok { border-color: rgba(134, 220, 180, 0.55); }
+.w3-toast.w3-error { border-color: rgba(255, 154, 143, 0.65); color: #ffd9d4; }
+@keyframes w3-in { from { opacity: 0; transform: translateY(-6px); } }
+
+.w3-panel { position: absolute; display: flex; flex-direction: column; border-radius: 16px; background: rgba(20, 23, 30, 0.86); backdrop-filter: blur(22px) saturate(1.2); border: 1px solid var(--line); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.38); animation: w3-in 0.16s ease-out; }
+.w3-panel:focus { outline: none; }
+.w3-panel-center { left: 50%; top: 50%; max-height: 86dvh; translate: -50% -50%; z-index: 7; }     /* above the others, also where these have more room on a phone */
+.w3-panel-right { right: 14px; top: 64px; max-height: calc(100dvh - 250px); z-index: 4; }
+.w3-panel-left { left: 14px; top: 76px; max-height: calc(100dvh - 330px); z-index: 4; }
+.w3-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 0; padding: 11px 10px 9px 16px; background: none; border: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-wrap: nowrap; }
+.w3-panel > header strong { font-size: 14px; font-weight: 600; }
+.w3-x { display: inline-flex; padding: 5px; border: 0; border-radius: 8px; background: none; cursor: pointer; opacity: 0.75; }
+.w3-x:hover { background: rgba(255, 255, 255, 0.1); opacity: 1; }
+.w3-panel-body { padding: 12px 16px 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+
+.w3-hud input[type="text"], .w3-hud input:not([type]), .w3-hud textarea, .w3-hud select { width: 100%; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); background: rgba(8, 10, 14, 0.55); }
+.w3-hud input::placeholder, .w3-hud textarea::placeholder { color: rgba(255, 255, 255, 0.45); }
+.w3-hud select option { background: #171a21; }
+.w3-list { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.w3-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, 0.045); text-align: left; }
+button.w3-item { cursor: pointer; }
+button.w3-item:hover, .w3-item.on { background: rgba(255, 255, 255, 0.1); border-color: var(--line); }
+
+/* Between the place and the buttons there is no room for messages and cards then: they go below, or below the sign of a visit. */
+@media (max-width: 1240px) {
+  .w3-toasts { margin-top: 46px; }
+  .w3-visit ~ .w3-toasts { margin-top: 0; }
+}
+@media (max-width: 760px) {
+  .w3-top-left { left: 14px; top: 58px; }
+  .w3-top-center { top: 60px; width: calc(100vw - 28px); }
+  .w3-topbar { justify-content: center; }
+  .w3-toasts { align-self: flex-start; max-width: calc(100% - 114px); }  /* the map is on the right */
+  .w3-place { max-width: calc(100vw - 142px); }
+  .w3-bottom-left { width: calc(100vw - 28px); }
+  .w3-panel-left, .w3-panel-right { left: 8px; right: 8px; width: auto !important; max-height: 60dvh; }
+  .w3-minor { display: none; }
+  .w3-hud[data-cam="topdown"] :is(.w3-place, .w3-bottom-right) { display: none; }
+}
+@media (pointer: coarse) { #btn-pointer-lock { display: none; } }      /* no mouse to hold */
+@media (prefers-reduced-motion: reduce) { .w3-hud * { animation: none !important; transition: none !important; } }

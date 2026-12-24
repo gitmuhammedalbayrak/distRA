@@ -1,6 +1,6 @@
 async function loadStaffView() {
   try {
-    const st = await api("/api/gui/state");
+    const st = await api("/api/gui/state?home=1");
     const prov = st.ai_providers || {};
     if (prov.active_provider) document.getElementById("prov-active").value = prov.active_provider;
     if (prov.openai) {
@@ -18,10 +18,10 @@ async function loadStaffView() {
     const box = document.getElementById("ai-status-box");
     const sel = document.getElementById("st-model");
     if (m.models && m.models.length) {
-      box.innerHTML = `<strong style="color:var(--accent)">Ollama Bağlı:</strong> ${m.models.join(", ")}`;
-      sel.innerHTML = m.models.map(x => `<option value="${x}">${x}</option>`).join("");
+      box.innerHTML = `<strong style="color:var(--accent)">Ollama Bağlı:</strong> ${escapeHtml(m.models.join(", "))}`;
+      sel.innerHTML = m.models.map(x => `<option value="${escapeHtml(x)}">${escapeHtml(x)}</option>`).join("");
     } else {
-      box.innerHTML = `<strong style="color:var(--gold)">Ollama yanıt vermedi:</strong> ${m.error || "Model bulunamadı"}`;
+      box.innerHTML = `<strong style="color:var(--gold)">Ollama yanıt vermedi:</strong> ${escapeHtml(m.error || "Model bulunamadı")}`;
     }
   } catch (e) {}
 
@@ -41,15 +41,15 @@ async function loadStaffView() {
     div.style.gap = "10px";
     div.innerHTML = `
       <div>
-        <strong>${s.title}</strong> (<code>${s.name}</code>) &bull; <span style="color:var(--accent)">${s.model}</span><br/>
-        <span class="hint">Oda: ${s.oda_path} | Masa: ${s.masa_name}</span><br/>
-        <span class="hint">${s.task_prompt}</span>
+        <strong>${escapeHtml(s.title)}</strong> (<code>${escapeHtml(s.name)}</code>) &bull; <span style="color:var(--accent)">${escapeHtml(s.model)}</span><br/>
+        <span class="hint">Oda: ${escapeHtml(s.oda_path)} | Masa: ${escapeHtml(s.masa_name)}</span><br/>
+        <span class="hint">${escapeHtml(s.task_prompt)}</span>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;">
-        <button class="new-btn" data-run="${s.name}">Çalıştır</button>
-        <button class="crumb" style="color:var(--danger)" data-del="${s.name}">Sil</button>
+        <button class="new-btn" data-run>Çalıştır</button>
+        <button class="crumb" style="color:var(--danger)" data-del>Sil</button>
       </div>`;
-    div.querySelector(`[data-run="${s.name}"]`).onclick = async (ev) => {
+    div.querySelector("[data-run]").onclick = async (ev) => {
       const b = ev.target;
       b.textContent = "Çalışıyor..."; b.disabled = true;
       try {
@@ -61,7 +61,7 @@ async function loadStaffView() {
         switchTab("spaces");
         const box = document.getElementById("agent-trace-box");
         document.getElementById("agent-trace-steps").innerHTML = (res.trace || []).map(t =>
-          t.type === "tool" ? `<span class="crumb">${t.step}. ${t.tool} (${t.ok ? "OK" : "HATA"})</span>` : `<span class="crumb">${t.step}. Bitti</span>`
+          t.type === "tool" ? `<span class="crumb">${Number(t.step)}. ${escapeHtml(t.tool)} (${t.ok ? "OK" : "HATA"})</span>` : `<span class="crumb">${Number(t.step)}. Bitti</span>`
         ).join("");
         document.getElementById("agent-trace-final").textContent = res.final || "";
         box.style.display = "block";
@@ -69,7 +69,7 @@ async function loadStaffView() {
       } catch (err) { alert(err.message); }
       finally { b.textContent = "Çalıştır"; b.disabled = false; }
     };
-    div.querySelector(`[data-del="${s.name}"]`).onclick = async () => {
+    div.querySelector("[data-del]").onclick = async () => {
       await api("/api/gui/staff/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -128,15 +128,13 @@ document.getElementById("save-providers-btn").onclick = async () => {
   try {
     const payload = {
       active_provider: document.getElementById("prov-active").value,
-      openai: {
-        model: document.getElementById("prov-openai-model").value.trim() || "gpt-4o-mini",
-        api_key: document.getElementById("prov-openai-key").value.trim()
-      },
-      gemini: {
-        model: document.getElementById("prov-gemini-model").value.trim() || "gemini-2.5-flash",
-        api_key: document.getElementById("prov-gemini-key").value.trim()
-      }
+      openai: { model: document.getElementById("prov-openai-model").value.trim() || "gpt-4o-mini" },
+      gemini: { model: document.getElementById("prov-gemini-model").value.trim() || "gemini-2.5-flash" }
     };
+    for (const name of ["openai", "gemini"]) {
+      const key = document.getElementById(`prov-${name}-key`).value.trim();
+      if (key) payload[name].api_key = key;   // an empty field leaves the stored key as it is
+    }
     const res = await api("/api/gui/ai-providers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -149,7 +147,5 @@ document.getElementById("save-providers-btn").onclick = async () => {
 };
 
 load(null).then(() => {
-  if (new URLSearchParams(window.location.search).get("mode") === "3d") {
-    switchTab("3d");
-  }
+  if (firstView() === "3d") switchTab("3d");
 });

@@ -1,6 +1,5 @@
-let state = { current_id: null, actor: "egemen", allowed: [] };
+let state = { current_id: null, place: null, actor: "egemen", allowed: [] };
 const ctxMenu = document.getElementById("ctx-menu");
-document.getElementById("actor-label").textContent = state.actor;
 
 const ICONS = {
   ulke: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>`,
@@ -37,14 +36,41 @@ async function load(nodeId = null) {
   const params = new URLSearchParams();
   if (nodeId) params.set("node_id", nodeId);
   if (state.actor) params.set("actor", state.actor);
+  // The city of a visit could not be shown: the page is at home until one asks for that city again. The 3D view keeps to it, too.
+  if (window.visitMissed) params.set("home", "1");
   const q = params.toString() ? `?${params.toString()}` : "";
   const data = await api(`/api/gui/state${q}`);
+  window.visitMissed = Boolean(data.remote_visit) && !data.remote_visit.active;
   render(data);
 }
 
+/** In which city one is, and why: a visit goes on, or its city does not answer and the page shows home. */
+function visitNote(visit) {
+  if (!visit) return "";
+  const name = `“${escapeHtml(visit.route_name || visit.endpoint)}” ziyaretindesiniz`;
+  if (visit.active) return `<div class="hint" style="margin-top:6px;">${name}. Bu şehrin odalarını 3B dünyada gezebilirsiniz.</div>`;
+  return `<div class="hint" style="margin:6px 0;">${name}, ama o şehre bağlanılamadı. Kendi şehriniz gösteriliyor.</div>
+    <button class="crumb" id="visit-again-btn">Yeniden dene</button> <button class="crumb" id="visit-end-btn">Ziyareti bitir</button>`;
+}
+/** Asks for the city of the visit again; `end`: ends the visit instead. */
+async function decideVisit(end) {
+  try {
+    if (end) await api("/api/gui/travel/return", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    window.visitMissed = false;
+    await load(state.current_id);
+    if (window.visitMissed) alert("O şehre yine bağlanılamadı.");
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
 function render(data) {
-  // The server knows who sits at this computer (or who is visiting); never act as a generic "egemen".
-  if (data.viewer_actor) state.actor = data.viewer_actor;
+  // The server knows who sits at this computer; never act as a generic "egemen". This page works at home also during a visit,
+  // so the name that one has in the other city (`viewer_actor`) is not for here.
+  state.actor = data.local_actor || data.viewer_actor || state.actor;
+  document.getElementById("actor-label").textContent = state.actor;
+  // The place on the screen, in which new things are made: also at the start, when one has chosen none. The list of the countries has none.
+  state.place = data.current?.id ?? null;
   const bc = document.getElementById("breadcrumbs");
   bc.innerHTML = "";
   const rootBtn = document.createElement("button");
@@ -72,8 +98,7 @@ function render(data) {
         const d = document.createElement("div");
         d.className = "list-item";
         d.style.cursor = "pointer";
-        const safeBody = (o.content || o.preview || "").replace(/</g, "&lt;");
-        d.innerHTML = `<strong style="color:var(--accent)">${o.owner}</strong> &bull; <span>${o.name.replace(/\.(txt|md)$/i, "")}</span><pre style="margin:6px 0 0;white-space:pre-wrap;font-family:monospace;font-size:11px;line-height:1.4;color:#cbd5e1;">${safeBody}</pre>`;
+                d.innerHTML = `<strong style="color:var(--accent)">${escapeHtml(o.owner)}</strong> &bull; <span>${escapeHtml(o.name.replace(/\.(txt|md)$/i, ""))}</span><pre style="margin:6px 0 0;white-space:pre-wrap;font-family:monospace;font-size:11px;line-height:1.4;color:#cbd5e1;">${escapeHtml(o.content || o.preview)}</pre>`;
         d.onclick = () => { switchTab("spaces"); load(o.id); };
         roBox.appendChild(d);
       });
@@ -83,10 +108,16 @@ function render(data) {
   // Render architectural building/floor/room switcher (non-folder spatial navigation)
   if (data.sovereignty) {
     document.getElementById("sovereignty-box").innerHTML =
-      `<strong>${data.sovereignty.ulke}</strong> &bull; ${data.sovereignty.arazi}<br/><span class="hint">Şehir (Kök Yönetim): ${data.sovereignty.beylik}</span>`;
+      `<strong>${escapeHtml(data.sovereignty.ulke)}</strong> &bull; ${escapeHtml(data.sovereignty.arazi)}<br/><span class="hint">Şehir (Kök Yönetim): ${escapeHtml(data.sovereignty.beylik)}</span>${visitNote(data.remote_visit)}`;
+    const again = document.getElementById("visit-again-btn");
+    if (again) {
+      again.onclick = () => decideVisit(false);
+      document.getElementById("visit-end-btn").onclick = () => decideVisit(true);
+    }
   }
   const archEl = document.getElementById("arch-tree");
   if (data.world_map && archEl) {
+    const abroad = Boolean(data.remote_visit?.active);      // this page opens only what is at home
     archEl.innerHTML = "";
     data.world_map.forEach(b => {
       const grp = document.createElement("div");
@@ -94,7 +125,8 @@ function render(data) {
       const bTitle = document.createElement("div");
       bTitle.className = "arch-bldg";
       bTitle.textContent = (b.node_type === "saray" ? "🏰 " : "🏢 ") + b.name + (b.arazi_name ? ` (${b.arazi_name})` : "");
-      bTitle.onclick = () => load(b.id);
+      if (abroad) bTitle.style.cursor = "default";
+      else bTitle.onclick = () => load(b.id);
       grp.appendChild(bTitle);
       (b.floors || []).forEach(f => {
         const fEl = document.createElement("div");
@@ -105,6 +137,7 @@ function render(data) {
           const rBtn = document.createElement("button");
           rBtn.className = "arch-room" + (data.active_oda && data.active_oda.id === r.id ? " active" : "");
           rBtn.textContent = r.name;
+          rBtn.disabled = abroad;
           rBtn.onclick = () => load(r.main_masa_id || r.id);
           grp.appendChild(rBtn);
         });
@@ -210,10 +243,10 @@ function render(data) {
       card.innerHTML = `
         <div class="card-top">
           <div class="icon-box">${ICONS[c.node_type] || ""}</div>
-          <div class="node-type">${paperBadge}</div>
+          <div class="node-type">${escapeHtml(paperBadge)}</div>
         </div>
-        <div class="node-name">${displayName(c)}</div>
-        <div class="node-owner">sahip: ${c.owner}</div>`;
+        <div class="node-name">${escapeHtml(displayName(c))}</div>
+        <div class="node-owner">sahip: ${escapeHtml(c.owner)}</div>`;
       card.onclick = () => load(c.id);
       card.addEventListener("contextmenu", (e) => {
         e.preventDefault();
@@ -229,20 +262,20 @@ function render(data) {
   const bb = document.getElementById("board-box");
   if (data.sessions) {
     sb.innerHTML = data.sessions.length
-      ? data.sessions.map(s => `<div class="list-item">${s.actor} [${s.actor_kind}]</div>`).join("")
+      ? data.sessions.map(s => `<div class="list-item">${escapeHtml(s.actor)} [${escapeHtml(s.actor_kind)}]</div>`).join("")
       : "Aktif oturum yok.";
   } else { sb.textContent = "Bir odaya girin."; }
 
   if (data.board) {
     bb.innerHTML = data.board.length
-      ? data.board.map(m => `<div class="list-item"><strong>${m.actor}</strong> [${m.kind}]: ${m.content}</div>`).join("")
+      ? data.board.map(m => `<div class="list-item"><strong>${escapeHtml(m.actor)}</strong> [${escapeHtml(m.kind)}]: ${escapeHtml(m.content)}</div>`).join("")
       : "Pano boş.";
   } else { bb.textContent = "Bir odaya girin."; }
 
   const ab = document.getElementById("audit-box");
   if (data.audit && data.audit.length) {
     ab.innerHTML = data.audit.slice(0, 8).map(a =>
-      `<div class="trace-step"><strong>${a.actor}</strong> &bull; ${a.action} (${a.details})</div>`
+      `<div class="trace-step"><strong>${escapeHtml(a.actor)}</strong> &bull; ${escapeHtml(a.action)} (${escapeHtml(a.details)})</div>`
     ).join("");
   }
 
@@ -250,7 +283,7 @@ function render(data) {
 }
 
 function showObjectMenu(x, y, node) {
-  ctxMenu.innerHTML = `<div class="ctx-title">${node.node_type}: ${node.name}</div>`;
+  ctxMenu.innerHTML = `<div class="ctx-title">${escapeHtml(node.node_type)}: ${escapeHtml(node.name)}</div>`;
   const openBtn = document.createElement("button");
   openBtn.className = "ctx-item";
   openBtn.textContent = "İçine Gir / Aç";
@@ -305,13 +338,13 @@ async function createItem(nodeType) {
       await api("/api/gui/evrak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ parent_id: state.current_id, name, content: "", actor: state.actor })
+        body: JSON.stringify({ parent_id: state.place, name, new: true, content: "", actor: state.actor })
       });
     } else {
       await api("/api/gui/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ parent_id: state.current_id, node_type: nodeType, name, actor: state.actor })
+        body: JSON.stringify({ parent_id: state.place, node_type: nodeType, name, actor: state.actor })
       });
     }
     load(state.current_id);
@@ -336,7 +369,11 @@ document.getElementById("canvas").addEventListener("contextmenu", (e) => {
   ctxMenu.style.top = `${e.clientY}px`;
   ctxMenu.style.display = "block";
 });
-window.addEventListener("click", () => { ctxMenu.style.display = "none"; });
+window.addEventListener("click", (e) => {
+  ctxMenu.style.display = "none";
+  const { hide } = e.target.dataset || {};             // <button data-hide="id">: closes the box with this id
+  if (hide) document.getElementById(hide).style.display = "none";
+});
 
 document.getElementById("run-agent-btn").onclick = async () => {
   try {
@@ -373,15 +410,15 @@ document.getElementById("run-ollama-btn").onclick = async () => {
     const res = await api("/api/gui/run-ollama", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model, task, current_node_id: state.current_id })
+      body: JSON.stringify({ model, task, current_node_id: state.place })
     });
     const box = document.getElementById("agent-trace-box");
     const stepsEl = document.getElementById("agent-trace-steps");
     const finalEl = document.getElementById("agent-trace-final");
     stepsEl.innerHTML = (res.trace || []).map(t =>
       t.type === "tool"
-        ? `<span class="crumb">${t.step}. ${t.tool} (${t.ok ? "OK" : "HATA"})</span>`
-        : `<span class="crumb">${t.step}. Yanıt</span>`
+        ? `<span class="crumb">${Number(t.step)}. ${escapeHtml(t.tool)} (${t.ok ? "OK" : "HATA"})</span>`
+        : `<span class="crumb">${Number(t.step)}. Yanıt</span>`
     ).join("");
     finalEl.textContent = res.final || "";
     box.style.display = "block";
@@ -394,6 +431,19 @@ document.getElementById("run-ollama-btn").onclick = async () => {
   }
 };
 
+const LAST_VIEW = "distra.lastView";
+/** The page opens in 3D, or in the view that was used last. ?mode=2d and ?mode=3d decide for one visit. */
+function firstView() {
+  const asked = new URLSearchParams(window.location.search).get("mode");
+  if (asked === "2d" || asked === "3d") return asked;
+  let last = null;
+  try { last = localStorage.getItem(LAST_VIEW); } catch (_) { /* private mode */ }
+  if (last === "2d") return "2d";
+  const gl = document.createElement("canvas").getContext("webgl2");
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return gl ? "3d" : "2d";
+}
+
 function switchTab(tab) {
   const sp = document.getElementById("spaces-view");
   const d3 = document.getElementById("twin3d-view");
@@ -403,7 +453,10 @@ function switchTab(tab) {
   const b3 = document.getElementById("tab-3d-btn");
   const b2 = document.getElementById("tab-staff-btn");
   const b4 = document.getElementById("tab-social-btn");
-  if (tab !== "3d" && typeof window.__distraStop3D === "function") window.__distraStop3D();
+  if (tab !== "3d") {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (typeof window.__distraStop3D === "function") window.__distraStop3D();
+  } else if (typeof _closeRealtimeConnections === "function") _closeRealtimeConnections();  // the 3D view has its own chat and voice
   [sp, d3, st, so].forEach(el => { if (el) el.style.display = "none"; });
   [b1, b3, b2, b4].forEach(b => {
     if (!b) return;
@@ -419,7 +472,7 @@ function switchTab(tab) {
     if (b4) { b4.style.borderColor = "var(--accent)"; b4.style.color = "var(--accent)"; }
     if (typeof loadSocialView === "function") loadSocialView();
   } else if (tab === "3d") {
-    d3.style.display = "flex";
+    d3.style.display = "block";
     b3.style.borderColor = "var(--accent)"; b3.style.color = "var(--accent)";
     render3DTwin();
   } else {
@@ -427,6 +480,7 @@ function switchTab(tab) {
     b1.style.borderColor = "var(--accent)"; b1.style.color = "var(--accent)";
   }
   document.body.classList.toggle("view-3d", tab === "3d");
+  try { localStorage.setItem(LAST_VIEW, tab === "3d" ? "3d" : "2d"); } catch (_) { /* private mode */ }
   if (typeof updateViewCycleButton === "function") updateViewCycleButton();
 }
 // One camera button cycles 2B -> 3B -> top-down -> 2B (#29). The view changes; positions and layouts do not.
@@ -451,13 +505,13 @@ function cycleView() {
   const next = VIEW_NEXT[currentView()];
   window.__distraTwinView = window.__distraTwinView || {};
   if (next === "3b") {
-    window.__distraTwinView.camMode = "fps";
+    window.__distraTwinView.camMode = null;  // the walking camera used last
     switchTab("3d");
   } else if (next === "tepe") {
     if (typeof window.__distraSetCamMode === "function") window.__distraSetCamMode("topdown");
     else window.__distraTwinView.camMode = "topdown";
   } else {
-    window.__distraTwinView.camMode = "fps";
+    window.__distraTwinView.camMode = null;
     switchTab("spaces");
   }
   updateViewCycleButton();
@@ -468,13 +522,3 @@ document.getElementById("tab-3d-btn").onclick = () => switchTab("3d");
 document.getElementById("tab-staff-btn").onclick = () => switchTab("staff");
 const tabSocialBtn = document.getElementById("tab-social-btn");
 if (tabSocialBtn) tabSocialBtn.onclick = () => switchTab("social");
-document.getElementById("exit-3d-btn").onclick = () => {
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  switchTab("spaces");
-};
-document.getElementById("btn-fullscreen-3d").onclick = () => {
-  const el = document.getElementById("twin3d-view");
-  if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => {});
-  else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-};
-
