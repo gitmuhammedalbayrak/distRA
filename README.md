@@ -25,9 +25,25 @@ Traditional operating systems force everything into a single recursive abstracti
 
 - **Nothing can ever contain itself** — no folder inside a folder, no file inside a file, no room inside a room, no desk inside a desk.
 - **Every session is a Room (`oda`)** — humans and AI agents enter a room, drop their own **Desk (`masa`)**, collaborate on a shared room board, and leave **Documents (`evrak`)** on desks or inside binders.
-- **Persistent AI Personnel & Governance UI** — create AI staff members from the **Personnel & AI** tab, bind them to local Ollama models (`qwen2.5:1.5b` / `qwen2.5:7b`) or MCP clients, and assign exact spatial permissions (`egemen`, `sahip`, `esya_sahibi`, `ziyaretci`) over countries, lands, buildings, floors, rooms, or individual desks.
+- **Persistent AI Personnel & Governance UI** — create AI staff members from the **Personnel & AI** tab or at an empty desk of the 3D world, bind them to local Ollama models (`qwen2.5:1.5b` / `qwen2.5:7b`) or MCP clients, and assign exact spatial permissions (`egemen`, `sahip`, `esya_sahibi`, `ziyaretci`) over countries, lands, buildings, floors, rooms, or individual desks.
 - **Flat physical storage** — underneath, `evrak_store/` is completely flat (`<id>.dat` blobs + SQLite WAL registry). Zero nested directories exist on disk.
 - **OS-level right-click contract** — `allowed_children_for` tells any shell or desktop UI exactly what can be created in each space, alongside object-level right-click editing (`Rename`, `Delete`, `Open`).
+
+---
+
+## The 3D world
+
+![A distRA city: people talking in a room](docs/img/world3d.jpg)
+
+`python3 -m distra gui` opens your world in 3D: streets, buildings and furnished rooms, with the people and AI staff who are in them right now.
+
+- **Everybody sees everybody else where they are**, in the same city or as a visitor from another computer: walking, sitting, typing, talking.
+- **Talk where you stand:** write with `Enter`, whisper with `/f`, call through the building with `/b`, or switch on the microphone. Voices get quieter with distance.
+- **Sit down, open a desk, read and write documents** with `E` or a click, and hire AI staff at an empty desk.
+- **Build** rooms, floors, houses, cafés and libraries, and furnish them, from the catalogue (`B`).
+- Works offline and without a graphics card; the picture quality follows the computer.
+
+Keys, quality levels and how it is built: **[docs/WORLD3D.md](docs/WORLD3D.md)**.
 
 ---
 
@@ -192,6 +208,7 @@ Build a minimal Debian Bookworm kernel + `initramfs` image that boots straight i
 - [x] Room-scoped SSE speech bubbles, opt-in WebRTC voice, and cross-land read-only public libraries (`distra/realtime.py`)
 - [x] Thread-local SQLite connection pool, two-node stabilization suite & benchmarks (`docs/BENCHMARKS_v0.7.0.md`), 3D remote-world travel, and asymmetric wall resize
 - [x] v0.8.0 – v1.2.0: secure network defaults, container/Rancher package, document system, official correspondence and archive, accounting books, stable API, live in-room positions and a wall task board ([release notes](docs/releases/v1.2.0.md))
+- [x] v1.4.0: realistic 3D world with skinned people, sitting, live positions across cities and conversation in the room ([release notes](docs/releases/v1.4.0.md))
 
 ---
 

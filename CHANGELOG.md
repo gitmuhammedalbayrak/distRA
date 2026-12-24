@@ -4,6 +4,95 @@ All notable changes to **distRA** are documented in this file.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-24
+
+The 3D view is new: people, rooms and streets look real, everybody sees everybody else where they are, and talking
+happens in the room. The page now opens in 3D, and what used to need the 2D desktop can be done there. How it works:
+`docs/WORLD3D.md`.
+
+### Changed: live positions (fixes "the other person still sees me at the door")
+- A person's position is live everywhere in the city: in every room, on the stairs, outdoors, from the first moment. The old
+  view showed people only inside the room the viewer stood in and put everyone else at a fixed place.
+- `distra gui` and `distra serve` of one world share their live state, also as separate processes. Before, a host with both
+  running did not see visitors move at all.
+- Two people with the same name from two cities ("egemen" is the default owner everywhere) are two people: a visitor whose
+  name is taken in the city, or looks like one that is taken ("ayse" beside "Ayşe"), is `name@city` there.
+- Movements are replayed with the sender's clock, so that they stay smooth on bad connections and end at the same place.
+  Sitting, gestures, writing and talking are part of the same stream.
+- Host and visitors see the same city: houses, rooms, doors, windows and trees are where the host has them. What a visitor may
+  not enter is there too, with its doors locked and without its name; before, it was missing and people walked through walls.
+- Doors stay where they are when furniture is moved.
+- A visitor's connection to the host stays open between two messages and works through HTTP proxies. A visit that ends says why,
+  and while the connection is lost the page says so until it is back.
+
+### Added: a realistic world
+- People with faces, clothes and natural movement: walking, running, climbing stairs, stopping, turning, sitting down, typing,
+  reading, talking, listening, waving and more. Everybody can choose how they look.
+- **Sitting**: click a chair, sofa, bed or bench or press `E`. Everybody sees who sits where, and nobody else can take the
+  same seat.
+- Physically based materials, daylight and room light, detailed furniture, windows one can look through, trees, a river,
+  streets. Three quality levels; the lowest one runs without a graphics card.
+- Travel by a bus that comes to the stop, or by ferry, through a landscape to the other city.
+- New worlds, rooms and buildings are furnished to suit their names. Old bare rooms offer it ("Odayı döşe"); one step undoes it.
+- Models and animations from Microsoft Rocketbox (MIT) and textures from Poly Haven and ambientCG (CC0) are part of the
+  package; the 3D view still works offline.
+
+### Added: conversation
+- Write with `Enter` where you stand. The people near you read it above your head; `/f` whispers to one person, `/b` calls
+  through the building. Everybody sees who is writing and who can hear them. What was said there while the connection was
+  gone can be read afterwards.
+- Opt-in voice gets quieter with distance and comes from where the person stands.
+- People turn to the one who speaks; gestures are one key away.
+- AI staff answer in the same conversation when you speak to them.
+
+### Added: work in 3D
+- Build rooms, floors, houses, cafés and libraries, rename them and take them down again (`B`). The city changes while
+  everybody stays where they are.
+- Hire AI staff, give them work and read what they have written at their desk.
+- Write new documents at a desk, open cabinets and folders, read and publish books in a library.
+- Search the whole city for rooms, people and documents and walk there.
+- Walking, sitting, talking and furnishing also work without a mouse: the arrows turn the view and `E` uses what is in front.
+- `distra mv` and `tasi` in the shell take along what lies on a desk and who works there, and ask for the same rights as building.
+
+### Security
+- Names and documents of other people and of other cities are shown as text everywhere. Before, HTML in them could run as a
+  script in the page of the reader.
+- The page may only run its own scripts (Content-Security-Policy).
+- In a strict city (`distra serve` on an address that others can reach) only the owner, or who was made master of the first
+  province, changes what holds for the whole city: the AI provider, the bus lines, the settings of official letters, the filing
+  plan, the seal of a day and the founding of another country. Incoming letters are also registered by who may write on the
+  desk of the document service. Nobody files, copies or sends on a document that they may not read.
+- Whoever was sent out of a café or library is not heard there any more, also in a city without strict rules, and strangers
+  cannot read who is invited, silenced or sent out there.
+- Without `DISTRA_GUI_TOKEN`, `distra gui` answers 403 to every request to its API that a browser sends for another web page,
+  and answers a browser on the same computer only under an IP address, `localhost` or the name of the computer. `distra serve`
+  answers 403 to every POST that a browser sends for another web page.
+
+### Fixed
+- Restarting a container (`cluster_bootstrap.py seed`) no longer resets cafés and libraries: bans, muted people and staff stay.
+  It also starts again after its palace got another name.
+- Texts that are not saved yet are kept for every document, not only for the last one.
+- Saving a document no longer moves the cursor or takes away the letters typed meanwhile, and what is on the page is saved
+  before a note, a new page, a number, a signature or a seal.
+- A visitor who changes a document of the host that has a space in its name changes that document, not a copy of it.
+- Browsers show a new version of the page without emptying their cache.
+- Keys go by the letter they type, also on a Turkish F keyboard and others where the letters lie elsewhere.
+- A request or a file that gets lost on the way is asked for again, so that nobody stays on the bus and no person or chair is missing.
+- Several desks in one room keep a way between them; furniture that would block a door or a desk is refused, and a new desk
+  finds a free place.
+- Two people who change the same café or library at the same moment do not take back each other's ban or book.
+- What is read at the moment at which somebody saves it (documents, decorations, task boards, routes, AI settings) is complete,
+  on Windows too. Before, it could come back empty, and the next change then lost the rest.
+- A second country in the world does not hide the city of the first one.
+- A room or a floor that goes to another floor or house with `distra mv` stands there with its furniture inside its walls, and
+  its staff still find it. Open pages show the change at once.
+- What is made on the first screen of the 2D page comes to the desk that it shows; before, one had to click on a place first.
+- On a phone the parts of the 2D page stand one below the other; before, documents had a column of 32 pixels.
+- `distra gui` and `distra serve` say in one sentence why they cannot start, for example because the port is in use.
+
+### Removed
+- The old 3D modules with box-shaped people and furniture.
+
 ## [1.3.1] - 2026-12-21
 
 - Spawn hosts and visitors in a room to register live presence immediately.
