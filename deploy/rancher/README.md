@@ -25,8 +25,13 @@ Each pod runs `python3 -m distra.cluster_bootstrap`, which seeds the world idemp
 
 ```bash
 kubectl apply -f deploy/rancher/two-cities.yaml
+# Optional: connect Kent A (istanbul) Medicavet staff to Gemini free tier
+kubectl -n distra create secret generic distra-gemini --from-literal=api-key="AIza..."
+kubectl -n distra rollout restart deploy/istanbul
 kubectl -n distra rollout status deploy/istanbul deploy/taskent
 ```
+
+`istanbul` (Kent A) runs with `DISTRA_MEDICAVET_AUTO=1`, which creates the single-floor Medicavet building (5 rooms, 4 staff) and the palace mailbox, and starts the hourly mail dispatch cycle automatically when the pod starts. The secret `distra-gemini` is optional so the pod still starts before a key is added.
 
 ## Open a GUI (only from your machine)
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import urllib.error
 import urllib.request
 from typing import Any
@@ -16,6 +17,8 @@ from typing import Any
 from .kernel import DistraKernel, KernelError
 from .mcp_server import DistraMCPServer
 from .ontology import OntologyError
+
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 SYSTEM_PROMPT = """You are an autonomous AI agent working inside distRA, a spatial OS with NO nested folders.
 Hierarchy: ulke -> arazi -> beylik -> saray/bina -> kat -> oda (session) -> masa/dolap -> klasor -> dosya -> evrak.
@@ -411,10 +414,11 @@ def generate_with_provider(
             raise OllamaError(f"OpenAI bağlantı hatası: {exc}") from exc
 
     if prov == "gemini":
-        if not api_key:
-            raise OllamaError("Gemini için API anahtarı gerekli.")
-        m = model or "gemini-2.5-flash"
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key}"
+        key = api_key or os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
+        if not key:
+            raise OllamaError("Gemini için API anahtarı gerekli (ai_providers.json veya GEMINI_API_KEY).")
+        m = model or DEFAULT_GEMINI_MODEL
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}"
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],

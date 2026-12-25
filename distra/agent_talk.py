@@ -7,6 +7,7 @@ from typing import Any
 
 from .crew import STRANGER, model_of, readers_of
 from .kernel import DistraKernel
+from .medicavet_city import handle_assistant_mail_command
 from .ollama_agent import OllamaError, generate_with_provider
 from .ontology import Role
 from .realtime import RealtimeRefused, RoomRealtimeHub
@@ -39,6 +40,13 @@ def agent_chat(hub: RoomRealtimeHub, kernel: DistraKernel, who: Person, body: di
         hub.require_unmuted(kernel, room_id, agent)
     if guest and not hub.allow("ask", "@visitors"):
         raise RealtimeRefused(429, f"'{agent}' şu anda çok meşgul, birazdan yeniden sorun.", reason="rate")
+    if not guest and agent in ("Asistan Ajan", "Asistan"):
+        mail_reply = handle_assistant_mail_command(kernel, question, actor=agent)
+        if mail_reply is not None:
+            if room_id:
+                say(hub, kernel, who, room_id, question, client_id=_text(body, "client_id"))
+                hub.publish_chat(kernel, room_id, agent, mail_reply, ttl_ms=4000 + 60 * len(mail_reply), kind="agent")
+            return {"agent": agent, "reply": mail_reply}
     talk: list[str] = []
     readers = {who.actor} if guest or kernel.strict_acl else set()  # otherwise everybody at home may read everything
     if room_id:

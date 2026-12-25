@@ -9,8 +9,17 @@ from typing import Any
 from .. import crew
 from ..gui_common import _local_actor, run_demo_agent
 from ..kernel import PermissionDeniedError
+from ..medicavet_city import (
+    DEFAULT_INTERVAL_SECONDS,
+    MedicavetHourlyScheduler,
+    collect_saray_mail,
+    get_medicavet_city_status,
+    run_medicavet_hourly_cycle,
+    set_mail_watch,
+    setup_medicavet_city,
+)
 from ..medicavet_team import MEDICAVET_ROLES, ensure_medicavet_building
-from ..ollama_agent import OllamaError, generate_with_provider, run_ollama_agent
+from ..ollama_agent import DEFAULT_GEMINI_MODEL, OllamaError, generate_with_provider, run_ollama_agent
 from ..ontology import Role, parse_role
 from ..village import (
     ensure_tech_village,
@@ -18,6 +27,17 @@ from ..village import (
     save_ai_providers,
 )
 from ._context import RouteContext
+
+_SCHEDULERS: dict[str, MedicavetHourlyScheduler] = {}
+
+
+def _scheduler_for(kernel: Any) -> MedicavetHourlyScheduler:
+    key = str(kernel.root_dir.resolve())
+    sched = _SCHEDULERS.get(key)
+    if sched is None:
+        sched = MedicavetHourlyScheduler(kernel)
+        _SCHEDULERS[key] = sched
+    return sched
 
 
 def _who_decides(ctx: RouteContext) -> str:
@@ -69,7 +89,7 @@ def post_run_ollama(self: Any, ctx: RouteContext) -> None:
     provider = data.get("provider") or prov_cfg.get("active_provider", "ollama")
     if provider in ("openai", "gemini"):
         p_info = prov_cfg.get(provider, {})
-        model_name = data.get("model") or p_info.get("model") or ("gpt-4o-mini" if provider == "openai" else "gemini-2.5-flash")
+        model_name = data.get("model") or p_info.get("model") or ("gpt-4o-mini" if provider == "openai" else "gemini-3.5-flash-lite")
         reply = generate_with_provider(
             provider=provider,
             model=model_name,
@@ -172,8 +192,65 @@ def post_village_seed(self: Any, ctx: RouteContext) -> None:
     return
 
 
+def get_medicavet_status(self: Any, ctx: RouteContext) -> None:
+    """GET /api/gui/medicavet/status"""
+    status = get_medicavet_city_status(ctx.kernel)
+    status["scheduler"] = _scheduler_for(ctx.kernel).status()
+    self._send_json(200, status)
+
+
+def post_medicavet_setup(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/medicavet/setup"""
+    by = _who_decides(ctx)
+    model = str(ctx.data.get("model") or DEFAULT_GEMINI_MODEL)
+    res = setup_medicavet_city(ctx.kernel, owner=by, model=model)
+    self._send_json(200, res)
+
+
+def post_medicavet_run_cycle(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/medicavet/run-cycle"""
+    by = _who_decides(ctx)
+    res = run_medicavet_hourly_cycle(
+        ctx.kernel,
+        owner=by,
+        provider=ctx.data.get("provider"),
+        model=ctx.data.get("model"),
+    )
+    self._send_json(200, res)
+
+
+def post_medicavet_mail_watch(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/medicavet/mail-watch"""
+    _who_decides(ctx)
+    enabled = bool(ctx.data.get("enabled", True))
+    state = set_mail_watch(ctx.kernel.root_dir, enabled=enabled)
+    self._send_json(200, state)
+
+
+def post_medicavet_mail_collect(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/medicavet/mail-collect"""
+    _who_decides(ctx)
+    res = collect_saray_mail(ctx.kernel, actor=str(ctx.data.get("actor") or "Asistan Ajan"))
+    self._send_json(200, res)
+
+
+def post_medicavet_scheduler(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/medicavet/scheduler"""
+    _who_decides(ctx)
+    ctx.require_master()
+    sched = _scheduler_for(ctx.kernel)
+    if "interval_seconds" in ctx.data and ctx.data["interval_seconds"] is not None:
+        sched.interval_seconds = max(60.0, float(ctx.data["interval_seconds"] or DEFAULT_INTERVAL_SECONDS))
+    if ctx.data.get("enabled"):
+        sched.start()
+    else:
+        sched.stop()
+    self._send_json(200, sched.status())
+
+
 GET_ROUTES = {
     "/api/gui/ai-providers": get_ai_providers,
+    "/api/gui/medicavet/status": get_medicavet_status,
     "/api/gui/models": get_models,
     "/api/gui/staff": get_staff,
 }
@@ -186,6 +263,11 @@ POST_ROUTES = {
     "/api/gui/staff/delete": post_staff_delete,
     "/api/gui/staff/run": post_staff_run,
     "/api/gui/staff/seed-medicavet": post_staff_seed_medicavet,
+    "/api/gui/medicavet/setup": post_medicavet_setup,
+    "/api/gui/medicavet/run-cycle": post_medicavet_run_cycle,
+    "/api/gui/medicavet/mail-watch": post_medicavet_mail_watch,
+    "/api/gui/medicavet/mail-collect": post_medicavet_mail_collect,
+    "/api/gui/medicavet/scheduler": post_medicavet_scheduler,
     "/api/gui/ai-providers": post_ai_providers,
     "/api/gui/village/seed": post_village_seed,
 }

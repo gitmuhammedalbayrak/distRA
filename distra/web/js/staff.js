@@ -8,7 +8,7 @@ async function loadStaffView() {
       if (prov.openai.configured) document.getElementById("prov-openai-key").placeholder = "Kayıtlı: " + prov.openai.api_key;
     }
     if (prov.gemini) {
-      document.getElementById("prov-gemini-model").value = prov.gemini.model || "gemini-2.5-flash";
+      document.getElementById("prov-gemini-model").value = prov.gemini.model || "gemini-3.5-flash-lite";
       if (prov.gemini.configured) document.getElementById("prov-gemini-key").placeholder = "Kayıtlı: " + prov.gemini.api_key;
     }
   } catch (e) {}
@@ -112,6 +112,70 @@ document.getElementById("seed-medicavet-btn").onclick = async () => {
     loadStaffView();
   } catch (err) { alert(err.message); }
 };
+
+async function refreshMedicavetMailWatch() {
+  const btn = document.getElementById("toggle-mail-watch-btn");
+  if (!btn) return;
+  try {
+    const st = await api("/api/gui/medicavet/status");
+    const on = Boolean(st.mail_watch && st.mail_watch.auto_enabled);
+    btn.dataset.enabled = on ? "1" : "0";
+    btn.textContent = "Otomatik Posta Takibi: " + (on ? "Açık" : "Durduruldu");
+  } catch (e) {}
+}
+
+const setupCityBtn = document.getElementById("setup-medicavet-city-btn");
+if (setupCityBtn) {
+  setupCityBtn.onclick = async () => {
+    try {
+      const model = document.getElementById("prov-gemini-model")?.value || "gemini-3.5-flash-lite";
+      const res = await api("/api/gui/medicavet/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model })
+      });
+      alert("Kent A Medicavet binası kuruldu: " + res.building_path);
+      load(state.current_id);
+      loadStaffView();
+      refreshMedicavetMailWatch();
+    } catch (err) { alert(err.message); }
+  };
+}
+
+const runCycleBtn = document.getElementById("run-medicavet-cycle-btn");
+if (runCycleBtn) {
+  runCycleBtn.onclick = async () => {
+    try {
+      runCycleBtn.disabled = true;
+      const res = await api("/api/gui/medicavet/run-cycle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      alert("Saatlik döngü tamamlandı! Zarf saray posta kutusuna teslim edildi: " + res.palace_envelope_name);
+      load(state.current_id);
+      loadStaffView();
+      refreshMedicavetMailWatch();
+    } catch (err) { alert(err.message); }
+    finally { runCycleBtn.disabled = false; }
+  };
+}
+
+const toggleWatchBtn = document.getElementById("toggle-mail-watch-btn");
+if (toggleWatchBtn) {
+  toggleWatchBtn.onclick = async () => {
+    try {
+      const next = toggleWatchBtn.dataset.enabled === "0";
+      await api("/api/gui/medicavet/mail-watch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: next })
+      });
+      refreshMedicavetMailWatch();
+    } catch (err) { alert(err.message); }
+  };
+  refreshMedicavetMailWatch();
+}
 
 document.getElementById("seed-village-btn").onclick = async () => {
   try {

@@ -175,7 +175,19 @@ class DistraGUIServer(DistraServer):
         hub = realtime_hub or RoomRealtimeHub()
         self.gui_token = gui_token if gui_token is not None else gui_token_from_env()
         super().__init__(kernel, hub, host, port, _make_gui_handler(kernel, hub, self.gui_token))
+        import os
+
+        self._medicavet_scheduler = None
+        if os.environ.get("DISTRA_MEDICAVET_AUTO", "").strip().lower() in ("1", "true", "yes", "on"):
+            from .gui_routes.agents import _scheduler_for
+            from .medicavet_city import setup_medicavet_city
+
+            setup_medicavet_city(kernel)
+            self._medicavet_scheduler = _scheduler_for(kernel)
+            self._medicavet_scheduler.start()
 
     def stop(self) -> None:
+        if self._medicavet_scheduler is not None:
+            self._medicavet_scheduler.stop()
         super().stop()
         hang_up(self.kernel)

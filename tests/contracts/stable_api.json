@@ -463,6 +463,18 @@
       "--cooldown",
       "--model",
       "--ollama-url"
+    ],
+    "medicavet-setup": [
+      "--model"
+    ],
+    "medicavet-cycle": [
+      "--model",
+      "--provider"
+    ],
+    "medicavet-status": [],
+    "medicavet-watch": [
+      "--off",
+      "--on"
     ]
   },
   "paper_schema": "distra.paper.v1"
