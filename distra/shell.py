@@ -22,6 +22,12 @@ from .gui import DistraGUIServer
 from .history import document_history
 from .kernel import DistraKernel, KernelError, Node
 from .mcp_server import DistraMCPServer
+from .medicavet_city import (
+    get_medicavet_city_status,
+    run_medicavet_hourly_cycle,
+    set_mail_watch,
+    setup_medicavet_city,
+)
 from .medicavet_team import run_medicavet_department
 from .migrations import MigrationError, inspect_world
 from .network import DistraNetClient, DistraNetServer, NetworkError
@@ -867,6 +873,21 @@ def build_parser() -> argparse.ArgumentParser:
     mv_p.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     mv_p.add_argument("--cooldown", type=float, default=2.0, help="Ajanlar arası soğuma süresi (sn)")
 
+    # Kent A Medicavet building, hourly mail cycle, and palace assistant mail watch
+    mvs_p = sub.add_parser("medicavet-setup", help="Kent A için tek katlı Medicavet binasını, odaları ve saray posta kutusunu kur")
+    mvs_p.add_argument("--model", default="gemini-3.5-flash-lite")
+
+    mvc_p = sub.add_parser("medicavet-cycle", help="Medicavet saatlik döngüsünü çalıştırıp mühürlü zarfı saray posta kutusuna gönder")
+    mvc_p.add_argument("--provider", default=None, help="gemini | openai | ollama")
+    mvc_p.add_argument("--model", default=None, help="Örn. gemini-3.5-flash-lite veya gemini-3.8-flash")
+
+    sub.add_parser("medicavet-status", help="Kent A Medicavet binası, posta kutusu ve asistan takip durumunu göster")
+
+    mvw_p = sub.add_parser("medicavet-watch", help="Saray asistanının otomatik posta takibini aç veya durdur")
+    mvw_g = mvw_p.add_mutually_exclusive_group(required=True)
+    mvw_g.add_argument("--on", action="store_true", help="Otomatik posta takibini aç")
+    mvw_g.add_argument("--off", action="store_true", help="Otomatik posta takibini durdur")
+
     parser.add_argument("--strict", action="store_true", help="Zorunlu yetki kontrolünü (ACL) etkinleştir")
     parser.add_argument(
         "--no-strict",
@@ -1338,6 +1359,54 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"Evrak: {r['evrak_path']}")
                     print(r["content"] or "(evrak oluşturulamadı)")
                     print()
+            return 0
+
+        if args.command == "medicavet-setup":
+            res = setup_medicavet_city(kernel, owner=args.actor, model=args.model)
+            if args.json:
+                _print_json(res)
+            else:
+                print(f"Kent A Medicavet binası hazır: {res['building_path']} ({res['floor']})")
+                print(f"Saray posta kutusu: {res['palace_mailbox_path']}")
+                print(f"Odalar: {', '.join(res['rooms'].keys())}")
+                print(f"Personel: {', '.join(s['name'] for s in res['staff'])}")
+            return 0
+
+        if args.command == "medicavet-cycle":
+            res = run_medicavet_hourly_cycle(
+                kernel,
+                owner=args.actor,
+                provider=args.provider,
+                model=args.model,
+            )
+            if args.json:
+                _print_json(res)
+            else:
+                print(f"Saatlik döngü tamamlandı ({res['provider']}:{res['model']})")
+                print(f"Saray posta kutusuna teslim edilen zarf: {res['palace_envelope_name']}")
+                picked = res["assistant_pickup"]
+                if picked["auto_enabled"]:
+                    print(f"Asistan otomatik posta alımı: {len(picked['collected'])} yeni zarf alındı.")
+                else:
+                    print("Asistan otomatik posta takibi kapalı; zarf posta kutusunda bekliyor.")
+            return 0
+
+        if args.command == "medicavet-status":
+            res = get_medicavet_city_status(kernel)
+            if args.json:
+                _print_json(res)
+            else:
+                print(f"Kurulu: {res['configured']} | Otomatik posta takibi: {res['mail_watch']['auto_enabled']}")
+                if res["configured"]:
+                    print(f"Bina: {res['building_path']} | Bekleyen zarf: {res['uncollected_count']}/{len(res['mail'])}")
+            return 0
+
+        if args.command == "medicavet-watch":
+            state = set_mail_watch(kernel.root_dir, enabled=bool(args.on))
+            if args.json:
+                _print_json(state)
+            else:
+                print("Otomatik posta takibi:", "AÇIK" if state["auto_enabled"] else "DURDURULDU")
             return 0
 
     except (KernelError, OntologyError, NetworkError, OllamaError, apps.AppError, json.JSONDecodeError) as exc:

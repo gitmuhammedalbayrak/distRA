@@ -791,6 +791,7 @@ class Layout(WorldCase):
         evrak-flow/paraf muhasebe/envanter muhasebe/hesap muhasebe/isletme muhasebe/ters muhasebe/yevmiye
         resmi/adim resmi/akis resmi/arsiv resmi/ayarlar resmi/dosya-plani resmi/gelen resmi/gunluk-muhurle resmi/kurye
         resmi/sayi resmi/update resmi/zarf-ac
+        medicavet/setup medicavet/run-cycle medicavet/mail-watch medicavet/mail-collect medicavet/scheduler
     """.split())
 
     def test_every_request_is_sorted(self) -> None:

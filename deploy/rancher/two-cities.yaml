@@ -80,6 +80,13 @@ spec:
             - { name: DISTRA_EGEMEN, value: "alice" }
             - { name: DISTRA_KAFE, value: "galata-kafe" }
             - { name: DISTRA_PEERS, value: "Taskent Otobusu|http://taskent.distra.svc.cluster.local:7474|ozbekistan|taskent" }
+            - { name: DISTRA_MEDICAVET_AUTO, value: "1" }
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: distra-gemini
+                  key: api-key
+                  optional: true
           ports: [{ containerPort: 7474, name: net }]
           readinessProbe: { httpGet: { path: /readyz, port: 7474 }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /healthz, port: 7474 }, periodSeconds: 30, failureThreshold: 3 }

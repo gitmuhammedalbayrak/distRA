@@ -174,7 +174,7 @@ def load_ai_providers(root: Path, *, mask_keys: bool = True) -> dict[str, Any]:
         "active_provider": "ollama",
         "ollama": {"url": "http://127.0.0.1:11434", "model": "qwen2.5:3b"},
         "openai": {"api_key": "", "model": "gpt-4o-mini"},
-        "gemini": {"api_key": "", "model": "gemini-2.5-flash"},
+        "gemini": {"api_key": "", "model": "gemini-3.5-flash-lite"},
     }
     try:
         saved = json.loads(read_text(_providers_path(root)) or "{}")
@@ -186,6 +186,12 @@ def load_ai_providers(root: Path, *, mask_keys: bool = True) -> dict[str, Any]:
                     defaults[k] = saved[k]
     except Exception:
         pass
+    import os
+
+    if not defaults["gemini"].get("api_key"):
+        env_key = os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
+        if env_key:
+            defaults["gemini"]["api_key"] = env_key
     if mask_keys:
         out = json.loads(json.dumps(defaults))
         for prov in ("openai", "gemini"):

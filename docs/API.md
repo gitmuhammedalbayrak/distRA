@@ -156,7 +156,7 @@ With `--json`, output is a JSON document; its keys follow the same additive rule
 
 Commands: `init`, `shell`, `ls`, `create`, `write`, `read`, `mv`, `relocate`, `join`, `who`,
 `allowed`, `grant`, `audit`, `say`, `board`, `mcp`, `migrate`, `gui`, `serve`, `peer-ls`,
-`send`, `agent`, `medicavet-run`.
+`send`, `agent`, `medicavet-run`, `medicavet-setup`, `medicavet-cycle`, `medicavet-status`, `medicavet-watch`.
 
 The exact flags of each command are frozen in `tests/contracts/stable_api.json`. Exit code `0`
 means success; any other code is an error with a message on stderr.

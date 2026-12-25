@@ -26,6 +26,8 @@ services:
       DISTRA_PEERS: "Taskent Otobusu|http://taskent:7474|ozbekistan|taskent"
       DISTRA_GUI_HOST: 0.0.0.0
       DISTRA_GUI_TOKEN: ${DISTRA_GUI_TOKEN_A:?DISTRA_GUI_TOKEN_A gerekli}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DISTRA_MEDICAVET_AUTO: ${DISTRA_MEDICAVET_AUTO:-1}
     volumes: ["istanbul-data:/data"]
     ports: ["127.0.0.1:18484:8484"]
 
