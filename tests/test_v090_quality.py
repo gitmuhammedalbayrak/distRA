@@ -44,7 +44,7 @@ class GuiRouteSplitTests(unittest.TestCase):
             self.assertIsNotNone(gui_routes.find_post(path), path)
         self.assertEqual(len(gui_routes.POST_ROUTES),
                          56 + len(gui_routes.evrak.POST_ROUTES) + len(gui_routes.resmi.POST_ROUTES)
-                         + len(gui_routes.muhasebe.POST_ROUTES) + 1 + len(gui_routes.gorev.POST_ROUTES))  # + v0.10, v0.11, v1.1, v1.2
+                         + len(gui_routes.muhasebe.POST_ROUTES) + 1 + len(gui_routes.gorev.POST_ROUTES) + 5)  # + v0.10, v0.11, v1.1, v1.2, medicavet
         self.assertIsNone(gui_routes.find_post("/api/gui/yok"))
 
     def test_unknown_routes_are_404_and_errors_keep_their_codes(self) -> None:

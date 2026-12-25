@@ -202,6 +202,7 @@ def get_medicavet_status(self: Any, ctx: RouteContext) -> None:
 def post_medicavet_setup(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/medicavet/setup"""
     by = _who_decides(ctx)
+    ctx.require_master()
     model = str(ctx.data.get("model") or DEFAULT_GEMINI_MODEL)
     res = setup_medicavet_city(ctx.kernel, owner=by, model=model)
     self._send_json(200, res)
@@ -210,6 +211,7 @@ def post_medicavet_setup(self: Any, ctx: RouteContext) -> None:
 def post_medicavet_run_cycle(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/medicavet/run-cycle"""
     by = _who_decides(ctx)
+    ctx.require_master()
     res = run_medicavet_hourly_cycle(
         ctx.kernel,
         owner=by,
@@ -222,6 +224,7 @@ def post_medicavet_run_cycle(self: Any, ctx: RouteContext) -> None:
 def post_medicavet_mail_watch(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/medicavet/mail-watch"""
     _who_decides(ctx)
+    ctx.require_master()
     enabled = bool(ctx.data.get("enabled", True))
     state = set_mail_watch(ctx.kernel.root_dir, enabled=enabled)
     self._send_json(200, state)
@@ -230,6 +233,7 @@ def post_medicavet_mail_watch(self: Any, ctx: RouteContext) -> None:
 def post_medicavet_mail_collect(self: Any, ctx: RouteContext) -> None:
     """POST /api/gui/medicavet/mail-collect"""
     _who_decides(ctx)
+    ctx.require_master()
     res = collect_saray_mail(ctx.kernel, actor=str(ctx.data.get("actor") or "Asistan Ajan"))
     self._send_json(200, res)
 

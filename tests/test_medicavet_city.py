@@ -15,12 +15,10 @@ from distra.kernel import DistraKernel
 from distra.medicavet_city import (
     CITY_ROLES,
     CITY_ROOMS,
-    collect_saray_mail,
     get_mail_watch_status,
     get_medicavet_city_status,
     list_palace_mail,
     run_medicavet_hourly_cycle,
-    set_mail_watch,
     setup_medicavet_city,
 )
 from distra.ollama_agent import DEFAULT_GEMINI_MODEL, generate_with_provider
