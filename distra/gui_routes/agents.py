@@ -14,6 +14,7 @@ from ..medicavet_city import (
     MedicavetHourlyScheduler,
     collect_saray_mail,
     get_medicavet_city_status,
+    import_archive_document,
     run_medicavet_hourly_cycle,
     set_mail_watch,
     setup_medicavet_city,
@@ -252,6 +253,22 @@ def post_medicavet_scheduler(self: Any, ctx: RouteContext) -> None:
     self._send_json(200, sched.status())
 
 
+def post_medicavet_import_doc(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/medicavet/import-doc"""
+    by = _who_decides(ctx)
+    ctx.require_master()
+    res = import_archive_document(
+        ctx.kernel,
+        name=str(ctx.data.get("name") or ""),
+        content=str(ctx.data.get("content") or ""),
+        data_base64=str(ctx.data.get("data_base64") or ""),
+        folder=ctx.data.get("folder") or None,
+        subfolder=ctx.data.get("subfolder") or None,
+        owner=by,
+    )
+    self._send_json(200, res)
+
+
 GET_ROUTES = {
     "/api/gui/ai-providers": get_ai_providers,
     "/api/gui/medicavet/status": get_medicavet_status,
@@ -272,6 +289,7 @@ POST_ROUTES = {
     "/api/gui/medicavet/mail-watch": post_medicavet_mail_watch,
     "/api/gui/medicavet/mail-collect": post_medicavet_mail_collect,
     "/api/gui/medicavet/scheduler": post_medicavet_scheduler,
+    "/api/gui/medicavet/import-doc": post_medicavet_import_doc,
     "/api/gui/ai-providers": post_ai_providers,
     "/api/gui/village/seed": post_village_seed,
 }

@@ -24,6 +24,7 @@ from .kernel import DistraKernel, KernelError, Node
 from .mcp_server import DistraMCPServer
 from .medicavet_city import (
     get_medicavet_city_status,
+    import_archive_directory,
     run_medicavet_hourly_cycle,
     set_mail_watch,
     setup_medicavet_city,
@@ -888,6 +889,9 @@ def build_parser() -> argparse.ArgumentParser:
     mvw_g.add_argument("--on", action="store_true", help="Otomatik posta takibini aç")
     mvw_g.add_argument("--off", action="store_true", help="Otomatik posta takibini durdur")
 
+    mvi_p = sub.add_parser("medicavet-import", help="Gerçek belgeleri (.txt/.md/.csv/.docx/.xlsx) Medicavet arşivine aktar")
+    mvi_p.add_argument("source_dir", help="Belgelerin bulunduğu dizin yolu")
+
     parser.add_argument("--strict", action="store_true", help="Zorunlu yetki kontrolünü (ACL) etkinleştir")
     parser.add_argument(
         "--no-strict",
@@ -1407,6 +1411,18 @@ def main(argv: list[str] | None = None) -> int:
                 _print_json(state)
             else:
                 print("Otomatik posta takibi:", "AÇIK" if state["auto_enabled"] else "DURDURULDU")
+            return 0
+
+        if args.command == "medicavet-import":
+            res = import_archive_directory(kernel, args.source_dir, owner=args.actor)
+            if args.json:
+                _print_json(res)
+            else:
+                print(f"{res['imported_count']} gerçek belge arşiv dolabına aktarıldı.")
+                for item in res["imported"]:
+                    print(f"  + {item['folder']}/{item['subfolder']}/{item['name']} ({item['chars']} karakter)")
+                for sk in res["skipped"]:
+                    print(f"  - atlandı: {sk['file']} ({sk['reason']})")
             return 0
 
     except (KernelError, OntologyError, NetworkError, OllamaError, apps.AppError, json.JSONDecodeError) as exc:

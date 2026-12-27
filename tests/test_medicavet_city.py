@@ -228,8 +228,68 @@ class MedicavetCityTests(unittest.TestCase):
             mw = call("POST", "/api/gui/medicavet/mail-watch", {"enabled": False})
             self.assertFalse(mw["auto_enabled"])
             self.assertFalse(get_medicavet_city_status(self.kernel)["mail_watch"]["auto_enabled"])
+
+            imp = call("POST", "/api/gui/medicavet/import-doc", {
+                "name": "ihracat-kazakistan-notlari.txt",
+                "content": "Kazakistan distribütör görüşmesi: 3 ürün ruhsat süreci aktif.",
+            })
+            self.assertEqual(imp["folder"], "dis-ticaret-evraklari")
+            self.assertEqual(imp["subfolder"], "pazarlar")
         finally:
             server.stop()
+
+    def test_import_docx_xlsx_and_directory(self) -> None:
+        import io
+        import zipfile
+
+        from distra.medicavet_city import import_archive_directory
+
+        src_dir = self.root / "incoming_docs"
+        src_dir.mkdir()
+
+        # Minimal valid .docx
+        docx_buf = io.BytesIO()
+        with zipfile.ZipFile(docx_buf, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>SOP-042 Gerçek Kalite Talimatı</w:t></w:r></w:p></w:body>'
+                '</w:document>',
+            )
+        (src_dir / "SOP-042-kalite.docx").write_bytes(docx_buf.getvalue())
+
+        # Minimal valid .xlsx
+        xlsx_buf = io.BytesIO()
+        with zipfile.ZipFile(xlsx_buf, "w") as zf:
+            zf.writestr(
+                "xl/sharedStrings.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<si><t>Ürün</t></si><si><t>Hedef Ülke</t></si><si><t>Enrofloksasin</t></si><si><t>Özbekistan</t></si>'
+                '</sst>',
+            )
+            zf.writestr(
+                "xl/worksheets/sheet1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<sheetData>'
+                '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+                '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" t="s"><v>3</v></c></row>'
+                '</sheetData></worksheet>',
+            )
+        (src_dir / "ihracat-urun-listesi.xlsx").write_bytes(xlsx_buf.getvalue())
+
+        res = import_archive_directory(self.kernel, src_dir, owner="alice")
+        self.assertEqual(res["imported_count"], 2)
+        by_name = {item["name"]: item for item in res["imported"]}
+        self.assertEqual(by_name["SOP-042-kalite.txt"]["folder"], "kalite-evraklari")
+        self.assertEqual(by_name["ihracat-urun-listesi.txt"]["folder"], "dis-ticaret-evraklari")
+
+        qa_text = self.kernel.read_evrak(by_name["SOP-042-kalite.txt"]["id"])
+        ex_text = self.kernel.read_evrak(by_name["ihracat-urun-listesi.txt"]["id"])
+        self.assertIn("SOP-042 Gerçek Kalite Talimatı", qa_text)
+        self.assertIn("Enrofloksasin | Özbekistan", ex_text)
 
 
 if __name__ == "__main__":
