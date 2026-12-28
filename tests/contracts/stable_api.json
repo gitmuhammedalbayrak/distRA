@@ -478,7 +478,8 @@
     ],
     "medicavet-import": [
       "<source_dir>"
-    ]
+    ],
+    "medicavet-m365-sync": []
   },
   "paper_schema": "distra.paper.v1"
 }

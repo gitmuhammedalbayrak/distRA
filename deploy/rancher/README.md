@@ -27,6 +27,13 @@ Each pod runs `python3 -m distra.cluster_bootstrap`, which seeds the world idemp
 kubectl apply -f deploy/rancher/two-cities.yaml
 # Optional: connect Kent A (istanbul) Medicavet staff to Gemini free tier
 kubectl -n distra create secret generic distra-gemini --from-literal=api-key="AIza..."
+# Optional: connect Kent A (istanbul) permanently to Microsoft 365 (SharePoint & Outlook)
+kubectl -n distra create secret generic distra-m365 \
+  --from-literal=tenant-id="<TENANT_ID>" \
+  --from-literal=client-id="<CLIENT_ID>" \
+  --from-literal=client-secret="<CLIENT_SECRET>" \
+  --from-literal=sharepoint-site="medicavet.sharepoint.com:/sites/<SITE>" \
+  --from-literal=mail-user="muhammeda@medicavet.com"
 kubectl -n distra rollout restart deploy/istanbul
 kubectl -n distra rollout status deploy/istanbul deploy/taskent
 ```

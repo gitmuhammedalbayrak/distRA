@@ -87,6 +87,42 @@ spec:
                   name: distra-gemini
                   key: api-key
                   optional: true
+            - name: MS_TENANT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: distra-m365
+                  key: tenant-id
+                  optional: true
+            - name: MS_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: distra-m365
+                  key: client-id
+                  optional: true
+            - name: MS_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: distra-m365
+                  key: client-secret
+                  optional: true
+            - name: MS_SHAREPOINT_SITE
+              valueFrom:
+                secretKeyRef:
+                  name: distra-m365
+                  key: sharepoint-site
+                  optional: true
+            - name: MS_DRIVE_FOLDER
+              valueFrom:
+                secretKeyRef:
+                  name: distra-m365
+                  key: drive-folder
+                  optional: true
+            - name: MS_MAIL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: distra-m365
+                  key: mail-user
+                  optional: true
           ports: [{ containerPort: 7474, name: net }]
           readinessProbe: { httpGet: { path: /readyz, port: 7474 }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /healthz, port: 7474 }, periodSeconds: 30, failureThreshold: 3 }
