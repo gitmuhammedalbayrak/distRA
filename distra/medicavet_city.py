@@ -540,8 +540,17 @@ def run_medicavet_hourly_cycle(
     model: str | None = None,
     api_key: str | None = None,
 ) -> dict[str, Any]:
-    """Execute one full hourly cycle: archive -> foreign trade -> QA -> manager -> letter -> sealed envelope -> mailboxes -> assistant."""
+    """Execute one full hourly cycle: optional M365 sync -> archive -> foreign trade -> QA -> manager -> letter -> sealed envelope -> mailboxes -> assistant."""
     city = setup_medicavet_city(kernel, owner=owner, model=model or DEFAULT_GEMINI_MODEL)
+    m365_result: dict[str, Any] = {"configured": False, "imported_count": 0}
+    try:
+        from .m365_sync import load_m365_config, sync_m365_to_medicavet_archive
+
+        if load_m365_config().configured:
+            m365_result = sync_m365_to_medicavet_archive(kernel, owner=owner)
+    except Exception as exc:
+        LOGGER.warning("M365 sync before hourly cycle failed: %s", exc)
+        m365_result = {"ok": False, "configured": True, "error": str(exc), "imported_count": 0}
     provider_cfg = _resolve_provider_config(kernel, provider=provider, model=model, api_key=api_key)
     stamp = _hour_stamp()
     archive_docs = _collect_archive_texts(kernel, city["archive_cabinet_id"])
@@ -673,6 +682,7 @@ def run_medicavet_hourly_cycle(
         "palace_envelope_name": palace_env.name,
         "palace_mailbox_path": city["palace_mailbox_path"],
         "assistant_pickup": assistant_pickup,
+        "m365_sync": m365_result,
     }
 
 

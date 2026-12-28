@@ -195,8 +195,11 @@ def post_village_seed(self: Any, ctx: RouteContext) -> None:
 
 def get_medicavet_status(self: Any, ctx: RouteContext) -> None:
     """GET /api/gui/medicavet/status"""
+    from ..m365_sync import load_m365_config
+
     status = get_medicavet_city_status(ctx.kernel)
     status["scheduler"] = _scheduler_for(ctx.kernel).status()
+    status["m365"] = load_m365_config().public_status()
     self._send_json(200, status)
 
 
@@ -269,6 +272,20 @@ def post_medicavet_import_doc(self: Any, ctx: RouteContext) -> None:
     self._send_json(200, res)
 
 
+def post_medicavet_m365_sync(self: Any, ctx: RouteContext) -> None:
+    """POST /api/gui/medicavet/m365-sync"""
+    from ..m365_sync import M365Error, sync_m365_to_medicavet_archive
+
+    by = _who_decides(ctx)
+    ctx.require_master()
+    try:
+        res = sync_m365_to_medicavet_archive(ctx.kernel, owner=by)
+    except M365Error as exc:
+        self._send_json(502, {"error": str(exc)})
+        return
+    self._send_json(200, res)
+
+
 GET_ROUTES = {
     "/api/gui/ai-providers": get_ai_providers,
     "/api/gui/medicavet/status": get_medicavet_status,
@@ -290,6 +307,7 @@ POST_ROUTES = {
     "/api/gui/medicavet/mail-collect": post_medicavet_mail_collect,
     "/api/gui/medicavet/scheduler": post_medicavet_scheduler,
     "/api/gui/medicavet/import-doc": post_medicavet_import_doc,
+    "/api/gui/medicavet/m365-sync": post_medicavet_m365_sync,
     "/api/gui/ai-providers": post_ai_providers,
     "/api/gui/village/seed": post_village_seed,
 }

@@ -892,6 +892,8 @@ def build_parser() -> argparse.ArgumentParser:
     mvi_p = sub.add_parser("medicavet-import", help="Gerçek belgeleri (.txt/.md/.csv/.docx/.xlsx) Medicavet arşivine aktar")
     mvi_p.add_argument("source_dir", help="Belgelerin bulunduğu dizin yolu")
 
+    sub.add_parser("medicavet-m365-sync", help="Microsoft 365 (SharePoint ve Outlook) belgelerini Medicavet arşivine senkronize et")
+
     parser.add_argument("--strict", action="store_true", help="Zorunlu yetki kontrolünü (ACL) etkinleştir")
     parser.add_argument(
         "--no-strict",
@@ -1423,6 +1425,18 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  + {item['folder']}/{item['subfolder']}/{item['name']} ({item['chars']} karakter)")
                 for sk in res["skipped"]:
                     print(f"  - atlandı: {sk['file']} ({sk['reason']})")
+            return 0
+
+        if args.command == "medicavet-m365-sync":
+            from .m365_sync import sync_m365_to_medicavet_archive
+
+            res = sync_m365_to_medicavet_archive(kernel, owner=args.actor)
+            if args.json:
+                _print_json(res)
+            elif not res["configured"]:
+                print(res["reason"])
+            else:
+                print(f"Microsoft 365 senkronizasyonu tamamlandı: {res['imported_count']} belge aktarıldı.")
             return 0
 
     except (KernelError, OntologyError, NetworkError, OllamaError, apps.AppError, json.JSONDecodeError) as exc:
