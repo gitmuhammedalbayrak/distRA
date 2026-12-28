@@ -529,7 +529,7 @@ def _latest_evrak_content(kernel: DistraKernel, parent_id: str, prefix: str) -> 
     ]
     if not matches:
         return ""
-    matches.sort(key=lambda n: (n.updated_at or n.created_at or "", n.name), reverse=True)
+    matches.sort(key=lambda n: (n.created_at or "", n.name), reverse=True)
     try:
         return kernel.read_evrak(matches[0].id)
     except Exception:
