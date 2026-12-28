@@ -70,9 +70,12 @@ CITY_ROLES: tuple[CityStaffRole, ...] = (
         masa_name="arsiv-masasi",
         evrak_prefix="arsiv-belge-ozeti",
         task_prompt=(
-            "Arşiv dolabındaki SOP, talimat, prosedür ve dış ticaret dosyalarını tara. "
-            "Kalite güvenceci ve dış ticaretçinin ihtiyaç duyacağı belgelerin güncel envanterini "
-            "ve kısa özetlerini çıkar; eksik veya gözden geçirilmesi gereken evrak varsa belirt."
+            "Arşiv dolabındaki belgeleri tara ve yalnızca gerçek dosya adlarına/tarihlerine dayanarak yapılandırılmış özet çıkar:\n"
+            "1) Güncel & Yeni Eklenen Belgeler (varsa SharePoint/M365 senkronundan gelenler dahil)\n"
+            "2) Kalite Güvence İçin Öncelikli Dosyalar\n"
+            "3) Dış Ticaret & Ruhsatlandırma İçin Öncelikli Dosyalar\n"
+            "4) Eksik, Süresi Yaklaşan veya Gözden Geçirilmesi Gereken Evraklar\n"
+            "Belgede olmayan bilgiyi ekleme; yoksa 'Arşivde bu başlıkta güncel kayıt yok' yaz."
         ),
     ),
     CityStaffRole(
@@ -82,9 +85,11 @@ CITY_ROLES: tuple[CityStaffRole, ...] = (
         masa_name="dis-ticaret-masasi",
         evrak_prefix="dis-ticaret-raporu",
         task_prompt=(
-            "Medicavet ürün portföyü için dış ticaret ve ihracat fırsatlarını çalış. "
-            "Hedef pazarlar, potansiyel distribütörler, ruhsat/gümrük adımları ve saatlik "
-            "geliştirme aksiyonlarını somut maddelerle raporla."
+            "Arşivdeki dış ticaret/ithalat/ihracat/ruhsat belgeleri ile arşivci özetini incele ve şu 3 başlıkta somut rapor yaz:\n"
+            "1) Aktif İhracat, İthalat ve Ruhsat Dosyaları (belge adıyla)\n"
+            "2) Hedef Pazarlar, Müşteri/Distribütör ve Sevkiyat Bulguları\n"
+            "3) Gümrük/Belge Eksikleri ve Öncelikli Aksiyonlar\n"
+            "Yalnızca belgelerdeki verilere dayan; hayali rakam veya ülke ekleme."
         ),
     ),
     CityStaffRole(
@@ -94,9 +99,11 @@ CITY_ROLES: tuple[CityStaffRole, ...] = (
         masa_name="kalite-guvence-masasi",
         evrak_prefix="kalite-guvence-raporu",
         task_prompt=(
-            "Arşivdeki SOP, prosedür ve talimat evraklarını incele. "
-            "GMP/kalite güvence uyumluluğu, revizyon ihtiyaçları, kritik kontrol noktaları "
-            "ve saatlik aksiyon önerilerini kısa ve net maddelerle raporla."
+            "Arşivdeki SOP, prosedür, talimat, sapma/DÖF ve kalite kayıtlarını incele; şu 3 başlıkta rapor yaz:\n"
+            "1) İncelenen Kalite Belgeleri ve Güncellik Durumu\n"
+            "2) Kritik GMP / Kalite Riskleri ve Kontrol Noktaları (kural ile fiili kaydı birbirinden ayır)\n"
+            "3) Somut Revizyon ve Denetim Aksiyonları\n"
+            "Belgede gerçek ölçüm/parti kaydı yoksa 'fiili ölçüm kaydı arşivde yok' diye açıkça belirt."
         ),
     ),
     CityStaffRole(
@@ -106,9 +113,11 @@ CITY_ROLES: tuple[CityStaffRole, ...] = (
         masa_name="mudur-masasi",
         evrak_prefix="saatlik-mudur-raporu",
         task_prompt=(
-            "Arşivci, dış ticaretçi ve kalite güvenceciden gelen saatlik raporları birleştir. "
-            "Saray sahibine sunulmak üzere kısa, net ve karar odaklı bir saatlik yönetici mektubu yaz. "
-            "Öne çıkan gelişmeleri, riskleri ve önerilen sonraki adımları madde madde özetle."
+            "Arşivci, dış ticaretçi ve kalite güvenceciden gelen raporları önceki saatlik raporla karşılaştırarak saray sahibine net, tekrar etmeyen bir yönetici mektubu yaz:\n"
+            "1) Önceki Saate Göre Değişiklikler (yeni belge/bulgu yoksa 'Değişiklik yok' de, eski cümleleri tekrarlama)\n"
+            "2) Öne Çıkan Gerçek Bulgular (belge ve rakam referansıyla)\n"
+            "3) Riskler ve Darboğazlar\n"
+            "4) Karar Gerektiren Konular ve Sonraki Adımlar"
         ),
     ),
 )
@@ -512,6 +521,21 @@ def _resolve_provider_config(
     }
 
 
+def _latest_evrak_content(kernel: DistraKernel, parent_id: str, prefix: str) -> str:
+    """Return the most recent evrak text on a desk matching prefix, or empty string."""
+    matches = [
+        n for n in kernel.list_children(parent_id, NodeType.EVRAK)
+        if n.name.startswith(prefix)
+    ]
+    if not matches:
+        return ""
+    matches.sort(key=lambda n: (n.updated_at or n.created_at or "", n.name), reverse=True)
+    try:
+        return kernel.read_evrak(matches[0].id)
+    except Exception:
+        return ""
+
+
 def _generate_role_text(
     *,
     role: CityStaffRole,
@@ -520,7 +544,9 @@ def _generate_role_text(
 ) -> str:
     sys_prompt = (
         f"Sen Kent A'daki Medicavet binasında çalışan '{role.title}' ({role.actor}) görevlisisin. "
-        "Kısa, açık ve kurumsal Türkçe kullan. Yalnızca verilen bilgilere dayan; veri uydurma."
+        "Kısa, net, kanıta dayalı kurumsal Türkçe kullan. "
+        "Yalnızca verilen belge içeriklerine ve uzman raporlarına dayan; belgede geçmeyen sayı, ölçüm, parti no veya durum uydurma. "
+        "Prosedür/SOP kuralını gerçekleşmiş saha ölçümü gibi sunma."
     )
     return generate_with_provider(
         provider=provider_cfg["provider"],
@@ -563,26 +589,33 @@ def run_medicavet_hourly_cycle(
         assert masa_node is not None
 
         if role.actor == "arsivci":
-            prompt = f"Arşiv Dolabı Belgeleri:\n{archive_summary}\n\nGörev: {role.task_prompt}"
+            sync_note = (
+                f"M365/SharePoint Senkron Özeti: yapılandırıldı={bool(m365_result.get('configured'))}, "
+                f"içe aktarılan={m365_result.get('imported_count', 0)}"
+            )
+            prompt = f"{sync_note}\n\nArşiv Dolabı Belgeleri:\n{archive_summary}\n\nGörev: {role.task_prompt}"
         elif role.actor == "dis-ticaretci":
             role_docs = _select_docs_for_role(archive_docs, "dis-ticaretci")
             prompt = (
                 f"İlgili Arşiv Belgeleri:\n{role_docs}\n\n"
-                f"Arşivciden Gelen Özet:\n{reports['arsivci']['content'][:800]}\n\n"
+                f"Arşivciden Gelen Özet:\n{reports['arsivci']['content'][:1500]}\n\n"
                 f"Görev: {role.task_prompt}"
             )
         elif role.actor == "kalite-guvenceci":
             role_docs = _select_docs_for_role(archive_docs, "kalite-guvenceci")
             prompt = (
                 f"Arşivdeki Evraklar:\n{role_docs}\n\n"
-                f"Arşivciden Gelen Özet:\n{reports['arsivci']['content'][:600]}\n\n"
+                f"Arşivciden Gelen Özet:\n{reports['arsivci']['content'][:1500]}\n\n"
                 f"Görev: {role.task_prompt}"
             )
         else:  # mudur
+            prev_mudur = _latest_evrak_content(kernel, masa_node.id, role.evrak_prefix)
+            prev_block = f"Önceki Saatlik Müdür Raporu (tekrarlama, yalnızca farkları vurgula):\n{prev_mudur[:1200]}\n\n" if prev_mudur else ""
             prompt = (
-                f"Arşivci Raporu:\n{reports['arsivci']['content'][:700]}\n\n"
-                f"Dış Ticaretçi Raporu:\n{reports['dis-ticaretci']['content'][:700]}\n\n"
-                f"Kalite Güvenceci Raporu:\n{reports['kalite-guvenceci']['content'][:700]}\n\n"
+                f"{prev_block}"
+                f"Arşivci Raporu:\n{reports['arsivci']['content'][:1500]}\n\n"
+                f"Dış Ticaretçi Raporu:\n{reports['dis-ticaretci']['content'][:1800]}\n\n"
+                f"Kalite Güvenceci Raporu:\n{reports['kalite-guvenceci']['content'][:1800]}\n\n"
                 f"Görev: {role.task_prompt}"
             )
 

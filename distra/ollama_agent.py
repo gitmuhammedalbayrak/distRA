@@ -422,6 +422,10 @@ def generate_with_provider(
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.25,
+                "maxOutputTokens": 2048,
+            },
         }
         req = urllib.request.Request(
             endpoint,
@@ -434,7 +438,10 @@ def generate_with_provider(
                 data = json.loads(resp.read().decode("utf-8"))
             cands = data.get("candidates") or []
             parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-            return parts[0].get("text", "").strip() if parts else ""
+            texts = [str(p.get("text", "")) for p in parts if isinstance(p, dict) and p.get("text") and not p.get("thought")]
+            if not texts:
+                texts = [str(p.get("text", "")) for p in parts if isinstance(p, dict) and p.get("text")]
+            return "".join(texts).strip()
         except urllib.error.HTTPError as exc:
             raise OllamaError(f"Gemini HTTP {exc.code}: {exc.read().decode('utf-8', errors='ignore')[:180]}") from exc
         except NO_ANSWER as exc:
