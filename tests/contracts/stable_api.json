@@ -475,6 +475,9 @@
     "medicavet-watch": [
       "--off",
       "--on"
+    ],
+    "medicavet-import": [
+      "<source_dir>"
     ]
   },
   "paper_schema": "distra.paper.v1"

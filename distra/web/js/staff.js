@@ -142,6 +142,41 @@ if (setupCityBtn) {
   };
 }
 
+const importDocBtn = document.getElementById("import-medicavet-doc-btn");
+const importDocInput = document.getElementById("import-medicavet-doc-input");
+if (importDocBtn && importDocInput) {
+  importDocBtn.onclick = () => importDocInput.click();
+  importDocInput.onchange = async () => {
+    const files = Array.from(importDocInput.files || []);
+    if (!files.length) return;
+    importDocBtn.disabled = true;
+    let okCount = 0;
+    const errors = [];
+    for (const file of files) {
+      try {
+        const buf = await file.arrayBuffer();
+        let binary = "";
+        const bytes = new Uint8Array(buf);
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        const data_base64 = btoa(binary);
+        await api("/api/gui/medicavet/import-doc", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: file.name, data_base64 })
+        });
+        okCount += 1;
+      } catch (err) {
+        errors.push(file.name + ": " + err.message);
+      }
+    }
+    importDocBtn.disabled = false;
+    importDocInput.value = "";
+    const msg = okCount + " gerçek belge arşiv dolabına eklendi." + (errors.length ? "\nHatalar:\n" + errors.join("\n") : "");
+    alert(msg);
+    load(state.current_id);
+  };
+}
+
 const runCycleBtn = document.getElementById("run-medicavet-cycle-btn");
 if (runCycleBtn) {
   runCycleBtn.onclick = async () => {

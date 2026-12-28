@@ -13,9 +13,14 @@ Spatial layout inside Kent A (e.g. turkiye/marmara/istanbul or first local city)
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import logging
+import re
 import threading
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -275,7 +280,7 @@ def setup_medicavet_city(
     }
 
 
-def _collect_archive_texts(kernel: DistraKernel, cabinet_id: str, *, max_docs: int = 20) -> list[dict[str, str]]:
+def _collect_archive_texts(kernel: DistraKernel, cabinet_id: str, *, max_docs: int = 30) -> list[dict[str, str]]:
     docs: list[dict[str, str]] = []
     stack = list(kernel.list_children(cabinet_id))
     while stack and len(docs) < max_docs:
@@ -295,6 +300,192 @@ def _collect_archive_texts(kernel: DistraKernel, cabinet_id: str, *, max_docs: i
             stack.extend(kernel.list_children(node.id))
     docs.sort(key=lambda d: d["name"])
     return docs
+
+
+# --------------------------------------------------------------------------- Real document import (SharePoint / Drive / Email exports)
+
+SUPPORTED_TEXT_EXTS = frozenset({".txt", ".md", ".csv", ".tsv", ".json"})
+SUPPORTED_OFFICE_EXTS = frozenset({".docx", ".xlsx"})
+MAX_IMPORT_BYTES = 8 * 1024 * 1024
+MAX_EXTRACTED_CHARS = 40_000
+
+
+def _slug_name(raw: str, *, fallback: str = "belge") -> str:
+    cleaned = re.sub(r"[^\w.\- ]+", "-", (raw or "").strip(), flags=re.UNICODE)
+    cleaned = re.sub(r"\s+", "-", cleaned).strip("-.")
+    return cleaned or fallback
+
+
+def _extract_docx_text(raw_bytes: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        xml_data = zf.read("word/document.xml")
+    root = ET.fromstring(xml_data)
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    paragraphs: list[str] = []
+    for para in root.iter(f"{ns}p"):
+        texts = [node.text for node in para.iter(f"{ns}t") if node.text]
+        line = "".join(texts).strip()
+        if line:
+            paragraphs.append(line)
+    return "\n".join(paragraphs)[:MAX_EXTRACTED_CHARS]
+
+
+def _extract_xlsx_text(raw_bytes: bytes, *, max_rows_per_sheet: int = 120) -> str:
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            sroot = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            ns_s = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+            for si in sroot.iter(f"{ns_s}si"):
+                shared.append("".join(t.text or "" for t in si.iter(f"{ns_s}t")))
+        sheet_names = sorted(
+            n for n in zf.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)
+        )[:4]
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        out_lines: list[str] = []
+        for sname in sheet_names:
+            out_lines.append(f"[{sname.rsplit('/', 1)[-1]}]")
+            root = ET.fromstring(zf.read(sname))
+            for row_idx, row in enumerate(root.iter(f"{ns}row")):
+                if row_idx >= max_rows_per_sheet:
+                    break
+                cells: list[str] = []
+                for c in row.findall(f"{ns}c"):
+                    val_el = c.find(f"{ns}v")
+                    if val_el is None or val_el.text is None:
+                        continue
+                    raw_val = val_el.text
+                    if c.attrib.get("t") == "s" and raw_val.isdigit():
+                        idx = int(raw_val)
+                        cells.append(shared[idx] if idx < len(shared) else raw_val)
+                    else:
+                        cells.append(raw_val)
+                if cells:
+                    out_lines.append(" | ".join(cells))
+        return "\n".join(out_lines)[:MAX_EXTRACTED_CHARS]
+
+
+def extract_document_text(name: str, raw_bytes: bytes) -> str:
+    """Extract plain text from .txt/.md/.csv/.tsv/.json/.docx/.xlsx using pure stdlib."""
+    if len(raw_bytes) > MAX_IMPORT_BYTES:
+        raise ValueError(f"Dosya boyutu çok büyük (en fazla {MAX_IMPORT_BYTES // (1024 * 1024)} MB).")
+    ext = Path(name).suffix.lower()
+    if ext in SUPPORTED_TEXT_EXTS or not ext:
+        return raw_bytes.decode("utf-8", errors="replace").strip()[:MAX_EXTRACTED_CHARS]
+    if ext == ".docx":
+        return _extract_docx_text(raw_bytes).strip()
+    if ext == ".xlsx":
+        return _extract_xlsx_text(raw_bytes).strip()
+    raise ValueError(f"Desteklenmeyen dosya türü: {ext}. Desteklenenler: .txt, .md, .csv, .tsv, .json, .docx, .xlsx")
+
+
+def classify_archive_folder(name: str) -> tuple[str, str]:
+    """Choose archive (folder, subfolder) from document filename."""
+    low = tr_lower(name)
+    if any(k in low for k in ("sop", "gmp")):
+        return "kalite-evraklari", "sopler"
+    if any(k in low for k in ("talimat", "tl-")):
+        return "kalite-evraklari", "talimatlar"
+    if any(k in low for k in ("prosedur", "prosedür", "kalite", "kg", "kkl", "pr-")):
+        return "kalite-evraklari", "prosedurler"
+    if any(k in low for k in ("ihracat", "ithalat", "export", "ticaret", "pazar", "tesvik", "teşvik", "satis", "satış")):
+        return "dis-ticaret-evraklari", "pazarlar"
+    if any(k in low for k in ("uretim", "üretim", "urun", "ürün", "depo", "parti")):
+        return "uretim-ve-urunler", "genel"
+    if any(k in low for k in ("kpi", "rapor", "not", "yonetim", "yönetim", "gorev", "görev")):
+        return "yonetim-ve-kpi", "raporlar"
+    return "genel-belgeler", "gelen"
+
+
+def import_archive_document(
+    kernel: DistraKernel,
+    *,
+    name: str,
+    content: str = "",
+    data_base64: str = "",
+    folder: str | None = None,
+    subfolder: str | None = None,
+    owner: str | None = None,
+) -> dict[str, Any]:
+    """Import a real document into Kent A Medicavet's archive cabinet."""
+    city = setup_medicavet_city(kernel, owner=owner)
+    doc_owner = owner or city["owner"]
+    clean_name = _slug_name(name)
+    if data_base64:
+        raw_bytes = base64.b64decode(data_base64)
+        text = extract_document_text(clean_name, raw_bytes)
+    else:
+        text = (content or "").strip()[:MAX_EXTRACTED_CHARS]
+    if not text:
+        raise ValueError(f"'{clean_name}' dosyasından okunabilir metin çıkarılamadı.")
+
+    auto_folder, auto_sub = classify_archive_folder(clean_name)
+    klasor_name = _slug_name(folder or auto_folder, fallback="genel-belgeler")
+    dosya_name = _slug_name(subfolder or auto_sub, fallback="gelen")
+    evrak_name = clean_name if clean_name.endswith(".txt") else f"{Path(clean_name).stem}.txt"
+
+    klasor = kernel.ensure_node(NodeType.KLASOR, klasor_name, owner=doc_owner, parent_id=city["archive_cabinet_id"])
+    dosya = kernel.ensure_node(NodeType.DOSYA, dosya_name, owner=doc_owner, parent_id=klasor.id)
+    evrak = kernel.write_evrak(dosya.id, evrak_name, text, owner=doc_owner)
+    return {
+        "id": evrak.id,
+        "name": evrak.name,
+        "folder": klasor_name,
+        "subfolder": dosya_name,
+        "path": _clean_path(kernel, evrak.id),
+        "chars": len(text),
+    }
+
+
+def import_archive_directory(
+    kernel: DistraKernel,
+    source_dir: Path | str,
+    *,
+    owner: str | None = None,
+) -> dict[str, Any]:
+    """Bulk-import supported real documents from a local directory into the archive cabinet."""
+    root_path = Path(source_dir)
+    if not root_path.is_dir():
+        raise ValueError(f"Dizin bulunamadı: {root_path}")
+    allowed = SUPPORTED_TEXT_EXTS | SUPPORTED_OFFICE_EXTS
+    imported: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    for file_path in sorted(root_path.rglob("*")):
+        if not file_path.is_file() or file_path.suffix.lower() not in allowed:
+            continue
+        try:
+            text = extract_document_text(file_path.name, file_path.read_bytes())
+            if not text:
+                skipped.append({"file": file_path.name, "reason": "empty"})
+                continue
+            imported.append(import_archive_document(kernel, name=file_path.name, content=text, owner=owner))
+        except Exception as exc:
+            skipped.append({"file": file_path.name, "reason": str(exc)})
+    return {"imported_count": len(imported), "imported": imported, "skipped": skipped}
+
+
+def _select_docs_for_role(docs: list[dict[str, str]], actor: str, *, limit_chars: int = 4500) -> str:
+    if not docs:
+        return "Arşivde belge bulunamadı."
+
+    def score(doc: dict[str, str]) -> int:
+        key = tr_lower(doc["name"] + " " + doc["path"])
+        if actor == "dis-ticaretci":
+            return 2 if any(w in key for w in ("ihracat", "ticaret", "pazar", "tesvik", "teşvik", "satis", "satış", "urun", "ürün", "kpi")) else 1
+        if actor == "kalite-guvenceci":
+            return 2 if any(w in key for w in ("sop", "gmp", "talimat", "prosedur", "prosedür", "kalite", "uretim", "üretim", "tl-", "pr-")) else 1
+        return 1
+
+    ordered = sorted(docs, key=lambda d: (-score(d), d["name"]))
+    parts: list[str] = []
+    used = 0
+    for d in ordered:
+        chunk = f"Belge: {d['name']} ({d['path']})\n{d['content'][:1500]}"
+        if used + len(chunk) > limit_chars and parts:
+            break
+        parts.append(chunk)
+        used += len(chunk)
+    return "\n\n".join(parts)
 
 
 def _resolve_provider_config(
@@ -354,9 +545,7 @@ def run_medicavet_hourly_cycle(
     provider_cfg = _resolve_provider_config(kernel, provider=provider, model=model, api_key=api_key)
     stamp = _hour_stamp()
     archive_docs = _collect_archive_texts(kernel, city["archive_cabinet_id"])
-    archive_summary = "\n\n".join(
-        f"Belge: {d['name']}\n{d['content'][:500]}" for d in archive_docs
-    ) or "Arşivde belge bulunamadı."
+    archive_summary = _select_docs_for_role(archive_docs, "arsivci")
 
     reports: dict[str, dict[str, Any]] = {}
     for role in CITY_ROLES:
@@ -367,13 +556,16 @@ def run_medicavet_hourly_cycle(
         if role.actor == "arsivci":
             prompt = f"Arşiv Dolabı Belgeleri:\n{archive_summary}\n\nGörev: {role.task_prompt}"
         elif role.actor == "dis-ticaretci":
+            role_docs = _select_docs_for_role(archive_docs, "dis-ticaretci")
             prompt = (
+                f"İlgili Arşiv Belgeleri:\n{role_docs}\n\n"
                 f"Arşivciden Gelen Özet:\n{reports['arsivci']['content'][:800]}\n\n"
                 f"Görev: {role.task_prompt}"
             )
         elif role.actor == "kalite-guvenceci":
+            role_docs = _select_docs_for_role(archive_docs, "kalite-guvenceci")
             prompt = (
-                f"Arşivdeki Evraklar:\n{archive_summary[:1200]}\n\n"
+                f"Arşivdeki Evraklar:\n{role_docs}\n\n"
                 f"Arşivciden Gelen Özet:\n{reports['arsivci']['content'][:600]}\n\n"
                 f"Görev: {role.task_prompt}"
             )
