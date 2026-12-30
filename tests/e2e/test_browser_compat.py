@@ -55,6 +55,8 @@ def _launch(pw: Any, engine: str) -> Any:
             firefox_user_prefs={
                 "webgl.force-enabled": True,
                 "webgl.disabled": False,
+                "layers.acceleration.force-enabled": True,
+                "webgl.enable-webgl2": True,
             },
         )
     if engine == "webkit":
@@ -131,8 +133,8 @@ class CrossBrowserSmokeTests(unittest.TestCase):
                 timeout=15.0,
             )
 
-            # 3. Return to 3D and verify no uncaught page errors occurred.
-            page.keyboard.press("KeyM")
+            # 3. Return to 3D via the desktop tab button and verify no uncaught page errors occurred.
+            page.locator("#tab-3d-btn").click(timeout=10000)
             _wait_until(
                 lambda: page.evaluate(
                     "() => { const d = document.getElementById('twin3d-view'); return d && d.style.display !== 'none'; }"
