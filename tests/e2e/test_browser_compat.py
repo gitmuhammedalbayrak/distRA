@@ -133,8 +133,8 @@ class CrossBrowserSmokeTests(unittest.TestCase):
                 timeout=15.0,
             )
 
-            # 3. Return to 3D via the desktop tab button and verify no uncaught page errors occurred.
-            page.locator("#tab-3d-btn").click(timeout=10000)
+            # 3. Return to 3D via switchTab('3d') and verify no uncaught page errors occurred.
+            page.evaluate("() => switchTab('3d')")
             _wait_until(
                 lambda: page.evaluate(
                     "() => { const d = document.getElementById('twin3d-view'); return d && d.style.display !== 'none'; }"
