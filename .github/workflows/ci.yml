@@ -144,3 +144,36 @@ jobs:
           cp tests/e2e/test_ui_e2e.py "$suite/tests/e2e/"
           cd "$suite"
           python tests/e2e/test_ui_e2e.py -v
+
+  # Bounded cross-browser smoke tests (#80): Firefox and WebKit run in parallel
+  # so the full Chromium E2E job stays unchanged and fast.
+  e2e-compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    env:
+      DISTRA_E2E_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright (${{ matrix.browser }})
+        run: |
+          if [ "${{ matrix.browser }}" = "firefox" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq libgl1-mesa-dri xvfb libegl1
+          fi
+          python -m pip install -q "playwright==1.66.0"
+          python -m playwright install --with-deps ${{ matrix.browser }}
+      - name: Run bounded 3D smoke scenario
+        run: |
+          if [ "${{ matrix.browser }}" = "firefox" ]; then
+            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python tests/e2e/test_browser_compat.py -v
+          else
+            python tests/e2e/test_browser_compat.py -v
+          fi
+

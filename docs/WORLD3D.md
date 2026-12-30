@@ -85,10 +85,19 @@ Everything lies in `web/assets/` and is loaded when it is needed. `assets.js` as
 
 The tools are only needed to change the assets; their dependencies are never part of distRA.
 
+## Supported browsers
+
+- **Chromium** (Chrome, Edge, Brave): primary tested target; runs the full two-city E2E suite in CI (`tests/e2e/test_ui_e2e.py`).
+- **Firefox & WebKit** (Safari engine): best-effort compatibility verified in CI by a bounded 3D smoke scenario (`tests/e2e/test_browser_compat.py`) covering startup, 3D scene render, 2D↔3D toggle interaction, and uncaught page errors.
+
+Browser-specific rendering issues can differ by GPU driver and WebGL implementation; report console and page-error output when filing bugs.
+
 ## Tests
 
 ```bash
 node --test tests/js/*.test.mjs                                   # plan, physics, replay, sync, chat, editing
 python -m unittest tests.test_world_realtime tests.test_live_pose  # live server
-python tests/e2e/test_ui_e2e.py                                    # two cities and real browsers (needs Playwright)
+python tests/e2e/test_ui_e2e.py                                    # two cities and real browsers (Chromium)
+DISTRA_E2E_BROWSER=firefox python tests/e2e/test_browser_compat.py -v
+DISTRA_E2E_BROWSER=webkit python tests/e2e/test_browser_compat.py -v
 ```
